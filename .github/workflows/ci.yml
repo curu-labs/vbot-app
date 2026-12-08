@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend (UI/Runner Sync, Typecheck & Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.22.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:runner-sync
+      - run: pnpm typecheck
+      - run: pnpm build
+
+  rust:
+    name: Rust Desktop Host & Embedded Runner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo test --locked --workspace --manifest-path crates/Cargo.toml
+      - name: Check Tauri native host features
+        run: |
+          mkdir -p apps/desktop-web/dist
+          test -f apps/desktop-web/dist/index.html || printf '<!doctype html><html></html>\n' > apps/desktop-web/dist/index.html
+          cargo check --locked --manifest-path crates/Cargo.toml -p vcoder-desktop --features tauri-shell,custom-protocol
