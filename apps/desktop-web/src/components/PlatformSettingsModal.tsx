@@ -36,11 +36,37 @@ export function PlatformSettingsModal({
     try {
       const cfg = await controller.callCloudRpc<UserLLMConfigInfo>('user.llm.get', {});
       if (cfg) {
-        setProviderKind(cfg.provider_kind === 'openai' ? 'openai' : 'anthropic');
-        setBaseUrl(cfg.base_url || '');
+        const nextKind = cfg.provider_kind === 'openai' ? 'openai' : 'anthropic';
+        const nextBaseUrl = cfg.base_url || '';
+        const nextDefaultModel = cfg.default_model || '';
+        const nextEnabled = Boolean(cfg.enabled);
+        setProviderKind(nextKind);
+        setBaseUrl(nextBaseUrl);
         setKeyMask(cfg.key_mask || '');
-        setDefaultModel(cfg.default_model || '');
-        setEnabled(Boolean(cfg.enabled));
+        setDefaultModel(nextDefaultModel);
+        setEnabled(nextEnabled);
+        void controller.syncUserLLMConfig({
+          defaultModel: nextDefaultModel,
+          enabled: nextEnabled,
+        });
+        if (cfg.has_api_key || cfg.key_mask) {
+          try {
+            const probed = await controller.callCloudRpc<{ models: string[] }>(
+              'user.llm.probe_models',
+              {
+                provider_kind: nextKind,
+                base_url: nextBaseUrl,
+              },
+            );
+            const list = Array.isArray(probed?.models) ? probed.models : [];
+            setProbedModels(list);
+            if (list.length > 0) {
+              void controller.syncUserLLMConfig({ models: list });
+            }
+          } catch {
+            // ignore silent auto-probe failure on modal open
+          }
+        }
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -78,8 +104,11 @@ export function PlatformSettingsModal({
       });
       const list = Array.isArray(res?.models) ? res.models : [];
       setProbedModels(list);
-      if (list.length > 0 && !defaultModel) {
-        setDefaultModel(list[0]);
+      if (list.length > 0) {
+        void controller.syncUserLLMConfig({ models: list });
+        if (!defaultModel.trim()) {
+          setDefaultModel(list[0]);
+        }
       }
       setMsg(`连通成功，探测到 ${list.length} 个可用模型`);
     } catch (e) {
@@ -104,7 +133,13 @@ export function PlatformSettingsModal({
       });
       setKeyMask(saved.key_mask || '');
       setApiKey('');
+      setDefaultModel(saved.default_model || '');
       setEnabled(saved.enabled);
+      void controller.syncUserLLMConfig({
+        defaultModel: saved.default_model || '',
+        enabled: Boolean(saved.enabled),
+        ...(probedModels.length > 0 ? { models: probedModels } : {}),
+      });
       setMsg(saved.enabled ? '已保存并启用个人自定义模型（BYOK）' : '已保存自定义模型配置（当前未启用）');
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : String(e2));

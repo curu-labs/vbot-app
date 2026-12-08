@@ -515,6 +515,7 @@ export function useBotWorkspace() {
   const updateBot = useCallback(
     async (input: UpdateBotParams): Promise<BotSummary> => {
       const updated = await controller.callCloudRpc<BotSummary>('bot.update', input as unknown as Record<string, unknown>);
+      controller.notifySessionModelChanged(updated.session_id, updated.model);
       await refreshAll(false);
       if (input.runner_id !== undefined && controller.getSnapshot().activeSessionId === updated.session_id) {
         await controller.openSession(updated.session_id);

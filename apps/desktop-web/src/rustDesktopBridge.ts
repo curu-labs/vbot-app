@@ -764,7 +764,7 @@ export class RustDesktopHostController {
           try {
             const created = await this.cloud.callCloudRpc<{ session_id: string }>('session.create', {
               runner_id: expectedRunnerId,
-              model: this.cloud.getSnapshot().config.defaultModel,
+              model: '',
             });
             if (!isCurrent()) return;
             const wt = await this.callLocalJson<{

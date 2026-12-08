@@ -316,6 +316,15 @@ export interface CloudBotBridgeOptions {
 
 const STORAGE_KEY = 'vcoder.cloudBot.config.v1';
 const WS_OPEN = 1;
+const FALLBACK_DEFAULT_MODEL = 'claude-sonnet-4-6';
+const PRESET_GATEWAY_MODELS = [
+  'claude-sonnet-4-6',
+  'claude-opus-4-6',
+  'claude-haiku-4-5',
+  'gpt-4.1',
+  'gpt-4.1-mini',
+  'deepseek-v3',
+] as const;
 
 declare global {
   interface Window {
@@ -734,6 +743,11 @@ export class CloudBotBridgeController {
   private localSubmittedPromptsBySession = new Map<string, string[]>();
   private queueItemsBySession = new Map<string, Array<{ id: string; text: string; priority: 'now' | 'next' }>>();
   private queueRevision = 0;
+  private userDefaultModel = '';
+  private userByokEnabled = false;
+  private discoveredModels: string[] = [];
+  private sessionModelBySession = new Map<string, string>();
+  private pendingNewSessionModel = '';
 
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
@@ -991,6 +1005,11 @@ export class CloudBotBridgeController {
     this.knownMessageIdsBySession.clear();
     this.localSubmittedPromptsBySession.clear();
     this.queueItemsBySession.clear();
+    this.userDefaultModel = '';
+    this.userByokEnabled = false;
+    this.discoveredModels = [];
+    this.sessionModelBySession.clear();
+    this.pendingNewSessionModel = '';
     this.sendHostMessage({ type: 'sessions', data: [] });
     this.sendHostMessage({ type: 'historySessions', data: [] });
   }
@@ -1112,6 +1131,7 @@ export class CloudBotBridgeController {
       this.subscribedSessions.clear();
       this.notifyListeners();
 
+      void this.syncUserLLMConfig();
       void this.refreshIdentityAndSandboxes();
       void this.refreshRunners();
       void this.refreshSessions();
@@ -1289,7 +1309,18 @@ export class CloudBotBridgeController {
       });
       if (generation !== this.connectionGeneration || this.disposed) return this.sessions;
       this.sessions = Array.isArray(res?.sessions) ? res.sessions : [];
+      for (const s of this.sessions) {
+        const trimmed = typeof s.model === 'string' ? s.model.trim() : '';
+        if (trimmed) {
+          this.sessionModelBySession.set(s.session_id, trimmed);
+        } else {
+          this.sessionModelBySession.delete(s.session_id);
+        }
+      }
       this.notifyListeners();
+      if (this.activeSessionId) {
+        this.emitModelState(this.activeSessionId);
+      }
 
       const uiSessions: Session[] = this.sessions.map((s) => ({
         id: s.session_id,
@@ -1546,6 +1577,12 @@ export class CloudBotBridgeController {
       if (hist.session?.permission_mode) {
         this.permissionMode = hist.session.permission_mode;
       }
+      const histModel = typeof hist.session?.model === 'string' ? hist.session.model.trim() : '';
+      if (histModel) {
+        this.sessionModelBySession.set(sessionId, histModel);
+      } else {
+        this.sessionModelBySession.delete(sessionId);
+      }
 
       const entries = hist.entries ?? [];
       this.entriesBySession.set(sessionId, entries);
@@ -1577,6 +1614,12 @@ export class CloudBotBridgeController {
           this.queueItemsBySession.set(sessionId, restoredQueue);
         }
         this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
+        this.sendHostMessage({
+          type: 'settingsChanged',
+          sessionId,
+          data: { permissionMode: this.permissionMode },
+        });
+        this.emitModelState(sessionId);
         if (this.queueItemsBySession.has(sessionId)) {
           this.emitQueueSnapshot(sessionId);
         }
@@ -1616,6 +1659,7 @@ export class CloudBotBridgeController {
           permissionMode: hist.session?.permission_mode ?? 'default',
           ...(hasSnapshotCursor ? { replaceLive: true } : {}),
         });
+        this.emitModelState(sessionId);
         if (Array.isArray(hist.queue)) {
           this.emitQueueSnapshot(sessionId);
         }
@@ -1697,27 +1741,145 @@ export class CloudBotBridgeController {
     }
   }
 
-  private buildProviderCatalog(): ProviderCatalogData {
+  getEffectiveDefaultModel(): string {
+    return (
+      this.userDefaultModel.trim() ||
+      this.config.defaultModel.trim() ||
+      FALLBACK_DEFAULT_MODEL
+    );
+  }
+
+  getEffectiveSessionModel(sessionId: string | null = this.activeSessionId): string {
+    if (sessionId) {
+      const explicit = this.sessionModelBySession.get(sessionId);
+      if (explicit && explicit.trim() !== '') {
+        return explicit.trim();
+      }
+      return this.getEffectiveDefaultModel();
+    }
+    return this.pendingNewSessionModel.trim() || this.getEffectiveDefaultModel();
+  }
+
+  notifySessionModelChanged(sessionId: string, model?: string | null): void {
+    const trimmed = typeof model === 'string' ? model.trim() : '';
+    if (trimmed) {
+      this.sessionModelBySession.set(sessionId, trimmed);
+    } else {
+      this.sessionModelBySession.delete(sessionId);
+    }
+    if (!this.activeSessionId || this.activeSessionId === sessionId) {
+      this.emitModelState(this.activeSessionId);
+    }
+  }
+
+  async syncUserLLMConfig(hint?: {
+    defaultModel?: string;
+    models?: string[];
+    enabled?: boolean;
+  }): Promise<void> {
+    if (hint) {
+      if (hint.defaultModel !== undefined) {
+        const dm = hint.defaultModel.trim();
+        this.userDefaultModel = dm;
+        this.updateConfig({ defaultModel: dm || FALLBACK_DEFAULT_MODEL });
+      }
+      if (hint.enabled !== undefined) {
+        this.userByokEnabled = Boolean(hint.enabled);
+      }
+      if (Array.isArray(hint.models)) {
+        this.discoveredModels = Array.from(
+          new Set(hint.models.map((m) => m.trim()).filter(Boolean)),
+        );
+      }
+      this.emitModelState(this.activeSessionId);
+      if (hint.defaultModel !== undefined || Array.isArray(hint.models)) {
+        return;
+      }
+    }
+
+    if (!this.socket || this.socket.readyState !== WS_OPEN) return;
+    const generation = this.connectionGeneration;
+    try {
+      const cfg = await this.callCloudRpc<{
+        provider_kind?: string;
+        base_url?: string;
+        has_api_key?: boolean;
+        key_mask?: string;
+        default_model?: string;
+        enabled?: boolean;
+      }>('user.llm.get', {});
+      if (generation !== this.connectionGeneration || this.disposed) return;
+      const dm = typeof cfg?.default_model === 'string' ? cfg.default_model.trim() : '';
+      this.userDefaultModel = dm;
+      this.userByokEnabled = Boolean(cfg?.enabled);
+      this.updateConfig({ defaultModel: dm || FALLBACK_DEFAULT_MODEL });
+      this.emitModelState(this.activeSessionId);
+
+      if (cfg?.has_api_key || cfg?.key_mask) {
+        const probed = await this.callCloudRpc<{ models?: string[] }>('user.llm.probe_models', {
+          provider_kind: cfg.provider_kind || 'anthropic',
+          base_url: cfg.base_url || '',
+        });
+        if (generation !== this.connectionGeneration || this.disposed) return;
+        const list = Array.isArray(probed?.models)
+          ? Array.from(new Set(probed.models.map((m) => m.trim()).filter(Boolean)))
+          : [];
+        if (list.length > 0) {
+          this.discoveredModels = list;
+          this.emitModelState(this.activeSessionId);
+        }
+      }
+    } catch {
+      // ignore transient errors or servers without user.llm endpoints
+    }
+  }
+
+  private emitModelState(sessionId: string | null = this.activeSessionId): void {
+    const activeModel = this.getEffectiveSessionModel(sessionId);
+    this.sendHostMessage({
+      type: 'settingsChanged',
+      ...(sessionId ? { sessionId } : {}),
+      data: { model: activeModel },
+    });
+    this.sendHostMessage({
+      type: 'providerCatalog',
+      data: this.buildProviderCatalog(sessionId),
+    });
+  }
+
+  private buildProviderCatalog(
+    sessionId: string | null = this.activeSessionId,
+  ): ProviderCatalogData {
+    const defaultModel = this.getEffectiveDefaultModel();
+    const activeModel = this.getEffectiveSessionModel(sessionId);
+    const baseModels =
+      this.discoveredModels.length > 0 ? this.discoveredModels : PRESET_GATEWAY_MODELS;
+    const models: string[] = [];
+    const pushUnique = (id: string) => {
+      const trimmed = id.trim();
+      if (trimmed && !models.includes(trimmed)) {
+        models.push(trimmed);
+      }
+    };
+    for (const m of baseModels) {
+      pushUnique(m);
+    }
+    pushUnique(defaultModel);
+    pushUnique(activeModel);
+
     return {
       activeProvider: 'vbot-cloud',
-      activeModel: this.config.defaultModel,
+      activeModel,
       planProvider: 'vbot-cloud',
-      planModel: 'claude-opus-4-6',
+      planModel: activeModel,
       providers: [
         {
           id: 'vbot-cloud',
-          name: 'VBot Cloud Gateway',
-          models: [
-            'claude-sonnet-4-6',
-            'claude-opus-4-6',
-            'claude-haiku-4-5',
-            'gpt-4.1',
-            'gpt-4.1-mini',
-            'deepseek-v3',
-          ],
-          defaultModel: 'claude-sonnet-4-6',
-          smallFastModel: 'claude-haiku-4-5',
-          planModel: 'claude-opus-4-6',
+          name: this.userByokEnabled ? 'Custom LLM Gateway (BYOK)' : 'VBot Cloud Gateway',
+          models,
+          defaultModel,
+          smallFastModel: models.includes('claude-haiku-4-5') ? 'claude-haiku-4-5' : defaultModel,
+          planModel: activeModel,
           supportsVision: true,
           credentialEnvName: 'VBOT_API_KEY',
           credentialSource: 'env',
@@ -1958,7 +2120,7 @@ export class CloudBotBridgeController {
               bypassPermissionsAvailable: true,
               defaultPermissionMode: this.permissionMode,
               permissionMode: this.permissionMode,
-              model: this.config.defaultModel,
+              model: this.getEffectiveSessionModel(),
             },
           });
           this.sendHostMessage({ type: 'perfConfig', data: { enabled: false } });
@@ -1990,12 +2152,19 @@ export class CloudBotBridgeController {
           requestSelectionGeneration = selectionGeneration;
           const targetRunner =
             this.config.selectedRunnerId || (this.auth.sandboxPoolReady ? 'auto:vm' : '');
+          const requestedModel = this.pendingNewSessionModel.trim();
           const created = await this.callCloudRpc<{ session_id: string }>('session.create', {
             runner_id: targetRunner,
-            model: this.config.defaultModel,
+            model: requestedModel,
             permission_mode: this.permissionMode,
           });
           if (selectionGeneration !== this.sessionSelectionGeneration) return;
+          if (requestedModel) {
+            this.sessionModelBySession.set(created.session_id, requestedModel);
+            this.pendingNewSessionModel = '';
+          } else {
+            this.sessionModelBySession.delete(created.session_id);
+          }
           this.activeSessionId = created.session_id;
           this.notifyListeners();
           await this.ensureSubscribed(created.session_id);
@@ -2007,6 +2176,7 @@ export class CloudBotBridgeController {
             type: 'currentSession',
             data: { sessionId: created.session_id },
           });
+          this.emitModelState(created.session_id);
           break;
         }
 
@@ -2034,10 +2204,12 @@ export class CloudBotBridgeController {
             this.subscribedSessions.delete(sid);
             this.gappedSessions.delete(sid);
             this.pendingHistoryBuffers.delete(sid);
+            this.sessionModelBySession.delete(sid);
             this.clearSessionGates(sid);
             if (this.activeSessionId === sid) {
               this.activeSessionId = null;
               this.sendHostMessage({ type: 'currentSession', data: { sessionId: null } });
+              this.emitModelState(null);
             }
             await this.refreshSessions();
           }
@@ -2074,13 +2246,20 @@ export class CloudBotBridgeController {
           if (!sessionId) {
             const targetRunner =
               this.config.selectedRunnerId || (this.auth.sandboxPoolReady ? 'auto:vm' : '');
+            const requestedModel = this.pendingNewSessionModel.trim();
             const created = await this.callCloudRpc<{ session_id: string }>('session.create', {
               runner_id: targetRunner,
-              model: this.config.defaultModel,
+              model: requestedModel,
               permission_mode: this.permissionMode,
             });
             if (selectionGeneration !== this.sessionSelectionGeneration) return;
             sessionId = created.session_id;
+            if (requestedModel) {
+              this.sessionModelBySession.set(sessionId, requestedModel);
+              this.pendingNewSessionModel = '';
+            } else {
+              this.sessionModelBySession.delete(sessionId);
+            }
             this.activeSessionId = sessionId;
             this.notifyListeners();
             // Emit `session_bound` first so `@vcoder/ui` migrates optimistic pre-session messages!
@@ -2096,6 +2275,7 @@ export class CloudBotBridgeController {
             await this.refreshSessions();
             if (selectionGeneration !== this.sessionSelectionGeneration) return;
             this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
+            this.emitModelState(sessionId);
           } else {
             await this.ensureSubscribed(sessionId);
           }
@@ -2355,21 +2535,26 @@ export class CloudBotBridgeController {
           break;
         }
 
+        case 'setProvider': {
+          this.emitModelState(this.activeSessionId);
+          break;
+        }
+
         case 'setModel': {
-          const model = typeof msg.model === 'string' && msg.model ? msg.model : null;
+          const model = typeof msg.model === 'string' ? msg.model.trim() : '';
           if (!model) break;
-          this.updateConfig({ defaultModel: model });
-          if (this.activeSessionId && this.socket?.readyState === WS_OPEN) {
-            await this.callCloudRpc('session.set_model', {
-              session_id: this.activeSessionId,
-              model,
-            });
+          if (this.activeSessionId) {
+            this.sessionModelBySession.set(this.activeSessionId, model);
+            if (this.socket?.readyState === WS_OPEN) {
+              await this.callCloudRpc('session.set_model', {
+                session_id: this.activeSessionId,
+                model,
+              });
+            }
+          } else {
+            this.pendingNewSessionModel = model;
           }
-          this.sendHostMessage({
-            type: 'settingsChanged',
-            sessionId: this.activeSessionId ?? undefined,
-            data: { model },
-          });
+          this.emitModelState(this.activeSessionId);
           break;
         }
 
