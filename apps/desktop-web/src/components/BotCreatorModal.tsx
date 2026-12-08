@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Share2, Sparkles, Upload, UserPlus, X } from 'lucide-react';
 import { Button } from '@vcoder/ui/components/button';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -16,6 +16,7 @@ interface BotCreatorModalProps {
   machineInfo: MachineStatusInfo | null;
   controller?: CloudBotBridgeController;
   onClose: () => void;
+  onRefreshTemplates?: () => Promise<void> | void;
   onCreate: (input: CreateBotParams) => Promise<BotSummary>;
   onImportSpec?: (rawJson: string) => Promise<BotSummary>;
   onImportShareCode?: (code: string, runnerId?: string) => Promise<BotSummary>;
@@ -29,6 +30,7 @@ export function BotCreatorModal({
   machineInfo,
   controller,
   onClose,
+  onRefreshTemplates,
   onCreate,
   onImportSpec,
   onImportShareCode,
@@ -43,6 +45,12 @@ export function BotCreatorModal({
   const [sharePreview, setSharePreview] = useState<BotSharePreviewInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      void onRefreshTemplates?.();
+    }
+  }, [open, onRefreshTemplates]);
 
   if (!open) return null;
 

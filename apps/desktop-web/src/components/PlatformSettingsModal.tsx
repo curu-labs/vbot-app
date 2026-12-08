@@ -300,6 +300,40 @@ export function PlatformSettingsModal({
                 </div>
               </div>
 
+              {adminData.hub_status?.configured && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">外部 VBot Hub 热同步目录</div>
+                    <div className="truncate font-mono text-2xs text-muted-foreground">
+                      {adminData.hub_status.hub_dir || '已配置外部 MCP 目录'}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setErr(null);
+                      setMsg(null);
+                      try {
+                        await controller.callCloudRpc('admin.hub.sync', {});
+                        await loadAll();
+                        setMsg('已从外部 VBot Hub 热同步最新岗位模板、公共技能与 MCP 目录');
+                      } catch (e) {
+                        setErr(e instanceof Error ? e.message : String(e));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <RefreshCw className="mr-1 size-3" />
+                    同步 Hub
+                  </Button>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <div className="font-semibold text-foreground">租户用户与持久云电脑管控</div>
                 {adminData.users.map((u) => (

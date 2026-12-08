@@ -321,11 +321,22 @@ export interface AdminUserInfo {
   machine_status: string;
 }
 
+export interface HubSyncStatusInfo {
+  configured: boolean;
+  hub_dir?: string;
+  last_synced_at_ms?: number;
+  templates_updated: number;
+  skills_updated: number;
+  apps_updated: number;
+  last_error?: string;
+}
+
 export interface AdminOverviewInfo {
   users: AdminUserInfo[];
   catalog_apps: CatalogAppItem[];
   public_skills: BotSkillItem[];
   market: MarketTemplateItem[];
+  hub_status?: HubSyncStatusInfo;
 }
 
 export function resolveActiveCloudController(): CloudBotBridgeController {
@@ -423,6 +434,17 @@ export function useBotWorkspace() {
     [controller, markBotSeen],
   );
 
+  const refreshTemplates = useCallback(async () => {
+    try {
+      const res = await controller.callCloudRpc<{ templates: BotTemplate[] }>('bot.templates', {});
+      if (Array.isArray(res?.templates)) {
+        setTemplates(res.templates);
+      }
+    } catch {
+      // ignore transient disconnect
+    }
+  }, [controller]);
+
   useEffect(() => {
     if (cloudSnap.connectionStatus !== 'connected') {
       bootstrappedRef.current = false;
@@ -432,19 +454,14 @@ export function useBotWorkspace() {
     bootstrappedRef.current = true;
     void refreshAll(firstConnect);
     if (firstConnect) {
-      void controller
-        .callCloudRpc<{ templates: BotTemplate[] }>('bot.templates', {})
-        .then((res) => {
-          if (Array.isArray(res?.templates)) setTemplates(res.templates);
-        })
-        .catch(() => {});
+      void refreshTemplates();
     }
 
     const poll = setInterval(() => {
       void refreshAll(false);
     }, 5000);
     return () => clearInterval(poll);
-  }, [cloudSnap.connectionStatus, controller, refreshAll]);
+  }, [cloudSnap.connectionStatus, controller, refreshAll, refreshTemplates]);
 
   const selectBot = useCallback(
     async (botId: string) => {
@@ -609,6 +626,7 @@ export function useBotWorkspace() {
     machineInfo,
     isBotUnread,
     refreshAll,
+    refreshTemplates,
     selectBot,
     createBot,
     importBotSpec,

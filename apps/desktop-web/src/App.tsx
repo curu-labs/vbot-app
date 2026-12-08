@@ -61,6 +61,7 @@ function App() {
     machineInfo,
     isBotUnread,
     refreshAll,
+    refreshTemplates,
     selectBot,
     createBot,
     importBotSpec,
@@ -507,6 +508,7 @@ function App() {
           machineInfo={machineInfo}
           controller={controller}
           onClose={() => setCreatorOpen(false)}
+          onRefreshTemplates={refreshTemplates}
           onCreate={createBot}
           onImportSpec={importBotSpec}
           onImportShareCode={importShareCode}
