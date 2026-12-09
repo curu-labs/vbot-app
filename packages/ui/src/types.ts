@@ -1,7 +1,7 @@
 /**
  * Webview Types
  *
- * All Host ↔ Webview wire/domain types are canonically defined in `@vcoder/shared`
+ * All Host ↔ Webview wire/domain types are canonically defined in `@vbot/shared`
  * and re-exported here for UI store and component convenience.
  */
 
@@ -52,7 +52,7 @@ import type {
     EditorContextMessage, SkillItemsMessage, AgentDefinitionsMessage, DesktopWorkspaceStateMessage,
     MultiBufferDiffsMessage, RestoreSessionResultMessage, DesktopMenuActionMessage,
     HostToWebviewMessage, ExtensionMessage,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 
 export type {
     Session, Task, PermissionMode, EffortLevel, ErrorUpdate, SubagentRunUpdate,
@@ -364,7 +364,7 @@ export interface SessionState {
     createdAt: number;
     updatedAt: number;
     /** Execution summary for the last completed turn */
-    executionSummary?: import('@vcoder/shared').ExecutionSummaryUpdate;
+    executionSummary?: import('@vbot/shared').ExecutionSummaryUpdate;
     /** Cumulative token usage across all turns */
     cumulativeUsage?: { inputTokens: number; outputTokens: number };
     /** Team messages extracted from history transcripts */
@@ -482,7 +482,7 @@ export interface AppState {
     // Overlay state (mgmt panel / sessionHistory / teams)
     mgmtOpen: boolean;
     mgmtTab: 'general' | 'providers' | 'plugins' | 'mcp' | 'permissions';
-    generalSettings: import('@vcoder/shared').GeneralSettingsData | null;
+    generalSettings: import('@vbot/shared').GeneralSettingsData | null;
     sessionHistoryOpen: boolean;
     teamsOpen: boolean;
     providerCatalog: ProviderCatalogMessage['data'] | null;
@@ -528,7 +528,7 @@ export interface AppState {
     /** 最近一次编辑回合元数据（模型失败后的 Retry 依据）。 */
     lastEditedTurn: {
         requestId: string;
-        operation?: import('@vcoder/shared').ConversationEditOperation;
+        operation?: import('@vbot/shared').ConversationEditOperation;
         sessionId: string;
         targetMessageId: string;
         replacementMessageId: string;

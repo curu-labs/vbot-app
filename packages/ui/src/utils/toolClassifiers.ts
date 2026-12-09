@@ -23,8 +23,8 @@ import {
     WEB_FETCH_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
     classifyMcpToolMutationKind,
-} from '@vcoder/shared';
-import { isMcpToolName } from '@vcoder/shared/permissions';
+} from '@vbot/shared';
+import { isMcpToolName } from '@vbot/shared/permissions';
 
 function lowerToolName(name: string): string {
     return name.toLowerCase();

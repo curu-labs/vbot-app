@@ -14,7 +14,7 @@
 | [`apps/desktop-web/`](apps/desktop-web/) | 工作台前端视图（React 19 + TypeScript）：AI 同事花名册、Pending 统一审批收件箱、岗位/技能/MCP 抽屉、交付物与账单面板、noVNC 云桌面接管及 K8s Coder 任务跳转 |
 | [`crates/vcoder-desktop/`](crates/vcoder-desktop/) | Tauri 2 原生桌面宿主：窗口与系统托盘、单实例守卫、本机 `0600` 凭据持久化、回环 SSO 登录移交与内嵌本地 `vcoder-runner` 生命周期管理 |
 | [`crates/vcoder-*`](crates/) | 从 [`vcoder-cloud`](https://github.com/curu-labs/vcoder-cloud) 单向同步的 6 个同构 Rust 执行器基础包（由 `pnpm check:runner-sync` SHA-256 只读守卫） |
-| [`packages/`](packages/) | 从上游 `vcoder` 单向同步的纯前端对话组件底座（由 `pnpm check:ui-sync` SHA-256 只读守卫） |
+| [`packages/`](packages/) | 本仓自有的纯前端对话组件与契约底座（`@vbot/ui` / `@vbot/shared` / `@vbot/core-contracts`） |
 | [`specs/agent-rpc/`](specs/agent-rpc/) | 客户端 ↔ 控制面 ↔ 执行器 JSON-RPC 与单调 `seq` 事件流契约 |
 
 ## 本地开发与构建
@@ -24,7 +24,7 @@
 ```bash
 pnpm install --frozen-lockfile
 
-# 1. 类型检查与前端构建（同时校验 UI 与 Runner 单向镜像完整性）
+# 1. 类型检查与前端构建（构建时同时校验 Runner 单向镜像完整性）
 pnpm typecheck
 pnpm build
 

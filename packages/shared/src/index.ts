@@ -1,10 +1,9 @@
 /**
- * VCoder Shared Contracts (100% browser-safe & Node-safe single entry)
+ * VBot Shared Contracts (100% browser-safe & Node-safe single entry)
  *
  * Pure protocol types, discriminated message unions, and pure helper functions.
- * Host-only runtime validators (`zod` schemas / `parseWebviewMessage`) live on
- * `@vcoder/shared/webview-messages` and `@vcoder/shared/rpc/server`; host-side
- * stateful services live in `@vcoder/server/host`.
+ * This package intentionally ships no host-only runtime validators or stateful
+ * host services; those belong to the native desktop host (`crates/vcoder-desktop`).
  */
 
 export * from './protocol';
@@ -32,4 +31,4 @@ export type {
     ExecutionSummaryEvent, TeamUpdateEvent, SettingsChangedEvent,
     ContextDetailEvent, CostDetailEvent, SlashCommandsEvent, SkillItemsEvent, IdleWarningEvent,
     ContextCompactingEvent, ContextCompactedEvent, ConversationEditedEvent, ConversationEditGenerationFailedEvent, ConversationEditOperation,
-} from '@vcoder/agent-core/runtime';
+} from '@vbot/core-contracts/runtime';

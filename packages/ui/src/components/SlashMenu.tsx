@@ -10,11 +10,11 @@
  * flagswitch（flagged 时切换模型）无后端，不渲染。
  */
 import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react';
-import { type EffortLevel } from '@vcoder/shared';
+import { type EffortLevel } from '@vbot/shared';
 import {
   BUILTIN_SLASH_COMMANDS,
   builtinSlashCommandsForHost,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { shallow } from '../store/createStore';
 import { postMessage } from '../bridge';

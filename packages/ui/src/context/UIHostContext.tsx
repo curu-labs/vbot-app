@@ -1,8 +1,8 @@
 /**
- * UIHostContext —— `@vcoder/ui` 与宿主外壳（VSCode Webview / Electron Desktop Workbench）之间的类型化能力契约。
+ * UIHostContext —— `@vbot/ui` 与宿主外壳（VSCode Webview / Electron Desktop Workbench）之间的类型化能力契约。
  *
  * 设计目的：
- * 1. 让 `@vcoder/ui` 内的通用组件（EmptyState / MarkdownContent / SlashMenu / Composer 等）
+ * 1. 让 `@vbot/ui` 内的通用组件（EmptyState / MarkdownContent / SlashMenu / Composer 等）
  *    通过 `useUIHost()` 获取宿主类型、环境变量与宿主动作回调，消除对 `globalThis.__vcoderHost`
  *    和裸 `window.dispatchEvent(new CustomEvent('vcoder:*'))` 的直接硬编码依赖。
  * 2. 保持向后兼容：当组件在独立单测或未包裹 `UIHostProvider` 的环境中渲染时，

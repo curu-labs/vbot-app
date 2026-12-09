@@ -1,9 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ErrorBoundary } from '@vcoder/ui/components/ErrorBoundary';
-import { I18nProvider } from '@vcoder/ui/i18n/I18nProvider';
-import { Toaster } from '@vcoder/ui/components/toast';
-import I18n, { resolveLanguage } from '@vcoder/ui/i18n';
+import { ErrorBoundary } from '@vbot/ui/components/ErrorBoundary';
+import { I18nProvider } from '@vbot/ui/i18n/I18nProvider';
+import { Toaster } from '@vbot/ui/components/toast';
+import I18n, { resolveLanguage } from '@vbot/ui/i18n';
 import App from './App.tsx';
 
 export function mountDesktopWebview(): void {

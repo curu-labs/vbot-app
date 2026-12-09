@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MgmtTabId, PermissionMode, UiLanguage } from '@vcoder/shared';
+import type { MgmtTabId, PermissionMode, UiLanguage } from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { shallow } from '../store/createStore';
 import { postMessage } from '../bridge';

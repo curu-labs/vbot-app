@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Share2, Sparkles, Upload, UserPlus, X } from 'lucide-react';
-import { Button } from '@vcoder/ui/components/button';
+import { Button } from '@vbot/ui/components/button';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
   BotSharePreviewInfo,

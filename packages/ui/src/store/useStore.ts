@@ -1,6 +1,6 @@
 import { create } from './createStore';
 import type { AppState, UiLanguage } from '../types';
-import type { EffortLevel } from '@vcoder/shared';
+import type { EffortLevel } from '@vbot/shared';
 import { loadPersistedState, savePersistedState } from '../utils/persist';
 import { getHostInitialModel, getHostInitialUiLanguage } from '../utils/hostGlobals';
 import type { AppStore } from './slices';

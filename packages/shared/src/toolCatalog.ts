@@ -1,1 +1,1 @@
-export * from '@vcoder/agent-core/tools/catalog';
+export * from '@vbot/core-contracts/tools/catalog';

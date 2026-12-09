@@ -1,6 +1,6 @@
-# @vcoder/ui
+# @vbot/ui
 
-VCoder 的共享前端 UI 包，供 VSCode 插件与 Desktop 使用。源码直接导出（`main` 指向 `src/index.ts`），无独立构建步骤。
+VBot 自有的通用对话与设计系统 UI 包，供 [`apps/desktop-web`](../../apps/desktop-web/README.md) 使用。源码直接导出（`main` 指向 `src/index.ts`），无独立构建步骤。
 
 ## 技术栈
 - 前端框架：React 19
@@ -9,7 +9,7 @@ VCoder 的共享前端 UI 包，供 VSCode 插件与 Desktop 使用。源码直�
 - 图标：Lucide
 - 状态管理：Zustand
 - Markdown渲染：Streamdown
-n
+
 ## 目录结构
 ```
 packages/ui
@@ -38,13 +38,13 @@ packages/ui
 
 ## 使用
 ```ts
-import { ... } from '@vcoder/ui';           // 入口：src/index.ts
+import { ... } from '@vbot/ui';           // 入口：src/index.ts
 
 // 引用components、hooks、lib、styles 等推荐 子路径：src/* 方式
-import { ... } from '@vcoder/ui/components/xxx'; // 组件
-import { ... } from '@vcoder/ui/hooks/xxx'; // hook
-import { ... } from '@vcoder/ui/lib/xxx'; // lib
-import { ... } from '@vcoder/ui/style/xxx'; // 样式
+import { ... } from '@vbot/ui/components/xxx'; // 组件
+import { ... } from '@vbot/ui/hooks/xxx'; // hook
+import { ... } from '@vbot/ui/lib/xxx'; // lib
+import { ... } from '@vbot/ui/style/xxx'; // 样式
 ```
 
 ## 组件
@@ -57,7 +57,7 @@ import { ... } from '@vcoder/ui/style/xxx'; // 样式
 - 如果 shadcn 无法覆盖，自定义基础组件也建议基于 shadcn 或 base-ui 实现。
 
 ### 业务组件
-文件名 PascalCase，与 VCoder 的会话、权限、工具等场景绑定。
+文件名 PascalCase，与会话、权限、工具等场景绑定。
 
 注：由于历史架构原因，业务组件目前与基础组件同在 `components` 文件夹中，靠文件名风格区分（基础组件 kebab-case，业务组件 PascalCase）。后续计划将业务组件拆分出去，`components` 只保留基础组件，保持目录干净。在此之前：
 - 新增业务组件不要继续放入 `components`，应放在 `components` 之外的业务目录（如 `chat/`），避免增加迁移成本。

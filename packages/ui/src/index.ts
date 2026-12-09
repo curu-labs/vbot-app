@@ -1,5 +1,5 @@
 /**
- * @vcoder/ui - Shared UI components
+ * @vbot/ui - Shared UI components
  *
  * This is a source-only package. Consumers use Vite aliases
  * to import directly from TypeScript source.

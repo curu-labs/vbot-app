@@ -6,12 +6,12 @@
  */
 import { Check, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useStore } from '@vcoder/ui/store/useStore';
-import { shallow } from '@vcoder/ui/store/createStore';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { postMessage } from '@vcoder/ui/bridge';
-import { subscribeHostMessages } from '@vcoder/ui/hostMessageBus';
-import { FileViewerContent } from '@vcoder/ui/components/FileViewerPanel';
+import { useStore } from '@vbot/ui/store/useStore';
+import { shallow } from '@vbot/ui/store/createStore';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { postMessage } from '@vbot/ui/bridge';
+import { subscribeHostMessages } from '@vbot/ui/hostMessageBus';
+import { FileViewerContent } from '@vbot/ui/components/FileViewerPanel';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,10 +21,10 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@vcoder/ui/components/alert-dialog';
-import { createReviewSourceSnapshot, getReviewDraftScope, selectCurrentReviewDraftComments } from '@vcoder/ui/utils/reviewDraftScope';
-import { Tabs, TabsList, TabsTrigger } from '@vcoder/ui/components/tabs';
-import { cn } from '@vcoder/ui/lib/utils';
+} from '@vbot/ui/components/alert-dialog';
+import { createReviewSourceSnapshot, getReviewDraftScope, selectCurrentReviewDraftComments } from '@vbot/ui/utils/reviewDraftScope';
+import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
+import { cn } from '@vbot/ui/lib/utils';
 import type { ChangesScope, MultiBufferDiffEntry } from './inspectorUtils';
 
 export function DesktopChangesPane() {

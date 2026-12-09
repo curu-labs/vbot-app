@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import { Button } from '@vcoder/ui/components/button';
+import { Button } from '@vbot/ui/components/button';
 import type { PendingInboxItem } from '../botClient.ts';
 
 interface PendingInboxModalProps {

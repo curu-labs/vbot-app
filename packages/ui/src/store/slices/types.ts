@@ -1,6 +1,6 @@
-import type { QueueItemView } from '@vcoder/shared';
+import type { QueueItemView } from '@vbot/shared';
 import type { AppState, ChatMessage, ComposerDraft, ContentBlock, ToolCall, UiLanguage, SessionStatus, SessionState, PendingApproval, BackgroundCompletion, QueueAttachment, ReviewStats } from '../../types';
-import type { Task, PermissionMode, EffortLevel, ErrorUpdate, SubagentRunUpdate, HistorySession, HistoryChatMessage, HistoryTeammateMessage, FileChangeUpdate, SessionCompleteReason, PermissionRule, PersistentSessionInfo, SlashMenuItem, CostDetailUpdate, RuntimeEvent, WorkspaceEntry } from '@vcoder/shared';
+import type { Task, PermissionMode, EffortLevel, ErrorUpdate, SubagentRunUpdate, HistorySession, HistoryChatMessage, HistoryTeammateMessage, FileChangeUpdate, SessionCompleteReason, PermissionRule, PersistentSessionInfo, SlashMenuItem, CostDetailUpdate, RuntimeEvent, WorkspaceEntry } from '@vbot/shared';
 
 export type SetState<T extends object> = (
     partial: Partial<T> | ((state: T) => Partial<T>)
@@ -19,7 +19,7 @@ export interface MessagesSlice {
     setThoughtMeta: (meta: { seconds?: number; tokens?: string }, sessionId?: string) => void;
     addToolCall: (toolCall: ToolCall, sessionId?: string) => void;
     updateToolCall: (id: string, updates: Partial<ToolCall>, sessionId?: string) => void;
-    confirmTool: (toolCallId: string, confirmed: boolean, options?: { remember?: 'session' | 'global'; trustAlways?: boolean; permissionScope?: 'directory'; trust?: import('@vcoder/shared').BashTrustSelection; editedContent?: string }, sessionId?: string) => void;
+    confirmTool: (toolCallId: string, confirmed: boolean, options?: { remember?: 'session' | 'global'; trustAlways?: boolean; permissionScope?: 'directory'; trust?: import('@vbot/shared').BashTrustSelection; editedContent?: string }, sessionId?: string) => void;
     answerQuestion: (toolCallId: string, answer: string, sessionId?: string) => void;
     enqueueApproval: (approval: PendingApproval) => void;
     /** Drop the approval for (session, tool call); without a session, every approval with that tool call id. */
@@ -63,15 +63,15 @@ export interface SessionsSlice {
     beginEditSubmission: (sessionId: string, requestId: string) => boolean;
     rejectEditSubmission: (sessionId: string, requestId: string, error: string) => void;
     /** Host 已确认分支落盘：原子替换消息流并切换 live。 */
-    applyConversationEdited: (event: import('@vcoder/shared').ConversationEditedEvent) => void;
-    markEditGenerationFailed: (event: import('@vcoder/shared').ConversationEditGenerationFailedEvent) => void;
+    applyConversationEdited: (event: import('@vbot/shared').ConversationEditedEvent) => void;
+    markEditGenerationFailed: (event: import('@vbot/shared').ConversationEditGenerationFailedEvent) => void;
     /** 被移除的后续消息数量（确认对话框用）。 */
     getRemovedCountForEdit: (sessionId: string, targetMessageId: string) => number;
     /**
      * 提交编辑（rpc editHistoryMessage）。宿主拒绝 / 超时 / 参数非法都走 rejectEditSubmission，
      * 受理后由 conversation_edited 事件完成。返回 false 表示未发出（已有提交在途等）。
      */
-    submitEdit: (sessionId: string, targetMessageId: string, content: string, rewindMode?: import('../../types').RewindMode, operation?: import('@vcoder/shared').ConversationEditOperation) => boolean;
+    submitEdit: (sessionId: string, targetMessageId: string, content: string, rewindMode?: import('../../types').RewindMode, operation?: import('@vbot/shared').ConversationEditOperation) => boolean;
     regenerateMessage: (sessionId: string, messageId: string) => boolean;
     /** 模型失败后以当前编辑消息为目标重试（复用同一编辑协议）。 */
     retryLastEdit: () => void;
@@ -100,7 +100,7 @@ export interface UiSlice {
     setEditorContext: (ctx: import('../../types').EditorContext | null) => void;
     setMgmtOpen: (open: boolean) => void;
     setMgmtTab: (tab: 'general' | 'providers' | 'plugins' | 'mcp' | 'permissions') => void;
-    setGeneralSettings: (data: import('@vcoder/shared').GeneralSettingsData | null) => void;
+    setGeneralSettings: (data: import('@vbot/shared').GeneralSettingsData | null) => void;
     setSessionHistoryOpen: (open: boolean) => void;
     setTeamsOpen: (open: boolean) => void;
     setProviderCatalog: (catalog: import('../../types').ProviderCatalogMessage['data'] | null) => void;
@@ -113,7 +113,7 @@ export interface UiSlice {
     appendToComposerDraft: (text: string, autoSend?: boolean) => void;
     setUsageOpen: (open: boolean) => void;
     setViewer: (viewer: AppState['viewer']) => void;
-    setChangeLedger: (sessionId: string | null, entries: import('@vcoder/shared').ChangeLedgerEntry[]) => void;
+    setChangeLedger: (sessionId: string | null, entries: import('@vbot/shared').ChangeLedgerEntry[]) => void;
     setDesktopWorkspaceState: (state: AppState['desktopWorkspaceState']) => void;
     addReviewDraftComment: (comment: import('../../types').ReviewDraftInput) => string;
     removeReviewDraftComment: (id: string) => void;

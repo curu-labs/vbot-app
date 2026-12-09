@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   frontend:
-    name: Frontend (UI/Runner Sync, Typecheck & Build)
+    name: Frontend (Runner Sync, Typecheck & Build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

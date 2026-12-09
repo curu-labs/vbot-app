@@ -11,11 +11,11 @@
     "prefix": ""
   },
   "aliases": {
-    "components": "@vcoder/ui/components",
-    "utils": "@vcoder/ui/lib/utils",
-    "hooks": "@vcoder/ui/hooks",
-    "lib": "@vcoder/ui/lib",
-    "ui": "@vcoder/ui/components"
+    "components": "@vbot/ui/components",
+    "utils": "@vbot/ui/lib/utils",
+    "hooks": "@vbot/ui/hooks",
+    "lib": "@vbot/ui/lib",
+    "ui": "@vbot/ui/components"
   },
   "iconLibrary": "lucide"
 }

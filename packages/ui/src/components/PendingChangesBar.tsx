@@ -3,7 +3,7 @@ import { useStore } from '../store/useStore';
 import { postMessage } from '../bridge';
 import { useI18n } from '../i18n/I18nProvider';
 import { cn } from '../lib/utils';
-import { getDiffLineStats, type DiffLineStats } from '@vcoder/shared';
+import { getDiffLineStats, type DiffLineStats } from '@vbot/shared';
 import { ArrowUp, File, Square } from 'lucide-react';
 import {
   AlertDialog,

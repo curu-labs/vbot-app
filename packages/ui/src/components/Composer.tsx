@@ -10,13 +10,13 @@ import {
   isSupportedAttachmentFile,
   isSupportedAttachmentImage,
   normalizeExt,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { selectEffectivePermissionMode } from '../store/slices/helpers';
 import { PermissionModePicker, usePermissionModeCycle } from './PermissionModePicker';
 import { shallow } from '../store/createStore';
 import { postMessage, rpc } from '../bridge';
-import { RpcError } from '@vcoder/shared/rpc';
+import { RpcError } from '@vbot/shared/rpc';
 import { useI18n } from '../i18n/I18nProvider';
 import { useUIHost } from '../context/UIHostContext';
 import { cn } from '../lib/utils';
@@ -53,7 +53,7 @@ import { RewindPopover } from './composer/RewindPopover';
 import { ComposerQueueList } from './composer/ComposerQueueList';
 import AttachmentList from '../chat/AttachmentList';
 import { Activity, ArrowUp, FileIcon, Files, GitBranch, Plus, Square, SquareSlash, Upload } from 'lucide-react';
-import type { WorkspaceEntry } from '@vcoder/shared';
+import type { WorkspaceEntry } from '@vbot/shared';
 import { searchWorkspaceEntries } from '../hostQueries';
 import { Button } from './button';
 import {

@@ -4,7 +4,7 @@
 import {
   SUPPORTED_ATTACHMENT_FILE_EXTS,
   SUPPORTED_ATTACHMENT_IMAGE_EXTS,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 import type { ComposerAttachment } from '../types';
 
 export const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024;

@@ -5,7 +5,7 @@
  * - 菜单打开时 1..N 直接选择；方向键 / Enter / 首字母 / Esc 由菜单原语提供
  */
 import { useState, type KeyboardEvent } from 'react';
-import type { PermissionMode } from '@vcoder/shared';
+import type { PermissionMode } from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { selectEffectivePermissionMode } from '../store/slices/helpers';
 import { useI18n } from '../i18n/I18nProvider';

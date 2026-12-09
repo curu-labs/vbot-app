@@ -1,1 +1,1 @@
-export * from '@vcoder/agent-core/sdk';
+export * from '@vbot/core-contracts/sdk';

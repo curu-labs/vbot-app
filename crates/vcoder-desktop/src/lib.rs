@@ -44,7 +44,7 @@ pub struct DesktopShellConfig {
     pub workspace_root: PathBuf,
     /// Start background Bot daemon immediately on launch
     pub bot_enabled_initially: bool,
-    /// Optional path to compiled `@vcoder/desktop-webview` or `@vcoder/web-bot` dist directory
+    /// Optional path to compiled `apps/desktop-web` (`@vbot/desktop-web`) dist directory
     pub web_dist_dir: Option<PathBuf>,
     /// Optional path to `desktop-config.json` for persistent projects & file notes
     pub state_config_file: Option<PathBuf>,

@@ -2,7 +2,7 @@ import { postMessage } from '../../bridge';
 import type { ChatMessage, ContentBlock, SessionState, AppState } from './types';
 import {
     normalizeDisplayToolName,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 import { isDebugSessionTraceEnabled, isDebugThinkingEnabled } from '../../utils/hostGlobals';
 
 const debugThinking = isDebugThinkingEnabled();

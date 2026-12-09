@@ -1,9 +1,9 @@
 /**
  * Cloud Bot Host Bridge (`acquireVsCodeApi` implementation over WebSocket JSON-RPC 2.0)
  *
- * Connects `@vcoder/ui` directly to Go `services/agent-core` (`agent-cored` `/ws/client`),
+ * Connects `@vbot/ui` directly to Go `services/agent-core` (`agent-cored` `/ws/client`),
  * enabling both the Web Bot (browser SPA) and the Rust Desktop Bot Shell (`vcoder-desktop`)
- * to share 100% of `@vcoder/ui` components, Zustand state slices, and diff/approval UX
+ * to share 100% of `@vbot/ui` components, Zustand state slices, and diff/approval UX
  * without duplicating message routers.
  */
 import {
@@ -28,8 +28,8 @@ import {
   type UserQuestion,
   type WorkspaceEntriesQuery,
   type WorkspaceEntry,
-} from '@vcoder/shared';
-import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vcoder/shared/rpc';
+} from '@vbot/shared';
+import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/shared/rpc';
 
 /**
  * Derives `WorkspaceEntry[]` (folders + files) from a runner's flat relative file list,
@@ -2263,7 +2263,7 @@ export class CloudBotBridgeController {
             }
             this.activeSessionId = sessionId;
             this.notifyListeners();
-            // Emit `session_bound` first so `@vcoder/ui` migrates optimistic pre-session messages!
+            // Emit `session_bound` first so `@vbot/ui` migrates optimistic pre-session messages!
             this.sendRuntimeEvent({
               type: 'session_bound',
               sessionId,
@@ -3408,7 +3408,7 @@ function formatPromptWithAttachments(
 let singletonController: CloudBotBridgeController | null = null;
 
 /**
- * Installs `globalThis.acquireVsCodeApi` before `@vcoder/ui` modules evaluate.
+ * Installs `globalThis.acquireVsCodeApi` before `@vbot/ui` modules evaluate.
  */
 export function installGlobalCloudBotBridge(
   options?: CloudBotBridgeOptions,

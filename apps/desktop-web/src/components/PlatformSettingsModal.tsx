@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Cpu, RefreshCw, Shield, X } from 'lucide-react';
-import { Button } from '@vcoder/ui/components/button';
-import { cn } from '@vcoder/ui/lib/utils';
+import { Button } from '@vbot/ui/components/button';
+import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { AdminOverviewInfo, UserLLMConfigInfo } from '../botClient.ts';
 import { AdminConsoleSection } from './AdminConsoleSection.tsx';

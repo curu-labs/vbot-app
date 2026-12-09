@@ -5,7 +5,7 @@
 
 import { getState, setState } from '../bridge';
 
-import type { EffortLevel, PermissionMode } from '@vcoder/shared';
+import type { EffortLevel, PermissionMode } from '@vbot/shared';
 
 // Keys to persist
 export type PersistedState = {

@@ -23,8 +23,8 @@ import {
   type WebviewToHostWireMessage,
   type WorkspaceEntriesQuery,
   type WorkspaceEntry,
-} from '@vcoder/shared';
-import { isRpcRequest, type RpcRequestEnvelope } from '@vcoder/shared/rpc';
+} from '@vbot/shared';
+import { isRpcRequest, type RpcRequestEnvelope } from '@vbot/shared/rpc';
 import {
   CloudBotBridgeController,
   buildWorkspaceEntriesFromFiles,

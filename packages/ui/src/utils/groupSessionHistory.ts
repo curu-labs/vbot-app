@@ -1,4 +1,4 @@
-import type { HistorySession, Session } from '@vcoder/shared';
+import type { HistorySession, Session } from '@vbot/shared';
 import type { PendingApproval, SessionState } from '../types';
 
 /** 历史会话列表每页条数（滚动加载）。 */

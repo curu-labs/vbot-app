@@ -8,8 +8,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { computeBashTrustScopeChoices } from '@vcoder/shared';
-import type { BashTrustDuration, BashTrustScope } from '@vcoder/shared';
+import { computeBashTrustScopeChoices } from '@vbot/shared';
+import type { BashTrustDuration, BashTrustScope } from '@vbot/shared';
 import type { PendingApproval } from '../types';
 import { useStore } from '../store/useStore';
 import { useI18n } from '../i18n/I18nProvider';

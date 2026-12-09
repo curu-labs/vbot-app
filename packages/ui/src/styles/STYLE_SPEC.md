@@ -179,7 +179,7 @@ VSCode 会向 Webview 自动注入主题类名：`.vscode-light`（亮色）、`
 宿主入口 CSS 由「两行引入 + 覆盖段」组成：
 
 ```css
-@import '@vcoder/ui/styles/globals.css';
+@import '@vbot/ui/styles/globals.css';
 @source './**/*.{ts,tsx}';
 
 /* 宿主覆盖段：只覆盖 --vc-* 语义令牌 */
@@ -211,7 +211,7 @@ VSCode 会向 Webview 自动注入主题类名：`.vscode-light`（亮色）、`
 **VSCode 插件端**
 
 ```css
-@import '@vcoder/ui/styles/globals.css';
+@import '@vbot/ui/styles/globals.css';
 @source './**/*.{ts,tsx}';
 
 :root {
@@ -230,7 +230,7 @@ VSCode 会向 Webview 自动注入主题类名：`.vscode-light`（亮色）、`
 **其他 App 端（如桌面端）**
 
 ```css
-@import '@vcoder/ui/styles/globals.css';
+@import '@vbot/ui/styles/globals.css';
 @source './**/*.{ts,tsx}';
 
 :root {

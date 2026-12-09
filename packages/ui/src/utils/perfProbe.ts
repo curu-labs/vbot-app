@@ -7,7 +7,7 @@
  */
 import { postMessage } from '../bridge';
 import { setHostDispatchMeasurer } from '../hostMessageBus';
-import type { PerfReportMessage, WebviewPerfStat } from '@vcoder/shared';
+import type { PerfReportMessage, WebviewPerfStat } from '@vbot/shared';
 
 type Stat = WebviewPerfStat;
 

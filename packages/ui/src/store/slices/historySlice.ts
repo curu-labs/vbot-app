@@ -1,5 +1,5 @@
 import type { SliceCreator, HistorySlice, ChatMessage, ToolCall, HistoryChatMessage, AppState } from './types';
-import type { SubagentRunUpdate } from '@vcoder/shared';
+import type { SubagentRunUpdate } from '@vbot/shared';
 import { normalizeToolName, createId, createSessionState, appendContentBlock, cleanupTextBuffer, cleanupThoughtBuffer, cleanupAllTextBuffers, cleanupAllThoughtBuffers, selectEffectivePermissionMode } from './helpers';
 import { postMessage } from '../../bridge';
 

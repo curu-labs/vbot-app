@@ -2,13 +2,13 @@
  * VCoder Protocol Types
  */
 
-import type { BashTrustDuration, BashTrustInput, BashTrustScope, ExternalPermissionMode } from '@vcoder/agent-core/permissions';
+import type { BashTrustDuration, BashTrustInput, BashTrustScope, ExternalPermissionMode } from '@vbot/core-contracts/permissions';
 // Bash 两级信任类型随协议导出，webview 不直接依赖 agent-core。
 export type { BashTrustDuration, BashTrustInput, BashTrustScope };
 // ErrorCode 的唯一定义在 agent-core（ErrorEvent 的 code 字段用它做类型约束），
 // 这里 re-export 保持既有 import 路径不变。
-export type { ErrorCode } from '@vcoder/agent-core/runtime';
-import type { ErrorCode } from '@vcoder/agent-core/runtime';
+export type { ErrorCode } from '@vbot/core-contracts/runtime';
+import type { ErrorCode } from '@vbot/core-contracts/runtime';
 
 export type {
     PluginManifest,
@@ -96,7 +96,7 @@ export type CustomProviderMap = Record<string, CustomProviderConfig>;
 /**
  * Permission modes a user may set.
  *
- * Derived from `@vcoder/agent-core/permissions` (`EXTERNAL_PERMISSION_MODES`)
+ * Derived from `@vbot/core-contracts/permissions` (`EXTERNAL_PERMISSION_MODES`)
  * so the WebView, the host runtime and the CLI share one list. agent-core also
  * knows the gated internal modes (`auto`, `bubble`), which are intentionally not
  * part of this type — see `isPermissionModeAvailable`.

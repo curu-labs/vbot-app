@@ -1,9 +1,9 @@
 /**
- * DesktopChatStage —— 桌面端专属中央工作区舞台（组件级复用 @vcoder/ui，告别插件端单栏整页照搬）。
+ * DesktopChatStage —— 桌面端专属中央工作区舞台（组件级复用 @vbot/ui，告别插件端单栏整页照搬）。
  *
  * 与 VSCode 插件端 ChatView 的核心区别：
  * 1. 顶部以会话标题与真实工作区上下文为主，集中提供命令和面板入口。
- * 2. 按需组合 @vcoder/ui 的核心领域组件（MessageStream / Composer / PermissionCard / TodoWidget 等），
+ * 2. 按需组合 @vbot/ui 的核心领域组件（MessageStream / Composer / PermissionCard / TodoWidget 等），
  *    剔除插件端冗余的侧滑历史 Drawer 与全屏遮罩 FileViewerPanel。
  * 3. 当右侧 Changes 审查抽屉已展开时，自动隐藏输入框上方重复的 PendingChangesBar。
  */
@@ -25,8 +25,8 @@ import {
   TeamsPanel,
   UsagePanel,
   useChatStageController,
-} from '@vcoder/ui/index';
-import { cn } from '@vcoder/ui/lib/utils';
+} from '@vbot/ui/index';
+import { cn } from '@vbot/ui/lib/utils';
 import type { BotSummary } from '../botClient.ts';
 import type { InspectorTab } from './DesktopInspector';
 import { DesktopStageHeader } from './DesktopStageHeader';

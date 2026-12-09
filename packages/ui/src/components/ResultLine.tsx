@@ -1,6 +1,6 @@
 /** 结果行（✓/✗/✦）与错误行 */
 
-import type { ErrorUpdate } from '@vcoder/shared';
+import type { ErrorUpdate } from '@vbot/shared';
 import { postMessage } from '../bridge';
 import { cn } from '../lib/utils';
 

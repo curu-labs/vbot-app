@@ -1,5 +1,5 @@
 import type { QueueSlice, SliceCreator } from './types';
-import type { QueueItemView } from '@vcoder/shared';
+import type { QueueItemView } from '@vbot/shared';
 import { postMessage } from '../../bridge';
 
 /**

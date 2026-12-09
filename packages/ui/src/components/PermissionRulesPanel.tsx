@@ -7,7 +7,7 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   categorizePermissionRuleToolName,
   type PermissionRule,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { shallow } from '../store/createStore';
 import { useI18n } from '../i18n/I18nProvider';

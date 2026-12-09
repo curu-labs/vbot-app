@@ -1,5 +1,5 @@
-import type { AppStore } from '@vcoder/ui/store/slices';
-import { sanitizeSessionTitle } from '@vcoder/ui/utils/sanitizeTitle';
+import type { AppStore } from '@vbot/ui/store/slices';
+import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
 
 export type DesktopTaskStatus = 'running' | 'attention' | 'failed' | 'completed' | 'stopped';
 export interface DesktopTaskRow { id: string; title: string; status: DesktopTaskStatus; live: boolean; }

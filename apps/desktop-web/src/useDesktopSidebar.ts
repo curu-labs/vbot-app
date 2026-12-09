@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { loadPersistedState, savePersistedState } from '@vcoder/ui/utils/persist';
+import { loadPersistedState, savePersistedState } from '@vbot/ui/utils/persist';
 
 const COMPACT_SIDEBAR_QUERY = '(max-width: 1024px)';
 

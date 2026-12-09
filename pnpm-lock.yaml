@@ -41,10 +41,10 @@ importers:
 
   apps/desktop-web:
     dependencies:
-      '@vcoder/shared':
+      '@vbot/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@vcoder/ui':
+      '@vbot/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@xterm/addon-fit':
@@ -89,7 +89,7 @@ importers:
 
   packages/shared:
     dependencies:
-      '@vcoder/agent-core':
+      '@vbot/core-contracts':
         specifier: workspace:*
         version: link:../core-contracts
       zod:
@@ -104,7 +104,7 @@ importers:
       '@shadcn/react':
         specifier: ^0.3.1
         version: 0.3.1(@types/react@19.2.7)(react@19.2.3)
-      '@vcoder/shared':
+      '@vbot/shared':
         specifier: workspace:*
         version: link:../shared
       class-variance-authority:

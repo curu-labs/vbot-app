@@ -1,13 +1,16 @@
-# Shared UI Mirror (`packages/`)
+# Shared Frontend Packages (`packages/`)
 
-本目录存放从上游 `VCoder` 仓库单向同步的纯前端基础包镜像（`packages/shared` 与 `packages/ui`），供 [`apps/desktop-web`](../apps/desktop-web/README.md) 在本地 pnpm workspace 中零私服、零构建差异地直接复用。
+本目录存放 VBot 自有的纯前端基础包，由本仓直接维护（不再从任何外部仓库同步），供 [`apps/desktop-web`](../apps/desktop-web/README.md) 通过 pnpm workspace 复用：
 
-## 共享边界与维护铁律
+| 包 | 路径 | 职责 |
+| :--- | :--- | :--- |
+| `@vbot/ui` | [`ui/`](ui/README.md) | 通用对话与设计系统底座：设计令牌、基础 UI 原语、消息气泡、Markdown/Mermaid/Shiki 代码块、流式 Thinking、工具与子代理卡片、Composer 输入框、窄宿主上下文（`UIHostContext`） |
+| `@vbot/shared` | `shared/` | 浏览器安全的跨边界协议类型、消息联合类型与纯函数 |
+| `@vbot/core-contracts` | `core-contracts/` | 模型目录、权限规则、运行时事件、工具目录等纯契约与纯逻辑 |
 
-1. **只放通用对话与设计系统底座**：
-   - 包含：设计令牌（`tokens.css`）、基础 UI 原语、消息气泡、Markdown/Mermaid/Shiki 代码块、流式 Thinking、工具与子代理卡片、Composer 输入框及窄宿主上下文（`UIHostContext`）。
-   - 不包含：`cloudBotBridge`、本地 Rust 宿主桥接、多项目侧栏、Bot 花名册、Pending 待办收件箱、定时/唤醒/MCP 抽屉与 VNC 远程桌面视图（以上均归属 `apps/desktop-web`）。
-2. **零 `agent-core` 依赖**：`packages/shared` 保持 100% 浏览器安全与无本地运行时依赖。
-3. **单向上游同步（禁止本仓手改）**：
-   - 需要修改通用对话组件或设计令牌时，在 `VCoder` 仓库修改验证后执行同步脚本更新本目录，并由本仓 CI 守卫只读一致性。
-   - 同机双端联调样式时，可临时通过本地未提交的 `pnpm.overrides` 指向 `../../VCoder/packages/*`（配合 Vite `resolve.dedupe: ['react', 'react-dom', 'zustand']` 与 Tailwind v4 `@source` 指令）。
+## 边界约定
+
+1. **只放通用对话与设计系统底座**：`cloudBotBridge`、本地 Rust 宿主桥接、多项目侧栏、Bot 花名册、Pending 待办收件箱、定时/唤醒/MCP 抽屉与 VNC 远程桌面视图等业务层均归属 `apps/desktop-web`。
+2. **100% 浏览器安全**：不得引入 Node I/O 模块或本地运行时依赖。
+3. **依赖方向单向**：`@vbot/ui` → `@vbot/shared` → `@vbot/core-contracts`；`packages/*` 不得反向依赖 `apps/*`。
+4. **运行时标识保持兼容**：`window.__VCODER_RUST_DESKTOP__`、`X-VCoder-Desktop-Token`、`.vcoder/` 路径、`vcoder.*` 存储键等是与 Rust 宿主 / Runner / 控制面之间的线上契约，修改前须与 [`specs/agent-rpc`](../specs/agent-rpc/README.md) 及对端同步变更。

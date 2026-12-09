@@ -3,13 +3,13 @@
  * Persistent AI Teammate workspace: Bot Roster + 1-on-1 Primary Session + Global Pending Inbox + Persistent Cloud Machine.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { useStore } from '@vcoder/ui/store/useStore';
-import { postMessage } from '@vcoder/ui/bridge';
-import { subscribeHostMessages } from '@vcoder/ui/hostMessageBus';
-import { useHostMessages } from '@vcoder/ui/hooks/useHostMessages';
-import { UIHostProvider } from '@vcoder/ui/context/UIHostContext';
-import { cn } from '@vcoder/ui/lib/utils';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { useStore } from '@vbot/ui/store/useStore';
+import { postMessage } from '@vbot/ui/bridge';
+import { subscribeHostMessages } from '@vbot/ui/hostMessageBus';
+import { useHostMessages } from '@vbot/ui/hooks/useHostMessages';
+import { UIHostProvider } from '@vbot/ui/context/UIHostContext';
+import { cn } from '@vbot/ui/lib/utils';
 import { useBotWorkspace } from './botClient.ts';
 import { BotCreatorModal } from './components/BotCreatorModal.tsx';
 import { BotDetailDrawer, type BotDetailTab } from './components/BotDetailDrawer.tsx';

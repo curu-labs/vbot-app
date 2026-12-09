@@ -4,7 +4,7 @@
  * 此前聊天错误展示分散在各组件里各自判断；新增错误码时只需在这里补一行
  * （Record 强制全覆盖，漏配会编译报错），两个 locale 的 `Error.*` 同步补文案。
  */
-import type { ErrorCode } from '@vcoder/shared';
+import type { ErrorCode } from '@vbot/shared';
 
 export interface ErrorPresentation {
     /** i18n `Error.*` 下的标题 key */

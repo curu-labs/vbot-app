@@ -9,7 +9,7 @@
  * - 底栏：[data-slot="ctx-foot"] 常态轻量提示 `/compact`；仅在 >80% 高水位时提供行内快速压缩链接（移除易误触的大号胶囊按钮）
  */
 import type { ComponentProps } from 'react';
-import type { ContextDetailUpdate } from '@vcoder/shared';
+import type { ContextDetailUpdate } from '@vbot/shared';
 import { postMessage } from '../bridge';
 import { useI18n } from '../i18n/I18nProvider';
 import { cn } from '../lib/utils';

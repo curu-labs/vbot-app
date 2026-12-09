@@ -5,7 +5,7 @@ import type {
     PluginRegistryListResult,
     InstalledPlugin,
     PluginDownloadProgress,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 import { postMessage } from '../../bridge';
 import type { SliceCreator } from './types';
 

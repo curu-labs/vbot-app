@@ -1,15 +1,15 @@
 /** Connection and execution status for the native desktop host. */
 import { useCallback, useId, useState, useSyncExternalStore } from 'react';
 import { CircleAlert, Cloud, LoaderCircle, Monitor, RefreshCw } from 'lucide-react';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { Button } from '@vcoder/ui/components/button';
-import { Alert, AlertDescription, AlertTitle } from '@vcoder/ui/components/alert';
-import { Field, FieldGroup, FieldLabel } from '@vcoder/ui/components/field';
-import { Input } from '@vcoder/ui/components/input';
-import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@vcoder/ui/components/popover';
-import { Separator } from '@vcoder/ui/components/separator';
-import { cn } from '@vcoder/ui/lib/utils';
-import { useStore } from '@vcoder/ui/store/useStore';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { Button } from '@vbot/ui/components/button';
+import { Alert, AlertDescription, AlertTitle } from '@vbot/ui/components/alert';
+import { Field, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
+import { Input } from '@vbot/ui/components/input';
+import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@vbot/ui/components/popover';
+import { Separator } from '@vbot/ui/components/separator';
+import { cn } from '@vbot/ui/lib/utils';
+import { useStore } from '@vbot/ui/store/useStore';
 import { getRustDesktopController, type RustDesktopHostController } from '../rustDesktopBridge.ts';
 
 export default function DesktopBotStatusPillLoaded() {

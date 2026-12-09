@@ -7,7 +7,7 @@
  * items to all subscribers (RPC client, Zustand store hook, changes editor,
  * desktop workbench panes, etc.).
  */
-import { normalizeHostMessages, type HostToWebviewMessage } from '@vcoder/shared';
+import { normalizeHostMessages, type HostToWebviewMessage } from '@vbot/shared';
 
 export type HostMessageListener = (message: HostToWebviewMessage) => void;
 export type HostDispatchMeasurer = (messageCount: number, fn: () => void) => void;

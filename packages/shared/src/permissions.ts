@@ -22,7 +22,7 @@ export {
     // Bash 两级信任：webview 用同一套范围矩阵渲染第二层选项
     computeBashTrustScopeChoices,
     type BashTrustScopeChoice,
-} from '@vcoder/agent-core/permissions';
+} from '@vbot/core-contracts/permissions';
 
 import type { PermissionRule } from './protocol';
 

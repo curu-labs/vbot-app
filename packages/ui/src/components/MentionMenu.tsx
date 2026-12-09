@@ -14,7 +14,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { cn } from '../lib/utils';
 import { Popover, PopoverContent } from './popover';
 import { FolderOpen, Terminal } from 'lucide-react';
-import type { Attachment, WorkspaceEntry } from '@vcoder/shared';
+import type { Attachment, WorkspaceEntry } from '@vbot/shared';
 import { ExtFileIcon } from './icons';
 
 const MAX_MENTION_RESULTS = 50;

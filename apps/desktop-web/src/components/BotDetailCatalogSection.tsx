@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ClipboardPaste, Code2, ExternalLink, KeyRound, Moon, Play, QrCode, RefreshCw } from 'lucide-react';
-import { Button } from '@vcoder/ui/components/button';
-import { cn } from '@vcoder/ui/lib/utils';
+import { Button } from '@vbot/ui/components/button';
+import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
   BotSummary,

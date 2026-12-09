@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatLineRange, type Attachment as AttachmentType } from '@vcoder/shared';
+import { formatLineRange, type Attachment as AttachmentType } from '@vbot/shared';
 import { Attachment, AttachmentActions, AttachmentAction, AttachmentContent, AttachmentGroup, AttachmentTrigger } from '../components/attachment';
 import { ExtFileIcon } from '../components/icons';
 import { X, FolderOpen, FileImage, TerminalIcon } from 'lucide-react';

@@ -1,6 +1,6 @@
 {
-  "name": "@vcoder/shared",
-  "version": "0.0.0-mirror",
+  "name": "@vbot/shared",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,7 +9,7 @@
     "./rpc": "./src/rpc/index.ts"
   },
   "dependencies": {
-    "@vcoder/agent-core": "workspace:*",
+    "@vbot/core-contracts": "workspace:*",
     "zod": "4.3.6"
   }
 }

@@ -4,13 +4,13 @@
  */
 import { ArrowRightLeft, ArrowUp, ChevronRight, Crown, Diff, Folder, GitBranch, GitFork, Inbox, Monitor, Search, Settings, SlidersHorizontal, Terminal } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useStore } from '@vcoder/ui/store/useStore';
-import { shallow } from '@vcoder/ui/store/createStore';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { postMessage } from '@vcoder/ui/bridge';
-import { selectCurrentReviewDraftComments } from '@vcoder/ui/utils/reviewDraftScope';
-import { sanitizeSessionTitle } from '@vcoder/ui/utils/sanitizeTitle';
-import { cn } from '@vcoder/ui/lib/utils';
+import { useStore } from '@vbot/ui/store/useStore';
+import { shallow } from '@vbot/ui/store/createStore';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { postMessage } from '@vbot/ui/bridge';
+import { selectCurrentReviewDraftComments } from '@vbot/ui/utils/reviewDraftScope';
+import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
+import { cn } from '@vbot/ui/lib/utils';
 import type { BotSummary } from '../botClient.ts';
 import type { InspectorTab } from './DesktopInspector';
 import { DesktopBotStatusPill } from './DesktopBotStatusPill';

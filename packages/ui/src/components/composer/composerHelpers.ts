@@ -1,7 +1,7 @@
 /**
  * composerHelpers —— Composer 组件的模型能力、推理强度（Effort）、速度档位、权限模式轮换与图片缩放纯函数集。
  */
-import type { EffortLevel, PermissionMode } from '@vcoder/shared';
+import type { EffortLevel, PermissionMode } from '@vbot/shared';
 import type { AppStore } from '../../store/slices';
 import { shouldAnswerQuestionInComposer } from '../../utils/questionUtils';
 import type {

@@ -154,7 +154,7 @@ export interface StateChangeEvent extends BaseEvent {
 
 /**
  * Canonical set of error codes emitted across runtimes.
- * Defined here (not in @vcoder/shared) because shared re-exports these event
+ * Defined here (not in @vbot/shared) because shared re-exports these event
  * types from agent-core — the dependency direction forbids the reverse.
  */
 export type ErrorCode =

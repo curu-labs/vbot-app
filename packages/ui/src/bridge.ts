@@ -12,8 +12,8 @@ import {
     type HostBridgeApi,
     type HostCapabilities,
     type KnownWebviewMessage,
-} from '@vcoder/shared';
-import { createRpcClient, type RpcClient } from '@vcoder/shared/rpc';
+} from '@vbot/shared';
+import { createRpcClient, type RpcClient } from '@vbot/shared/rpc';
 import { subscribeHostMessages, type HostMessageListener } from './hostMessageBus';
 
 // In ESM webviews (`<script type="module">`), globals exposed as `window.acquireVsCodeApi`

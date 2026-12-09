@@ -3,8 +3,8 @@
  */
 import { Folder, Plus, Terminal, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { cn } from '@vcoder/ui/lib/utils';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { cn } from '@vbot/ui/lib/utils';
 import { DesktopTerminalViewport } from './DesktopTerminalViewport';
 import type { TerminalInstance } from './inspectorUtils';
 

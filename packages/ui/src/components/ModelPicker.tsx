@@ -2,7 +2,7 @@
  * 按钮触发的模型选择器：列表 → 参数暂存 → Apply，基于 Popover 向上定位。
  */
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
-import { detectSlashCommandHost, type EffortLevel } from '@vcoder/shared';
+import { detectSlashCommandHost, type EffortLevel } from '@vbot/shared';
 import { postMessage } from '../bridge';
 import { useI18n } from '../i18n/I18nProvider';
 import { useSpotlight } from '../hooks/useSpotlight';

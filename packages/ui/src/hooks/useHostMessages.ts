@@ -15,7 +15,7 @@ import {
   type InstalledPlugin,
   type PluginRegistryDetail,
   type PluginRegistryListResult,
-} from '@vcoder/shared';
+} from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { postMessage } from '../bridge';
 import { subscribeHostMessages } from '../hostMessageBus';

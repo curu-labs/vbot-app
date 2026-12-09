@@ -23,9 +23,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { Button } from '@vcoder/ui/components/button';
-import { useStore } from '@vcoder/ui/store/useStore';
-import { cn } from '@vcoder/ui/lib/utils';
+import { Button } from '@vbot/ui/components/button';
+import { useStore } from '@vbot/ui/store/useStore';
+import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
   BotDeliverable,

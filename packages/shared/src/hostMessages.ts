@@ -30,7 +30,7 @@ import {
     type RuntimeEventEnvelope,
     type RuntimeEventEnvelopeVersion,
     type SettingsChangedEvent,
-} from '@vcoder/agent-core/runtime';
+} from '@vbot/core-contracts/runtime';
 import {
     BRIDGE_PROTOCOL_VERSION,
     type AgentDefinitionUI,

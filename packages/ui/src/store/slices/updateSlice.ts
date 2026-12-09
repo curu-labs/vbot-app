@@ -1,5 +1,5 @@
 import type { SliceCreator, UpdateSlice, ToolCall, Task, SubagentRunUpdate, ErrorUpdate } from './types';
-import type { ConfirmationType } from '@vcoder/shared';
+import type { ConfirmationType } from '@vbot/shared';
 import { mutateMessages, createSessionState, migratePreSessionState, queueTextUpdate, flushTextBuffer, cleanupTextBuffer, cleanupAllTextBuffers, queueThoughtUpdate, flushThoughtBuffer, cleanupThoughtBuffer, cleanupAllThoughtBuffers, debugSessionTrace } from './helpers';
 import type { AppState } from './types';
 import { admitEventGeneration, resetSessionGenerations } from '../sessionGenerations';
@@ -135,7 +135,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
 
         switch (type) {
             case 'thinking_delta': {
-                const e = event as import('@vcoder/shared').ThinkingDeltaEvent;
+                const e = event as import('@vbot/shared').ThinkingDeltaEvent;
                 if (e.text) {
                     queueThoughtUpdate(e.text, get(), targetSessionId);
                 }
@@ -149,12 +149,12 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'text_delta': {
-                const e = event as import('@vcoder/shared').TextDeltaEvent;
+                const e = event as import('@vbot/shared').TextDeltaEvent;
                 queueTextUpdate(e.text, get(), targetSessionId);
                 break;
             }
             case 'tool_use': {
-                const e = event as import('@vcoder/shared').ToolUseEvent;
+                const e = event as import('@vbot/shared').ToolUseEvent;
                 get().addToolCall({
                     id: e.toolCall.id,
                     name: e.toolCall.name,
@@ -166,7 +166,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'tool_result': {
-                const e = event as import('@vcoder/shared').ToolResultEvent;
+                const e = event as import('@vbot/shared').ToolResultEvent;
                 const resultStr = typeof e.toolResult.content === 'string' ? e.toolResult.content : JSON.stringify(e.toolResult.content);
                 get().updateToolCall(e.toolResult.id, {
                     status: e.toolResult.isError ? 'failed' : 'completed',
@@ -176,7 +176,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'mcp_call': {
-                const e = event as import('@vcoder/shared').McpCallEvent;
+                const e = event as import('@vbot/shared').McpCallEvent;
                 get().addToolCall({
                     id: e.call.id,
                     name: `mcp__${e.call.server}__${e.call.tool}`,
@@ -188,12 +188,12 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'task_list': {
-                const e = event as import('@vcoder/shared').TaskListEvent;
+                const e = event as import('@vbot/shared').TaskListEvent;
                 get().setTasks(e.tasks as Task[], targetSessionId);
                 break;
             }
             case 'file_change': {
-                const e = event as import('@vcoder/shared').FileChangeEvent;
+                const e = event as import('@vbot/shared').FileChangeEvent;
                 const change = e.change;
                 set((s) => {
                     const newSessionStates = new Map(s.sessionStates);
@@ -215,7 +215,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'subagent_run': {
-                const e = event as import('@vcoder/shared').SubagentRunEvent;
+                const e = event as import('@vbot/shared').SubagentRunEvent;
                 const run = e.run as SubagentRunUpdate;
                 set((prevState) => {
                     const newSessionStates = new Map(prevState.sessionStates);
@@ -232,7 +232,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'error': {
-                const e = event as import('@vcoder/shared').ErrorEvent;
+                const e = event as import('@vbot/shared').ErrorEvent;
                 const errorUpdate: ErrorUpdate = {
                     code: e.error.code ?? 'UNKNOWN_ERROR',
                     message: e.error.message,
@@ -285,7 +285,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             }
             case 'permission_resolved': {
                 // 宿主已自动放行（新规则覆盖），撤下卡片；工具继续执行
-                const e = event as import('@vcoder/shared').PermissionResolvedEvent;
+                const e = event as import('@vbot/shared').PermissionResolvedEvent;
                 const queued = get().pendingApprovals.some((a) =>
                     a.toolCallId === e.request.id && (!a.sessionId || a.sessionId === targetSessionId));
                 // 只处理确有挂起卡片的请求，避免为未知 id 凭空创建工具行
@@ -295,7 +295,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'confirmation_request': {
-                const e = event as import('@vcoder/shared').ConfirmationRequestEvent;
+                const e = event as import('@vbot/shared').ConfirmationRequestEvent;
                 const request = e.request;
 
                 // 注意：即使该 toolCallId 已经是 awaiting_confirmation（重复投递的
@@ -350,19 +350,19 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'session_switch': {
-                const e = event as import('@vcoder/shared').SessionSwitchEvent;
+                const e = event as import('@vbot/shared').SessionSwitchEvent;
                 console.log('[updateSlice] session_switch:', e.previousSessionId, '->', e.newSessionId);
                 get().setCurrentSession(e.newSessionId);
                 break;
             }
             case 'execution_summary': {
-                const e = event as import('@vcoder/shared').ExecutionSummaryEvent;
+                const e = event as import('@vbot/shared').ExecutionSummaryEvent;
                 set((prevState) => {
                     const newSessionStates = new Map(prevState.sessionStates);
                     const sessionState = newSessionStates.get(targetSessionId) ?? createSessionState(targetSessionId);
                     newSessionStates.set(targetSessionId, {
                         ...sessionState,
-                        executionSummary: e.summary as import('@vcoder/shared').ExecutionSummaryUpdate,
+                        executionSummary: e.summary as import('@vbot/shared').ExecutionSummaryUpdate,
                         updatedAt: Date.now(),
                     });
                     return { sessionStates: newSessionStates };
@@ -379,7 +379,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'team_update': {
-                const e = event as import('@vcoder/shared').TeamUpdateEvent;
+                const e = event as import('@vbot/shared').TeamUpdateEvent;
                 const team = e.team;
                 set((prevState) => {
                     const teams = new Map(prevState.activeTeams);
@@ -390,7 +390,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                             teamName: team.teamName,
                             description: team.description,
                             leadSessionId: team.leadSessionId,
-                            members: team.members as import('@vcoder/shared').TeamMemberInfo[],
+                            members: team.members as import('@vbot/shared').TeamMemberInfo[],
                         });
                     }
                     return { activeTeams: teams };
@@ -398,7 +398,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'settings_changed': {
-                const e = event as import('@vcoder/shared').SettingsChangedEvent;
+                const e = event as import('@vbot/shared').SettingsChangedEvent;
                 const updates: Partial<AppState> = {};
                 if (e.settings?.model) updates.model = e.settings.model;
                 if (e.settings?.effort) updates.effort = e.settings.effort as AppState['effort'];
@@ -417,7 +417,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'token_usage': {
-                const e = event as import('@vcoder/shared').TokenUsageEvent;
+                const e = event as import('@vbot/shared').TokenUsageEvent;
                 set((prevState) => {
                     const newSessionStates = new Map(prevState.sessionStates);
                     const sessionState = newSessionStates.get(targetSessionId) ?? createSessionState(targetSessionId);
@@ -442,26 +442,26 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'context_detail': {
-                const e = event as import('@vcoder/shared').ContextDetailEvent;
+                const e = event as import('@vbot/shared').ContextDetailEvent;
                 // 仅接收当前活跃会话的用量：历史预览中的轮询回包、后台会话事件一律丢弃
                 const s = get();
                 if (s.viewMode !== 'live' || targetSessionId !== s.currentSessionId) break;
-                set({ contextDetail: e.detail as import('@vcoder/shared').ContextDetailUpdate });
+                set({ contextDetail: e.detail as import('@vbot/shared').ContextDetailUpdate });
                 break;
             }
             case 'cost_detail': {
-                const e = event as import('@vcoder/shared').CostDetailEvent;
-                set({ costDetail: e.detail as import('@vcoder/shared').CostDetailUpdate });
+                const e = event as import('@vbot/shared').CostDetailEvent;
+                set({ costDetail: e.detail as import('@vbot/shared').CostDetailUpdate });
                 break;
             }
             case 'slash_commands': {
-                const e = event as import('@vcoder/shared').SlashCommandsEvent;
+                const e = event as import('@vbot/shared').SlashCommandsEvent;
                 get().setSlashCommands(e.commands);
                 break;
             }
             case 'skill_items': {
-                const e = event as import('@vcoder/shared').SkillItemsEvent;
-                get().setSkillItems(e.items as import('@vcoder/shared').SlashMenuItem[]);
+                const e = event as import('@vbot/shared').SkillItemsEvent;
+                get().setSkillItems(e.items as import('@vbot/shared').SlashMenuItem[]);
                 break;
             }
             case 'session_restart': {
@@ -475,7 +475,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'state_change': {
-                const e = event as import('@vcoder/shared').StateChangeEvent;
+                const e = event as import('@vbot/shared').StateChangeEvent;
                 // Map agent-core states to ACP persistent session states
                 const acpState = e.state === 'idle' ? 'idle' as const
                     : e.state === 'thinking' || e.state === 'tool_executing' ? 'processing' as const
@@ -499,7 +499,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'queue_changed': {
-                const e = event as import('@vcoder/shared').QueueChangedEvent;
+                const e = event as import('@vbot/shared').QueueChangedEvent;
                 get().applyQueueSnapshot(e.sessionId, e.revision, e.items, e.generation);
                 break;
             }
@@ -508,7 +508,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 // 消失，这里补上与空闲时直接发送一致的乐观回显：用户消息 + assistant
                 // 占位 + loading/压缩态。context_compacted 到来时会整体替换消息列表，
                 // 这些乐观消息随之清掉；宿主执行结束后发 slashCommandHandled 复位。
-                const e = event as import('@vcoder/shared').QueuedSlashDueEvent;
+                const e = event as import('@vbot/shared').QueuedSlashDueEvent;
                 const sessionMessages = targetSessionId && targetSessionId !== get().currentSessionId
                     ? get().sessionStates.get(targetSessionId)?.messages ?? []
                     : get().messages;
@@ -532,7 +532,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'queued_message_delivered': {
-                const e = event as import('@vcoder/shared').QueuedMessageDeliveredEvent;
+                const e = event as import('@vbot/shared').QueuedMessageDeliveredEvent;
                 // Text streamed so far belongs to the assistant turn before this
                 // message; flush it so the user card lands after it.
                 flushTextBuffer(get(), targetSessionId);
@@ -578,14 +578,14 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'idle_warning': {
-                const e = event as import('@vcoder/shared').IdleWarningEvent;
+                const e = event as import('@vbot/shared').IdleWarningEvent;
                 get().startIdleCountdown(e.remainingMs);
                 break;
             }
             case 'session_complete': {
-                const e = event as import('@vcoder/shared').SessionCompleteEvent;
+                const e = event as import('@vbot/shared').SessionCompleteEvent;
                 get().handleSessionComplete(
-                    e.reason as import('@vcoder/shared').SessionCompleteReason,
+                    e.reason as import('@vbot/shared').SessionCompleteReason,
                     e.message,
                     e.error ? { code: (e.error.code ?? 'UNKNOWN_ERROR') as ErrorUpdate['code'], message: e.error.message } : undefined,
                     targetSessionId,
@@ -593,7 +593,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'context_compacted': {
-                const e = event as import('@vcoder/shared').ContextCompactedEvent;
+                const e = event as import('@vbot/shared').ContextCompactedEvent;
                 const summaryBlock = e.summary ? `\n\n${e.summary}` : '';
                 const compactMessage = {
                     id: `sys-compact-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -639,13 +639,13 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'conversation_edited': {
-                const e = event as import('@vcoder/shared').ConversationEditedEvent;
+                const e = event as import('@vbot/shared').ConversationEditedEvent;
                 // 仅当宿主确认分支落盘后才原子替换消息流（无乐观更新）。
                 get().applyConversationEdited(e);
                 break;
             }
             case 'conversation_edit_generation_failed': {
-                const e = event as import('@vcoder/shared').ConversationEditGenerationFailedEvent;
+                const e = event as import('@vbot/shared').ConversationEditGenerationFailedEvent;
                 get().markEditGenerationFailed(e);
                 break;
             }

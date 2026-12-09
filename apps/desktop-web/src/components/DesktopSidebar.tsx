@@ -4,13 +4,13 @@
 
 import { Archive, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Diff, Folder, GitBranch, GitFork, MessageSquare, Plus, Search, Settings, Trash2, TriangleAlert } from 'lucide-react';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import type { HistorySession } from '@vcoder/shared';
-import { useStore } from '@vcoder/ui/store/useStore';
-import { shallow } from '@vcoder/ui/store/createStore';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { postMessage } from '@vcoder/ui/bridge';
-import { sanitizeSessionTitle } from '@vcoder/ui/utils/sanitizeTitle';
-import { groupByDate } from '@vcoder/ui/utils/timeFormat';
+import type { HistorySession } from '@vbot/shared';
+import { useStore } from '@vbot/ui/store/useStore';
+import { shallow } from '@vbot/ui/store/createStore';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { postMessage } from '@vbot/ui/bridge';
+import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
+import { groupByDate } from '@vbot/ui/utils/timeFormat';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,11 +20,11 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@vcoder/ui/components/alert-dialog';
-import { Popover, PopoverContent, PopoverTrigger } from '@vcoder/ui/components/popover';
-import { Collapsible, CollapsibleContent } from '@vcoder/ui/components/collapsible';
-import { Button } from '@vcoder/ui/components/button';
-import { cn } from '@vcoder/ui/lib/utils';
+} from '@vbot/ui/components/alert-dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
+import { Collapsible, CollapsibleContent } from '@vbot/ui/components/collapsible';
+import { Button } from '@vbot/ui/components/button';
+import { cn } from '@vbot/ui/lib/utils';
 import type { InspectorTab } from './DesktopInspector';
 import { selectDesktopTasks, desktopTasksEqual, type DesktopTaskStatus } from './desktopTaskNavigation';
 

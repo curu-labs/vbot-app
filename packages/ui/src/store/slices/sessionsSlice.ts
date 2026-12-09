@@ -13,7 +13,7 @@ import {
     selectEffectivePermissionMode,
 } from './helpers';
 import { rpc } from '../../bridge';
-import { RpcError } from '@vcoder/shared/rpc';
+import { RpcError } from '@vbot/shared/rpc';
 import { getQueueItems } from './queueSlice';
 
 export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({

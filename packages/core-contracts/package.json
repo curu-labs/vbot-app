@@ -1,6 +1,6 @@
 {
-  "name": "@vcoder/agent-core",
-  "version": "0.0.0-mirror",
+  "name": "@vbot/core-contracts",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {

@@ -1,4 +1,4 @@
-import type { EffortLevel } from '@vcoder/shared';
+import type { EffortLevel } from '@vbot/shared';
 
 /** Effort levels shown on the 4-dot slider, in ascending order. */
 export const EFFORT_SLIDER_LEVELS = ['low', 'medium', 'high', 'max'] as const;

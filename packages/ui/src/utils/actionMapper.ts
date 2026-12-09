@@ -44,8 +44,8 @@ import {
     TOOL_SEARCH_TOOL_NAME,
     WEB_FETCH_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
-} from '@vcoder/shared';
-import { isMcpToolName, mcpInfoFromString } from '@vcoder/shared/permissions';
+} from '@vbot/shared';
+import { isMcpToolName, mcpInfoFromString } from '@vbot/shared/permissions';
 
 /** Entry type categories */
 export type StepEntryType =

@@ -11,7 +11,7 @@
  *    完整打通服务端队列的编辑（queueUpdate）、调序（queueReorder）、移除（queueRemove）与清空（queueClear）。
  */
 import { useEffect, useRef, useState } from 'react';
-import type { QueueItemView } from '@vcoder/shared';
+import type { QueueItemView } from '@vbot/shared';
 import { useI18n } from '../../i18n/I18nProvider';
 import { cn } from '../../lib/utils';
 import { shallow } from '../../store/createStore';

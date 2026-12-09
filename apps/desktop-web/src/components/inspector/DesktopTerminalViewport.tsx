@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
-import { cn } from '@vcoder/ui/lib/utils';
+import { cn } from '@vbot/ui/lib/utils';
 import { getDesktopPty, type TerminalInstance } from './inspectorUtils';
 
 export function DesktopTerminalViewport({ terminal, visible }: { terminal: TerminalInstance; visible: boolean }) {

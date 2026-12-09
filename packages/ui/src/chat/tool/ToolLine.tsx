@@ -4,7 +4,7 @@ import type { ToolCall } from '../../types';
 import { useI18n } from '../../i18n/I18nProvider';
 import { parseDiffRowsWithLineNumbers } from '../../utils/diffHunks';
 import { abbrevHome, relativizePath, workspaceRoot } from '../../utils/pathUtils';
-import { isMcpToolName, mcpInfoFromString } from '@vcoder/shared/permissions';
+import { isMcpToolName, mcpInfoFromString } from '@vbot/shared/permissions';
 import {
   TraceCollapsible,
   TraceCollapsibleTrigger,

@@ -10,7 +10,7 @@
  *  - 未列入此表的消息类型仍走 `parseWebviewMessage` 的旧字段表 / 透传，逐步迁移。
  */
 import { z } from 'zod';
-import { EXTERNAL_PERMISSION_MODES } from '@vcoder/agent-core/permissions';
+import { EXTERNAL_PERMISSION_MODES } from '@vbot/core-contracts/permissions';
 
 const id = z.string().min(1);
 

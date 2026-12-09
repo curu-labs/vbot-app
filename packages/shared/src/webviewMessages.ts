@@ -5,8 +5,8 @@
  * bundles consume this closed discriminated union.
  *
  * 本文件只含类型与纯函数（zod 仅 `import type`，编译期擦除），webview 可安全 import。
- * 关键消息的类型由 `./webviewMessageSchemas` 的 zod schema 推导，宿主入口
- * `parseWebviewMessage`（`@vcoder/shared/webview-messages`，仅宿主）用同一份 schema 校验。
+ * 关键消息的类型由 `./webviewMessageSchemas` 的 zod schema 推导，宿主侧可复用同一份
+ * schema 做运行时校验。
  */
 
 import type { z } from 'zod';

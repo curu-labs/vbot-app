@@ -9,7 +9,7 @@
  * - applied 且 canRevert → revertChange（AlertDialog 二次确认）
  */
 import { useState } from 'react';
-import type { ChangeLedgerEntry, ChangeLedgerStatus } from '@vcoder/shared';
+import type { ChangeLedgerEntry, ChangeLedgerStatus } from '@vbot/shared';
 import { postMessage } from '../bridge';
 import { useI18n } from '../i18n/I18nProvider';
 import { cn } from '../lib/utils';

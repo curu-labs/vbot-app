@@ -3,15 +3,15 @@
  */
 import { ChevronDown, ChevronRight, ChevronUp, Diff, File, Folder, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useStore } from '@vcoder/ui/store/useStore';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { postMessage } from '@vcoder/ui/bridge';
-import { fetchWorkspaceEntries } from '@vcoder/ui/hostQueries';
-import { FileViewerContent } from '@vcoder/ui/components/FileViewerPanel';
-import { Collapsible, CollapsibleContent } from '@vcoder/ui/components/collapsible';
-import { useFixedVirtualWindow } from '@vcoder/ui/components/virtual-list';
-import { cn } from '@vcoder/ui/lib/utils';
-import type { FileViewerData } from '@vcoder/shared';
+import { useStore } from '@vbot/ui/store/useStore';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { postMessage } from '@vbot/ui/bridge';
+import { fetchWorkspaceEntries } from '@vbot/ui/hostQueries';
+import { FileViewerContent } from '@vbot/ui/components/FileViewerPanel';
+import { Collapsible, CollapsibleContent } from '@vbot/ui/components/collapsible';
+import { useFixedVirtualWindow } from '@vbot/ui/components/virtual-list';
+import { cn } from '@vbot/ui/lib/utils';
+import type { FileViewerData } from '@vbot/shared';
 import {
   buildFileTree,
   flattenFileTree,

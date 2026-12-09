@@ -244,4 +244,4 @@ export {
 // NOTE: `loadPermissionRulesFromDisk` (./diskRules) is deliberately NOT re-exported
 // here. It pulls in Node-only `fs`/`path` via the settings loader, and this barrel
 // is bundled into the browser WebView. Import it from the Node-only subpath
-// `@vcoder/agent-core/permissions/disk` instead.
+// `@vbot/core-contracts/permissions/disk` instead.

@@ -1,11 +1,11 @@
 /**
- * Typed RPC queries for Host → Webview state hydration (`@vcoder/shared/rpc`).
+ * Typed RPC queries for Host → Webview state hydration (`@vbot/shared/rpc`).
  *
  * Uses `bridge.rpc.request(...)` as the primary request/response channel and
  * falls back to `bridge.postMessage(...)` only when `bridge.rpc` is omitted by
- * partial unit-test mocks of `@vcoder/ui/bridge`.
+ * partial unit-test mocks of `@vbot/ui/bridge`.
  */
-import type { AuditStatsData, EcosystemData, ProviderCatalogData, WorkspaceEntriesQuery, WorkspaceEntry } from '@vcoder/shared';
+import type { AuditStatsData, EcosystemData, ProviderCatalogData, WorkspaceEntriesQuery, WorkspaceEntry } from '@vbot/shared';
 import * as bridge from './bridge';
 import type { AppStore } from './store/slices/types';
 

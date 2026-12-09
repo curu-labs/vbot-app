@@ -1,5 +1,5 @@
 /**
- * DesktopCommandPalette —— 桌面端全局命令与跳转面板（⌘K / Ctrl+K，基于 @vcoder/ui CommandDialog 原语）。
+ * DesktopCommandPalette —— 桌面端全局命令与跳转面板（⌘K / Ctrl+K，基于 @vbot/ui CommandDialog 原语）。
  *
  * 统一聚合：
  * - 工作台动作（Review Changes / Project Files / Terminal / New Worktree / Sync Worktree / Submit Review）
@@ -8,13 +8,13 @@
  * - Git Worktree 与最近项目切换（Worktrees & Projects）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useStore } from '@vcoder/ui/store/useStore';
-import { selectCurrentReviewDraftComments } from '@vcoder/ui/utils/reviewDraftScope';
-import { useI18n } from '@vcoder/ui/i18n/I18nProvider';
-import { shallow } from '@vcoder/ui/store/createStore';
-import { postMessage } from '@vcoder/ui/bridge';
-import { fetchWorkspaceEntries } from '@vcoder/ui/hostQueries';
-import { sanitizeSessionTitle } from '@vcoder/ui/utils/sanitizeTitle';
+import { useStore } from '@vbot/ui/store/useStore';
+import { selectCurrentReviewDraftComments } from '@vbot/ui/utils/reviewDraftScope';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { shallow } from '@vbot/ui/store/createStore';
+import { postMessage } from '@vbot/ui/bridge';
+import { fetchWorkspaceEntries } from '@vbot/ui/hostQueries';
+import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
 import { ArrowUp, ChevronLeft, Diff, File, Folder, GitBranch, MessageSquare, Plus, RefreshCw, Terminal, type LucideIcon } from 'lucide-react';
 import {
   Command,
@@ -25,7 +25,7 @@ import {
   CommandItem,
   CommandList,
   CommandShortcut,
-} from '@vcoder/ui/components/command';
+} from '@vbot/ui/components/command';
 
 export interface DesktopCommandPaletteProps {
   open: boolean;
