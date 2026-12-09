@@ -20,11 +20,11 @@ clap.workspace = true
 portable-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-vcoder-fs = { path = "../vcoder-fs" }
-vcoder-protocol = { path = "../vcoder-protocol" }
-vcoder-runner = { path = "../vcoder-runner" }
-vcoder-sandbox = { path = "../vcoder-sandbox" }
-vcoder-search = { path = "../vcoder-search" }
+vcoder-fs.workspace = true
+vcoder-protocol.workspace = true
+vcoder-runner.workspace = true
+vcoder-sandbox.workspace = true
+vcoder-search.workspace = true
 
 [features]
 default = []

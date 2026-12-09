@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   frontend:
-    name: Frontend (Runner Sync, Typecheck & Build)
+    name: Frontend (Typecheck & Build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,12 +23,11 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check:runner-sync
       - run: pnpm typecheck
       - run: pnpm build
 
   rust:
-    name: Rust Desktop Host & Embedded Runner
+    name: Rust Desktop Host (embedded runner from agent-core)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

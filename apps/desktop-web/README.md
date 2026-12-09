@@ -11,4 +11,4 @@ Tauri 2 桌面端纯前端工作台（React 19 + TypeScript + Vite + Tailwind CS
 - **Vite 与 Tailwind CSS v4 必配规则**：
   - `src/index.css` 显式声明 `@source "../../../packages/ui/src";` 确保 Tailwind v4 扫描共享组件类名；
   - `vite.config.ts` 固定配置 `resolve.dedupe: ['react', 'react-dom', 'zustand']` 防止跨路径联调产生多实例。
-- **契约唯一来源**：所有跨边界消息与 RPC 类型对齐 [`specs/agent-rpc`](../../specs/agent-rpc/README.md)。
+- **契约唯一来源**：所有跨边界消息与 RPC 类型对齐 [`agent-core/specs/agent-rpc`](https://github.com/curu-labs/agent-core/tree/main/specs/agent-rpc)。
