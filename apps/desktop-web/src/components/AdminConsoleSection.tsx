@@ -138,6 +138,12 @@ export function AdminConsoleSection({
 
   // Users state
   const [userQuery, setUserQuery] = useState('');
+  const [createUserOpen, setCreateUserOpen] = useState(false);
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newIsAdmin, setNewIsAdmin] = useState(false);
+  const [resetPassTarget, setResetPassTarget] = useState<AdminUserInfo | null>(null);
+  const [resetPassValue, setResetPassValue] = useState('');
   const [deletingUser, setDeletingUser] = useState<AdminUserInfo | null>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
 
@@ -590,24 +596,157 @@ export function AdminConsoleSection({
       {/* 1. USERS MANAGEMENT */}
       {section === 'users' && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-sm font-semibold text-foreground">租户用户与持久云电脑管控</div>
               <div className="text-2xs text-muted-foreground">
-                管理用户管理员角色、禁用/解封账号（禁用时自动休眠其云电脑），以及清理已禁用账号数据。
+                新建本地账号、重置本地密码、管理管理员角色、禁用/解封账号及清理已禁用账号数据。
               </div>
             </div>
-            <div className="relative w-56">
-              <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
-              <input
-                type="text"
-                value={userQuery}
-                onChange={(e) => setUserQuery(e.target.value)}
-                placeholder="搜索用户 ID / 组织..."
-                className="w-full rounded-lg border border-input bg-background py-1.5 pr-2.5 pl-8 text-xs"
-              />
+            <div className="flex items-center gap-2">
+              <div className="relative w-48">
+                <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+                <input
+                  type="text"
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                  placeholder="搜索用户 ID / 组织..."
+                  className="w-full rounded-lg border border-input bg-background py-1.5 pr-2.5 pl-8 text-xs"
+                />
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setCreateUserOpen((v) => !v)}
+              >
+                <Plus className="mr-1 size-3.5" />
+                新建本地用户
+              </Button>
             </div>
           </div>
+
+          {createUserOpen && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const uname = newUsername.trim();
+                if (!/^[a-zA-Z0-9_.-]{2,32}$/.test(uname)) {
+                  setErr('用户名需为 2 到 32 位，且只能包含字母、数字、_ . -');
+                  return;
+                }
+                if (newPassword.length < 6) {
+                  setErr('初始密码长度至少 6 位');
+                  return;
+                }
+                void runAdminAction(async () => {
+                  await controller.callCloudRpc('admin.users.create', {
+                    username: uname,
+                    password: newPassword,
+                    is_admin: newIsAdmin,
+                  });
+                  setNewUsername('');
+                  setNewPassword('');
+                  setNewIsAdmin(false);
+                  setCreateUserOpen(false);
+                  return `已创建本地账号 ${uname}，用户现在可通过用户名与初始密码登录`;
+                });
+              }}
+              className="space-y-2.5 rounded-xl border border-primary/35 bg-primary/5 p-3.5"
+            >
+              <div className="font-semibold text-foreground">新建本地账号（供无企业 SSO 环境使用）</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="用户名（2~32 位 字母/数字/_.-）"
+                  className="rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                />
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="初始密码（至少 6 位）"
+                  className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-xs text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={newIsAdmin}
+                      onChange={(e) => setNewIsAdmin(e.target.checked)}
+                    />
+                    设为管理员
+                  </label>
+                  <div className="flex gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setCreateUserOpen(false)}
+                    >
+                      取消
+                    </Button>
+                    <Button type="submit" size="sm" disabled={busy}>
+                      创建账号
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {resetPassTarget && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (resetPassValue.length < 6) {
+                  setErr('新密码长度至少 6 位');
+                  return;
+                }
+                const target = resetPassTarget;
+                const pass = resetPassValue;
+                void runAdminAction(async () => {
+                  await controller.callCloudRpc('admin.users.update', {
+                    org_id: target.org_id,
+                    user_id: target.user_id,
+                    password: pass,
+                  });
+                  setResetPassTarget(null);
+                  setResetPassValue('');
+                  return `已为 ${target.user_id} 设置新的本地登录密码`;
+                });
+              }}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3"
+            >
+              <span className="font-medium text-foreground">
+                为用户 <code>{resetPassTarget.user_id}</code> 设置/重置本地密码：
+              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  value={resetPassValue}
+                  onChange={(e) => setResetPassValue(e.target.value)}
+                  placeholder="输入新密码（至少 6 位）"
+                  className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setResetPassTarget(null);
+                    setResetPassValue('');
+                  }}
+                >
+                  取消
+                </Button>
+                <Button type="submit" size="sm" disabled={busy || resetPassValue.length < 6}>
+                  保存密码
+                </Button>
+              </div>
+            </form>
+          )}
 
           {deletingUser && (
             <div className="space-y-2.5 rounded-xl border border-destructive/45 bg-destructive-subtle p-3.5">
@@ -704,6 +843,11 @@ export function AdminConsoleSection({
                           BYOK
                         </span>
                       )}
+                      {u.has_local_password && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-sans text-2xs text-muted-foreground">
+                          本地密码
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-2xs text-muted-foreground">
                       同事 {u.bot_count} · 会话 {u.session_count ?? 0} · 云电脑 {u.machine_id || '—'} ({u.machine_status})
@@ -732,6 +876,19 @@ export function AdminConsoleSection({
                       <option value="member">普通成员</option>
                       <option value="admin">管理员</option>
                     </select>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        setResetPassTarget(u);
+                        setResetPassValue('');
+                      }}
+                    >
+                      设密码
+                    </Button>
 
                     <Button
                       type="button"

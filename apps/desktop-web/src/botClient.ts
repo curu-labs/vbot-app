@@ -78,8 +78,26 @@ export interface UpdateBotParams {
 
 export interface BotMemory {
   memory_id: string;
-  bot_id: string;
+  bot_id?: string;
+  scope?: 'bot' | 'team' | 'group' | string;
   content: string;
+  tier?: 'hot' | 'cold' | string;
+  actor?: string;
+  created_at_ms: number;
+  updated_at_ms?: number;
+}
+
+export interface MemoryJournalEntry {
+  journal_id: string;
+  scope: 'bot' | 'team' | 'group' | string;
+  bot_id?: string;
+  memory_id: string;
+  op: 'add' | 'replace' | 'remove' | 'undo' | string;
+  actor: string;
+  before?: BotMemory | null;
+  after?: BotMemory | null;
+  undone: boolean;
+  undone_of?: string;
   created_at_ms: number;
 }
 
@@ -257,6 +275,8 @@ export interface CatalogAppItem {
   oauth_scopes?: string;
   oauth_client_id?: string;
   has_client_secret?: boolean;
+  needs_user_client?: boolean;
+  supports_device_flow?: boolean;
   source?: string;
   connection_count?: number;
   updated_at_ms?: number;
@@ -287,6 +307,19 @@ export interface BotSpecRoutineDef {
   prompt: string;
 }
 
+export interface BotSharedChatMsg {
+  id?: string;
+  role: 'user' | 'assistant' | string;
+  content: string;
+}
+
+export interface BotSharedChatSession {
+  id?: string;
+  title: string;
+  created_at_ms?: number;
+  messages: BotSharedChatMsg[];
+}
+
 export interface BotSpecPackageInfo {
   format: string;
   name: string;
@@ -303,6 +336,7 @@ export interface BotSpecPackageInfo {
   routines: BotSpecRoutineDef[];
   plugins: unknown[];
   memories: string[];
+  vcoder_chats?: BotSharedChatSession[];
 }
 
 export interface MarketTemplateItem {
@@ -320,6 +354,8 @@ export interface MarketTemplateItem {
 
 export interface BotSharePreviewInfo {
   code: string;
+  chat_sessions?: number;
+  chat_messages?: number;
   package: {
     name: string;
     avatar: string;
@@ -329,6 +365,7 @@ export interface BotSharePreviewInfo {
     getting_started?: string;
     skills?: Array<{ name: string; description: string }>;
     memories?: string[];
+    vcoder_chats?: BotSharedChatSession[];
   };
 }
 
@@ -361,11 +398,36 @@ export interface AdminUserInfo {
   session_count: number;
   disabled: boolean;
   is_admin: boolean;
+  has_local_password?: boolean;
   has_byok?: boolean;
   has_byok_llm?: boolean;
   default_model?: string;
   machine_id: string;
   machine_status: string;
+}
+
+export interface CursorStatusInfo {
+  signed_in: boolean;
+  waiting: boolean;
+  login_url?: string;
+  error?: string;
+}
+
+export interface GrokLinkPreviewInfo {
+  need_cursor_auth: boolean;
+  expired?: boolean;
+  message?: string;
+  card?: {
+    share_id: string;
+    name: string;
+    creator?: string;
+    description?: string;
+    color?: string;
+    url: string;
+    slug?: string;
+  };
+  package?: BotSpecPackageInfo;
+  raw_json?: string;
 }
 
 export interface HubSyncStatusInfo {
@@ -541,9 +603,11 @@ export function useBotWorkspace() {
   );
 
   const importBotSpec = useCallback(
-    async (rawJson: string): Promise<BotSummary> => {
+    async (rawJson: string, includeChats = true, runnerId?: string): Promise<BotSummary> => {
       const created = await controller.callCloudRpc<BotSummary>('bot.spec.import', {
         raw_json: rawJson,
+        include_chats: includeChats,
+        ...(runnerId ? { runner_id: runnerId } : {}),
       });
       await refreshAll(false);
       setSelectedBotId(created.bot_id);
@@ -554,9 +618,10 @@ export function useBotWorkspace() {
   );
 
   const importShareCode = useCallback(
-    async (code: string, runnerId?: string): Promise<BotSummary> => {
+    async (code: string, runnerId?: string, includeChats = true): Promise<BotSummary> => {
       const created = await controller.callCloudRpc<BotSummary>('bot.share.import', {
         code,
+        include_chats: includeChats,
         ...(runnerId ? { runner_id: runnerId } : {}),
       });
       await refreshAll(false);
@@ -565,6 +630,38 @@ export function useBotWorkspace() {
       return created;
     },
     [controller, refreshAll],
+  );
+
+  const importGrokLink = useCallback(
+    async (link: string, runnerId?: string): Promise<BotSummary> => {
+      const created = await controller.callCloudRpc<BotSummary>('grok.import', {
+        link,
+        ...(runnerId ? { runner_id: runnerId } : {}),
+      });
+      await refreshAll(false);
+      setSelectedBotId(created.bot_id);
+      await controller.openSession(created.session_id);
+      return created;
+    },
+    [controller, refreshAll],
+  );
+
+  const exportSessionMarkdown = useCallback(
+    async (sessionId: string): Promise<void> => {
+      if (!sessionId) return;
+      const res = await controller.callCloudRpc<{ filename: string; markdown: string }>(
+        'session.export_markdown',
+        { session_id: sessionId },
+      );
+      const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename || 'chat.md';
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    [controller],
   );
 
   const updateBot = useCallback(
@@ -700,6 +797,8 @@ export function useBotWorkspace() {
     createBot,
     importBotSpec,
     importShareCode,
+    importGrokLink,
+    exportSessionMarkdown,
     updateBot,
     deleteBot,
     respondApproval,

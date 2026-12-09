@@ -2,7 +2,7 @@
  * 会话标题与工作区上下文；文件、变更、终端统一从这里打开。
  * 面板承载位置由 Desktop Shell 决定，标题栏不持有会话或终端状态。
  */
-import { ArrowRightLeft, ArrowUp, ChevronRight, Crown, Diff, Folder, GitBranch, GitFork, Inbox, Monitor, Search, Settings, SlidersHorizontal, Terminal } from 'lucide-react';
+import { ArrowRightLeft, ArrowUp, ChevronRight, Crown, Diff, Download, Folder, GitBranch, GitFork, Inbox, Monitor, Search, Settings, SlidersHorizontal, Terminal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
 import { shallow } from '@vbot/ui/store/createStore';
@@ -33,6 +33,7 @@ export interface DesktopStageHeaderProps {
   onOpenPendingInbox?: () => void;
   desktopMode?: boolean;
   onOpenPlatformSettings?: () => void;
+  onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
 }
 
 export function DesktopStageHeader({
@@ -52,6 +53,7 @@ export function DesktopStageHeader({
   onOpenPendingInbox,
   desktopMode = false,
   onOpenPlatformSettings,
+  onExportSessionMarkdown,
 }: DesktopStageHeaderProps) {
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
   const { t, language } = useI18n();
@@ -290,6 +292,21 @@ export function DesktopStageHeader({
               {labels.review}{' '}
             </span>
             <span>({reviewDraftComments.length})</span>
+          </button>
+        )}
+        {currentSessionId && onExportSessionMarkdown && (
+          <button
+            type="button"
+            data-slot="desktop-stage-export-md-btn"
+            data-testid="stage-export-markdown-btn"
+            className={iconBtnCls}
+            onClick={() => {
+              void onExportSessionMarkdown(currentSessionId);
+            }}
+            title={zh ? '导出当前会话为 Markdown (.md)' : 'Export conversation as Markdown (.md)'}
+            aria-label={zh ? '导出当前会话为 Markdown' : 'Export conversation as Markdown'}
+          >
+            <Download />
           </button>
         )}
         {currentSessionId && (

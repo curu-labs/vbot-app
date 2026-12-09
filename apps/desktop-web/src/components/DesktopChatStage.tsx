@@ -7,7 +7,7 @@
  *    剔除插件端冗余的侧滑历史 Drawer 与全屏遮罩 FileViewerPanel。
  * 3. 当右侧 Changes 审查抽屉已展开时，自动隐藏输入框上方重复的 PendingChangesBar。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Lock, ShieldAlert, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import {
   EmptyState,
@@ -53,6 +53,7 @@ export interface DesktopChatStageProps {
   desktopMode?: boolean;
   onOpenPlatformSettings?: () => void;
   onStartOnboarding?: (botId: string) => Promise<void>;
+  onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
 }
 
 export function DesktopChatStage({
@@ -74,9 +75,31 @@ export function DesktopChatStage({
   desktopMode = false,
   onOpenPlatformSettings,
   onStartOnboarding,
+  onExportSessionMarkdown,
 }: DesktopChatStageProps) {
   const [secretPasteWarn, setSecretPasteWarn] = useState(false);
+  const [compactStoppedMsg, setCompactStoppedMsg] = useState<string | null>(null);
   const [onboardingBusy, setOnboardingBusy] = useState(false);
+
+  useEffect(() => {
+    const onCompactStopped = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ sessionId?: string; message?: string | null }>).detail;
+      if (
+        activeBot?.session_id &&
+        detail?.sessionId &&
+        detail.sessionId !== activeBot.session_id
+      ) {
+        return;
+      }
+      setCompactStoppedMsg(detail?.message ?? null);
+    };
+    window.addEventListener('vbot:compact-stopped', onCompactStopped);
+    return () => window.removeEventListener('vbot:compact-stopped', onCompactStopped);
+  }, [activeBot?.session_id]);
+
+  useEffect(() => {
+    setCompactStoppedMsg(null);
+  }, [activeBot?.session_id]);
   const {
     messages,
     subagentRuns,
@@ -119,6 +142,7 @@ export function DesktopChatStage({
         onOpenPendingInbox={onOpenPendingInbox}
         desktopMode={desktopMode}
         onOpenPlatformSettings={onOpenPlatformSettings}
+        onExportSessionMarkdown={onExportSessionMarkdown}
       />
 
       {subagentViewOpen && (
@@ -213,6 +237,26 @@ export function DesktopChatStage({
           }}
           className="mx-auto flex w-full max-w-[964px] shrink-0 flex-col px-[clamp(6px,calc(5cqw-12px),36px)] [&_#composer]:rounded-[18px] [&_#composer]:shadow-none [&_#composer:focus-within]:shadow-[0_0_0_1px_var(--vc-border)]"
         >
+          {compactStoppedMsg && (
+            <div
+              data-slot="compact-stopped-banner"
+              className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300"
+            >
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="size-4 shrink-0" />
+                <span>{compactStoppedMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompactStoppedMsg(null)}
+                className="rounded p-0.5 hover:bg-amber-500/20"
+                aria-label="关闭压缩提示"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          )}
+
           {secretPasteWarn && (
             <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300">
               <div className="flex items-center gap-2">

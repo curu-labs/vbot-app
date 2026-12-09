@@ -35,6 +35,8 @@ export function BotDetailCatalogSection({
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [tokenInput, setTokenInput] = useState('');
   const [endpointInput, setEndpointInput] = useState('');
+  const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
   const [ghClientId, setGhClientId] = useState('');
   const [deviceStatus, setDeviceStatus] = useState<DeviceFlowStatusInfo | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -229,6 +231,10 @@ export function BotDetailCatalogSection({
                   setSelectedSlug(isSel ? null : app.slug);
                   setEndpointInput(app.endpoint_url || '');
                   setTokenInput('');
+                  setOauthClientId('');
+                  setOauthClientSecret('');
+                  onError(null);
+                  onStatus(null);
                 }}
                 className={cn(
                   'flex flex-col items-start rounded-xl border p-2 text-left transition-colors',
@@ -270,16 +276,41 @@ export function BotDetailCatalogSection({
               type="text"
               value={endpointInput}
               onChange={(e) => setEndpointInput(e.target.value)}
-              placeholder="服务端地址"
+              placeholder="服务端地址（必填）"
               className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
             />
-            <input
-              type="password"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              placeholder={activeCat.token_hint || '填入访问令牌 / API Key（AES-256-GCM 加密）'}
-              className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-            />
+            {activeCat.auth_type === 'oauth' && (activeCat.needs_user_client ?? !activeCat.oauth_client_id) && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  value={oauthClientId}
+                  onChange={(e) => setOauthClientId(e.target.value)}
+                  placeholder="OAuth Client ID / App ID"
+                  className="rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                />
+                <input
+                  type="password"
+                  value={oauthClientSecret}
+                  onChange={(e) => setOauthClientSecret(e.target.value)}
+                  placeholder="OAuth Client Secret / App Secret"
+                  className="rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                />
+              </div>
+            )}
+            {activeCat.auth_type !== 'none' && (
+              <input
+                type="password"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                placeholder={
+                  activeCat.token_hint ||
+                  (activeCat.auth_type === 'oauth'
+                    ? '可选：若已有直连访问令牌 / UAT，可在此填写'
+                    : '填入访问令牌 / API Key（必填，AES-256-GCM 加密）')
+                }
+                className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+              />
+            )}
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5">
                 {activeCat.slug === 'github' && (
@@ -291,6 +322,7 @@ export function BotDetailCatalogSection({
                     onClick={async () => {
                       setBusy(true);
                       onError(null);
+                      onStatus(null);
                       try {
                         const st = await controller.callCloudRpc<DeviceFlowStatusInfo>(
                           'apps.device.start',
@@ -312,16 +344,29 @@ export function BotDetailCatalogSection({
                   <Button
                     type="button"
                     size="sm"
-                    variant="secondary"
+                    variant="default"
                     disabled={busy}
                     onClick={async () => {
+                      const needsClient = activeCat.needs_user_client ?? !activeCat.oauth_client_id;
+                      if (needsClient && (!oauthClientId.trim() || !oauthClientSecret.trim())) {
+                        onStatus(null);
+                        onError(`连接「${activeCat.title}」请先填写 OAuth Client ID 与 Client Secret`);
+                        return;
+                      }
                       setBusy(true);
                       onError(null);
+                      onStatus(null);
                       try {
                         const res = await controller.callCloudRpc<{ authorize_url: string }>(
                           'apps.oauth.start',
-                          { slug: activeCat.slug, return_origin: window.location.origin },
+                          {
+                            slug: activeCat.slug,
+                            ...(oauthClientId.trim() ? { client_id: oauthClientId.trim() } : {}),
+                            ...(oauthClientSecret.trim() ? { client_secret: oauthClientSecret.trim() } : {}),
+                            return_origin: window.location.origin,
+                          },
                         );
+                        setOauthClientSecret('');
                         if (res?.authorize_url) {
                           window.open(res.authorize_url, '_blank', 'noopener,noreferrer');
                         }
@@ -340,20 +385,36 @@ export function BotDetailCatalogSection({
               <Button
                 type="button"
                 size="sm"
+                variant={activeCat.auth_type === 'oauth' ? 'secondary' : 'default'}
                 disabled={busy}
                 onClick={async () => {
+                  const cleanUrl = endpointInput.trim();
+                  const cleanTok = tokenInput.trim();
+                  onStatus(null);
+                  if (!cleanUrl) {
+                    onError('请填写连接服务端地址');
+                    return;
+                  }
+                  if (activeCat.auth_type === 'token' && !cleanTok) {
+                    onError(`连接「${activeCat.title}」请先填写访问令牌 / API Key`);
+                    return;
+                  }
+                  if (activeCat.auth_type === 'oauth' && !cleanTok) {
+                    onError(`请点击「OAuth 网页授权」完成授权，或填写有效的访问令牌`);
+                    return;
+                  }
                   setBusy(true);
                   onError(null);
                   try {
                     await controller.callCloudRpc('apps.catalog.connect', {
                       slug: activeCat.slug,
-                      token: tokenInput.trim(),
-                      endpoint_url: endpointInput.trim(),
+                      token: cleanTok,
+                      endpoint_url: cleanUrl,
                       bot_id: bot.bot_id,
                     });
                     setTokenInput('');
                     setSelectedSlug(null);
-                    onStatus(`已连接 ${activeCat.title} 并授权给 ${bot.name}`);
+                    onStatus(`已通过连通性校验，成功连接 ${activeCat.title} 并授权给 ${bot.name}`);
                     await loadCatalog();
                     await onReloadGrants();
                   } catch (e) {
@@ -363,7 +424,7 @@ export function BotDetailCatalogSection({
                   }
                 }}
               >
-                保存并授权
+                {busy ? '连接校验中…' : activeCat.auth_type === 'oauth' ? '使用令牌直连' : '验证并授权'}
               </Button>
             </div>
 

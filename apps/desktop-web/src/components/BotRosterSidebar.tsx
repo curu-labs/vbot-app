@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  BarChart3,
   Bell,
   Blocks,
   Check,
@@ -48,6 +49,7 @@ export interface BotRosterSidebarProps {
   onOpenLocalFolder: () => void;
   onShowEcosystem: () => void;
   onOpenPlatformSettings?: () => void;
+  onOpenUsageSummary?: () => void;
   isAdmin?: boolean;
   onOpenAdminPanel?: () => void;
 }
@@ -93,6 +95,7 @@ export function BotRosterSidebar({
   onOpenLocalFolder,
   onShowEcosystem,
   onOpenPlatformSettings,
+  onOpenUsageSummary,
   isAdmin = false,
   onOpenAdminPanel,
 }: BotRosterSidebarProps) {
@@ -102,6 +105,9 @@ export function BotRosterSidebar({
   const defaultDraftToken = authToken || (authState?.authRequired === false ? 'local:local-user' : '');
   const [draftUrl, setDraftUrl] = useState(serverUrl || 'http://127.0.0.1:8787');
   const [draftToken, setDraftToken] = useState(defaultDraftToken);
+  const [authMode, setAuthMode] = useState<'local' | 'token'>('local');
+  const [localUsername, setLocalUsername] = useState('');
+  const [localPassword, setLocalPassword] = useState('');
   const [connBusy, setConnBusy] = useState(false);
   const [ssoBusy, setSsoBusy] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
@@ -180,7 +186,36 @@ export function BotRosterSidebar({
     setConnBusy(true);
     setConnErr(null);
     try {
-      await onSaveConnection(trimmedUrl, draftToken.trim());
+      let nextToken = draftToken.trim();
+      if (authMode === 'local') {
+        if (!localUsername.trim() || !localPassword) {
+          setConnErr('请输入本地账号的用户名与密码');
+          setConnBusy(false);
+          return;
+        }
+        const httpOrigin = trimmedUrl
+          .replace(/^ws(s?):\/\//i, 'http$1://')
+          .replace(/\/+$/, '');
+        const resp = await fetch(`${httpOrigin}/auth/local/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: localUsername.trim(),
+            password: localPassword,
+          }),
+        });
+        const body = (await resp.json().catch(() => ({}))) as {
+          token?: string;
+          error?: string;
+        };
+        if (!resp.ok || !body.token) {
+          throw new Error(body.error || '用户名或密码错误');
+        }
+        nextToken = body.token;
+        setLocalPassword('');
+        setDraftToken(nextToken);
+      }
+      await onSaveConnection(trimmedUrl, nextToken);
       setConnOpen(false);
     } catch (err) {
       setConnErr(err instanceof Error ? err.message : String(err));
@@ -584,18 +619,65 @@ export function BotRosterSidebar({
               placeholder="http://127.0.0.1:8787"
               className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
             />
-            <input
-              type="password"
-              value={draftToken}
-              onChange={(e) => setDraftToken(e.target.value)}
-              placeholder={
-                authState?.authRequired
-                  ? '粘贴 JWT 访问令牌，或使用下方一键登录'
-                  : '访问令牌（无鉴权模式可填 local:local-user）'
-              }
-              autoComplete="off"
-              className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
-            />
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-0.5 text-2xs">
+              <button
+                type="button"
+                onClick={() => setAuthMode('local')}
+                className={cn(
+                  'rounded py-1 font-medium transition-colors',
+                  authMode === 'local'
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                账号密码登录
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthMode('token')}
+                className={cn(
+                  'rounded py-1 font-medium transition-colors',
+                  authMode === 'token'
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                令牌连接
+              </button>
+            </div>
+            {authMode === 'local' ? (
+              <div className="space-y-1.5">
+                <input
+                  type="text"
+                  value={localUsername}
+                  onChange={(e) => setLocalUsername(e.target.value)}
+                  placeholder="用户名（字母/数字/_.-）"
+                  autoComplete="username"
+                  className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                />
+                <input
+                  type="password"
+                  value={localPassword}
+                  onChange={(e) => setLocalPassword(e.target.value)}
+                  placeholder="密码"
+                  autoComplete="current-password"
+                  className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                />
+              </div>
+            ) : (
+              <input
+                type="password"
+                value={draftToken}
+                onChange={(e) => setDraftToken(e.target.value)}
+                placeholder={
+                  authState?.authRequired
+                    ? '粘贴 JWT 访问令牌，或使用下方 SSO 一键登录'
+                    : '访问令牌（无鉴权模式可填 local:local-user）'
+                }
+                autoComplete="off"
+                className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
+              />
+            )}
             {connErr && <div className="text-2xs text-destructive">{connErr}</div>}
             <div className="flex items-center justify-between gap-1.5">
               {canLoginWithSso ? (
@@ -616,7 +698,7 @@ export function BotRosterSidebar({
                   取消
                 </Button>
                 <Button type="submit" size="sm" variant="default" disabled={connBusy}>
-                  {connBusy ? '连接中…' : '保存并连接'}
+                  {connBusy ? '连接中…' : authMode === 'local' ? '登录并连接' : '保存并连接'}
                 </Button>
               </div>
             </div>
@@ -701,6 +783,18 @@ export function BotRosterSidebar({
               <Blocks className="size-3" />
               <span>应用/技能</span>
             </button>
+            {onOpenUsageSummary && (
+              <button
+                type="button"
+                onClick={onOpenUsageSummary}
+                disabled={!connected}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs hover:bg-sidebar-accent hover:text-foreground disabled:opacity-40"
+                title="查看所有同事的 Token 用量汇总与趋势"
+              >
+                <BarChart3 className="size-3" />
+                <span>用量</span>
+              </button>
+            )}
             {onOpenPlatformSettings && (
               <button
                 type="button"

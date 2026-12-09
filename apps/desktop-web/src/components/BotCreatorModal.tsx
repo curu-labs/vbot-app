@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Share2, Sparkles, Upload, UserPlus, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link2, Share2, Sparkles, Upload, UserPlus, X } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
@@ -7,6 +7,7 @@ import type {
   BotSummary,
   BotTemplate,
   CreateBotParams,
+  GrokLinkPreviewInfo,
   MachineStatusInfo,
 } from '../botClient.ts';
 
@@ -18,8 +19,10 @@ interface BotCreatorModalProps {
   onClose: () => void;
   onRefreshTemplates?: () => Promise<void> | void;
   onCreate: (input: CreateBotParams) => Promise<BotSummary>;
-  onImportSpec?: (rawJson: string) => Promise<BotSummary>;
-  onImportShareCode?: (code: string, runnerId?: string) => Promise<BotSummary>;
+  onImportSpec?: (rawJson: string, includeChats?: boolean, runnerId?: string) => Promise<BotSummary>;
+  onImportShareCode?: (code: string, runnerId?: string, includeChats?: boolean) => Promise<BotSummary>;
+  onImportGrokLink?: (link: string, runnerId?: string) => Promise<BotSummary>;
+  onOpenCursorConnect?: () => void;
 }
 
 const AVATAR_CHOICES = ['🤖', '👑', '🛠️', '🔍', '📡', '⚡', '🧭', '📊'];
@@ -34,6 +37,8 @@ export function BotCreatorModal({
   onCreate,
   onImportSpec,
   onImportShareCode,
+  onImportGrokLink,
+  onOpenCursorConnect,
 }: BotCreatorModalProps) {
   const [name, setName] = useState('');
   const [avatar, setAvatar] = useState('🤖');
@@ -41,10 +46,49 @@ export function BotCreatorModal({
   const [runnerTarget, setRunnerTarget] = useState<string>('');
   const [isPrimary, setIsPrimary] = useState(false);
   const [specJson, setSpecJson] = useState('');
+  const [includeSpecChats, setIncludeSpecChats] = useState(true);
   const [shareCode, setShareCode] = useState('');
   const [sharePreview, setSharePreview] = useState<BotSharePreviewInfo | null>(null);
+  const [includeShareChats, setIncludeShareChats] = useState(true);
+  const [grokLink, setGrokLink] = useState('');
+  const [grokPreview, setGrokPreview] = useState<GrokLinkPreviewInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const specPreview = useMemo(() => {
+    const trimmed = specJson.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        name?: string;
+        avatar?: string;
+        role?: string;
+        description?: string;
+        instructions?: string;
+        skills?: unknown[];
+        memories?: unknown[];
+        vcoder_chats?: Array<{ messages?: unknown[] }>;
+      };
+      if (!parsed || typeof parsed !== 'object' || !parsed.name) return null;
+      const chatMsgs = Array.isArray(parsed.vcoder_chats)
+        ? parsed.vcoder_chats.reduce(
+            (sum, s) => sum + (Array.isArray(s?.messages) ? s.messages.length : 0),
+            0,
+          )
+        : 0;
+      return {
+        name: parsed.name,
+        avatar: parsed.avatar || '🤖',
+        role: parsed.role || 'general',
+        summary: parsed.description || parsed.instructions || '',
+        skillsCount: Array.isArray(parsed.skills) ? parsed.skills.length : 0,
+        memoriesCount: Array.isArray(parsed.memories) ? parsed.memories.length : 0,
+        chatMsgs,
+      };
+    } catch {
+      return null;
+    }
+  }, [specJson]);
 
   useEffect(() => {
     if (open) {
@@ -230,6 +274,120 @@ export function BotCreatorModal({
             </div>
           </form>
 
+          {controller && onImportGrokLink && (
+            <div className="space-y-2.5 border-t border-border pt-4">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <Link2 className="size-3.5 text-primary" />
+                粘贴 Grok 岗位链接直接导入（支持 x.ai/bot/、grokbot://、市场链接）
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={grokLink}
+                  onChange={(e) => {
+                    setGrokLink(e.target.value);
+                    setGrokPreview(null);
+                  }}
+                  placeholder="粘贴 https://x.ai/bot/... 或 grokbot://... 或市场岗位链接"
+                  className="flex-1 rounded-lg border border-input bg-background px-3 py-1.5 font-mono text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy || !grokLink.trim()}
+                  onClick={async () => {
+                    setErr(null);
+                    setBusy(true);
+                    try {
+                      const prev = await controller.callCloudRpc<GrokLinkPreviewInfo>(
+                        'grok.preview',
+                        { link: grokLink.trim() },
+                      );
+                      setGrokPreview(prev);
+                    } catch (e) {
+                      setErr(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  解析预览
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={
+                    busy ||
+                    !grokLink.trim() ||
+                    Boolean(grokPreview?.need_cursor_auth)
+                  }
+                  onClick={async () => {
+                    setErr(null);
+                    setBusy(true);
+                    try {
+                      const prev = await controller.callCloudRpc<GrokLinkPreviewInfo>(
+                        'grok.preview',
+                        { link: grokLink.trim() },
+                      );
+                      if (prev?.need_cursor_auth) {
+                        setGrokPreview(prev);
+                        return;
+                      }
+                      await onImportGrokLink(grokLink.trim(), runnerTarget || undefined);
+                      setGrokLink('');
+                      setGrokPreview(null);
+                      onClose();
+                    } catch (e) {
+                      setErr(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  一键导入
+                </Button>
+              </div>
+              {grokPreview?.need_cursor_auth && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
+                  <span className="text-amber-700 dark:text-amber-300">
+                    {grokPreview.message || '请先连接你的 Cursor 账号后再导入 Grok 岗位链接'}
+                  </span>
+                  {onOpenCursorConnect && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={onOpenCursorConnect}
+                    >
+                      去连接 Cursor 账号
+                    </Button>
+                  )}
+                </div>
+              )}
+              {grokPreview && !grokPreview.need_cursor_auth && grokPreview.package && (
+                <div className="space-y-1.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+                    <span className="text-base">{grokPreview.package.avatar || '🤖'}</span>
+                    <span>{grokPreview.package.name}</span>
+                    {grokPreview.card?.creator && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                        作者 {grokPreview.card.creator}
+                      </span>
+                    )}
+                    <span className="text-2xs text-muted-foreground">
+                      技能 {grokPreview.package.skills?.length ?? 0} · 记忆{' '}
+                      {grokPreview.package.memories?.length ?? 0}
+                    </span>
+                  </div>
+                  <p className="m-0 line-clamp-2 text-2xs text-muted-foreground">
+                    {grokPreview.package.description || grokPreview.package.instructions}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           {onImportShareCode && (
             <div className="space-y-2.5 border-t border-border pt-4">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -280,7 +438,11 @@ export function BotCreatorModal({
                     setErr(null);
                     setBusy(true);
                     try {
-                      await onImportShareCode(shareCode.trim(), runnerTarget || undefined);
+                      await onImportShareCode(
+                        shareCode.trim(),
+                        runnerTarget || undefined,
+                        includeShareChats,
+                      );
                       setShareCode('');
                       setSharePreview(null);
                       onClose();
@@ -295,17 +457,31 @@ export function BotCreatorModal({
                 </Button>
               </div>
               {sharePreview && (
-                <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
-                  <div className="flex items-center gap-2 font-medium text-foreground">
+                <div className="space-y-1.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
                     <span className="text-base">{sharePreview.package.avatar || '🤖'}</span>
                     <span>{sharePreview.package.name}</span>
                     <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                       {sharePreview.package.role}
                     </span>
+                    <span className="text-2xs text-muted-foreground">
+                      技能 {sharePreview.package.skills?.length ?? 0} · 记忆{' '}
+                      {sharePreview.package.memories?.length ?? 0}
+                    </span>
                   </div>
                   <p className="mt-1 mb-0 line-clamp-2 text-2xs text-muted-foreground">
                     {sharePreview.package.description || sharePreview.package.instructions}
                   </p>
+                  {(sharePreview.chat_messages ?? 0) > 0 && (
+                    <label className="flex items-center gap-1.5 pt-1 text-2xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={includeShareChats}
+                        onChange={(e) => setIncludeShareChats(e.target.checked)}
+                      />
+                      <span>同时导入分享者附带的 {sharePreview.chat_messages} 条聊天记录</span>
+                    </label>
+                  )}
                 </div>
               )}
             </div>
@@ -339,6 +515,35 @@ export function BotCreatorModal({
                 placeholder='粘贴导出的岗位包 JSON（{"format":"vcoderbot.grok/1","name":"..."}）；导入后的例行任务默认暂停，试跑验证后再开启。'
                 className="w-full rounded-lg border border-input bg-background p-2.5 font-mono text-2xs"
               />
+              {specPreview && (
+                <div className="space-y-1.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+                    <span className="text-base">{specPreview.avatar}</span>
+                    <span>{specPreview.name}</span>
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                      {specPreview.role}
+                    </span>
+                    <span className="text-2xs text-muted-foreground">
+                      技能 {specPreview.skillsCount} · 记忆 {specPreview.memoriesCount}
+                    </span>
+                  </div>
+                  {specPreview.summary && (
+                    <p className="m-0 line-clamp-2 text-2xs text-muted-foreground">
+                      {specPreview.summary}
+                    </p>
+                  )}
+                  {specPreview.chatMsgs > 0 && (
+                    <label className="flex items-center gap-1.5 pt-0.5 text-2xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={includeSpecChats}
+                        onChange={(e) => setIncludeSpecChats(e.target.checked)}
+                      />
+                      <span>同时导入包内附带的 {specPreview.chatMsgs} 条聊天记录</span>
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="flex justify-end">
                 <Button
                   type="button"
@@ -349,7 +554,11 @@ export function BotCreatorModal({
                     setErr(null);
                     setBusy(true);
                     try {
-                      await onImportSpec(specJson.trim());
+                      await onImportSpec(
+                        specJson.trim(),
+                        includeSpecChats,
+                        runnerTarget || undefined,
+                      );
                       setSpecJson('');
                       onClose();
                     } catch (ie) {

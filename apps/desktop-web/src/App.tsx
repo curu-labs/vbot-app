@@ -19,7 +19,7 @@ import { DesktopInspector, type InspectorTab } from './components/DesktopInspect
 import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
-import { PlatformSettingsModal } from './components/PlatformSettingsModal.tsx';
+import { PlatformSettingsModal, type PlatformSettingsTab } from './components/PlatformSettingsModal.tsx';
 import { useDesktopSidebar } from './useDesktopSidebar';
 
 function App() {
@@ -41,7 +41,7 @@ function App() {
   const [pendingInboxOpen, setPendingInboxOpen] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [platformSettingsOpen, setPlatformSettingsOpen] = useState(false);
-  const [platformSettingsTab, setPlatformSettingsTab] = useState<'byok' | 'admin'>('byok');
+  const [platformSettingsTab, setPlatformSettingsTab] = useState<PlatformSettingsTab>('byok');
   const [botDetailOpen, setBotDetailOpen] = useState(false);
   const [botDetailTab, setBotDetailTab] = useState<BotDetailTab>('settings');
   const [takeoverState, setTakeoverState] = useState<{
@@ -68,6 +68,8 @@ function App() {
     createBot,
     importBotSpec,
     importShareCode,
+    importGrokLink,
+    exportSessionMarkdown,
     updateBot,
     deleteBot,
     respondApproval,
@@ -317,6 +319,10 @@ function App() {
             setPlatformSettingsTab('byok');
             setPlatformSettingsOpen(true);
           }}
+          onOpenUsageSummary={() => {
+            setPlatformSettingsTab('usage');
+            setPlatformSettingsOpen(true);
+          }}
           isAdmin={isAdmin}
           onOpenAdminPanel={() => {
             setPlatformSettingsTab('admin');
@@ -367,6 +373,7 @@ function App() {
                   setPlatformSettingsOpen(true);
                 }}
                 onStartOnboarding={startBotOnboarding}
+                onExportSessionMarkdown={exportSessionMarkdown}
               />
             </div>
 
@@ -527,12 +534,19 @@ function App() {
           onCreate={createBot}
           onImportSpec={importBotSpec}
           onImportShareCode={importShareCode}
+          onImportGrokLink={importGrokLink}
+          onOpenCursorConnect={() => {
+            setCreatorOpen(false);
+            setPlatformSettingsTab('account');
+            setPlatformSettingsOpen(true);
+          }}
         />
 
         <PlatformSettingsModal
           open={platformSettingsOpen}
           initialTab={platformSettingsTab}
           controller={controller}
+          bots={bots}
           onClose={() => setPlatformSettingsOpen(false)}
           onTemplatesChanged={() => {
             void refreshTemplates();

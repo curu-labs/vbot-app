@@ -3309,6 +3309,13 @@ export class CloudBotBridgeController {
       }
 
       case 'session_compacted': {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('vbot:compact-stopped', {
+              detail: { sessionId, message: null },
+            }),
+          );
+        }
         this.sendRuntimeEvent({
           type: 'context_compacted',
           sessionId,
@@ -3316,6 +3323,41 @@ export class CloudBotBridgeController {
           messagesRemoved: 0,
           reason: 'auto',
         });
+        break;
+      }
+
+      case 'compact_stopped': {
+        const noticeMsg =
+          typeof p.message === 'string' && p.message.trim()
+            ? p.message.trim()
+            : '对话太长，自动整理较早内容连续失败 3 次，本次任务先停止重试压缩。';
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('vbot:compact-stopped', {
+              detail: { sessionId, message: noticeMsg },
+            }),
+          );
+        }
+        this.sendRuntimeEvent({
+          type: 'error',
+          sessionId,
+          timestamp: ts,
+          error: {
+            message: noticeMsg,
+            recoverable: true,
+          },
+        });
+        break;
+      }
+
+      case 'memory_changed': {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('vbot:memory-changed', {
+              detail: { sessionId, payload: p },
+            }),
+          );
+        }
         break;
       }
 

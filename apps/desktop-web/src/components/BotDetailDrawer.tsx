@@ -30,8 +30,9 @@ import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
   BotDeliverable,
   BotGrantViewItem,
-  BotMemory,
   BotSchedule,
+  BotSharedChatMsg,
+  BotSharedChatSession,
   BotSummary,
   BotUsageSummary,
   BotWakeup,
@@ -44,6 +45,7 @@ import type {
 } from '../botClient.ts';
 import { BotDetailCatalogSection } from './BotDetailCatalogSection.tsx';
 import { BotDetailSkillsSection } from './BotDetailSkillsSection.tsx';
+import { BotMemoryScopeSection } from './BotMemoryScopeSection.tsx';
 
 export type BotDetailTab =
   | 'settings'
@@ -66,10 +68,6 @@ interface BotDetailDrawerProps {
 }
 
 const AVATAR_OPTIONS = ['👑', '🛠️', '🔍', '📡', '🤖', '⚡', '🧭', '📊'];
-
-function utf8ByteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
-}
 
 export function BotDetailDrawer({
   open,
@@ -97,10 +95,8 @@ export function BotDetailDrawer({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
-  // Memories & User Facts state
-  const [memories, setMemories] = useState<BotMemory[]>([]);
+  // User Facts state (Bot/Team memories managed in BotMemoryScopeSection)
   const [facts, setFacts] = useState<UserFact[]>([]);
-  const [newMemory, setNewMemory] = useState('');
   const [factKey, setFactKey] = useState('');
   const [factVal, setFactVal] = useState('');
   const [memBusy, setMemBusy] = useState(false);
@@ -117,9 +113,9 @@ export function BotDetailDrawer({
 
   // M3: App Connections & Per-Bot Grants state
   const [grants, setGrants] = useState<BotGrantViewItem[]>([]);
-  const [connKind, setConnKind] = useState<'github' | 'gitea' | 'mcp_http'>('github');
-  const [connName, setConnName] = useState('GitHub');
-  const [connUrl, setConnUrl] = useState('https://api.github.com');
+  const [connKind, setConnKind] = useState<'github' | 'gitea' | 'mcp_http'>('mcp_http');
+  const [connName, setConnName] = useState('');
+  const [connUrl, setConnUrl] = useState('');
   const [connSecret, setConnSecret] = useState('');
   const [connBusy, setConnBusy] = useState(false);
   const [toolsByConn, setToolsByConn] = useState<Record<string, RemoteMcpToolItem[]>>({});
@@ -137,6 +133,10 @@ export function BotDetailDrawer({
   const [budgetBusy, setBudgetBusy] = useState(false);
   const [previewDeliv, setPreviewDeliv] = useState<DeliverableContentInfo | null>(null);
   const [shareCode, setShareCode] = useState('');
+  const [sharedChatCount, setSharedChatCount] = useState(0);
+  const [chatPickerOpen, setChatPickerOpen] = useState(false);
+  const [selectableMsgs, setSelectableMsgs] = useState<BotSharedChatMsg[]>([]);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<Record<string, boolean>>({});
   const [uploadBusy, setUploadBusy] = useState(false);
 
   useEffect(() => {
@@ -160,13 +160,7 @@ export function BotDetailDrawer({
   const loadMemoriesAndFacts = useCallback(async () => {
     if (!bot) return;
     try {
-      const [memRes, factRes] = await Promise.all([
-        controller.callCloudRpc<{ memories: BotMemory[] }>('bot.memories.list', {
-          bot_id: bot.bot_id,
-        }),
-        controller.callCloudRpc<{ facts: UserFact[] }>('user.facts.list', {}),
-      ]);
-      setMemories(Array.isArray(memRes?.memories) ? memRes.memories : []);
+      const factRes = await controller.callCloudRpc<{ facts: UserFact[] }>('user.facts.list', {});
       setFacts(Array.isArray(factRes?.facts) ? factRes.facts : []);
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
@@ -217,8 +211,10 @@ export function BotDetailDrawer({
           bot_id: bot.bot_id,
         }),
         controller
-          .callCloudRpc<{ code: string }>('bot.share.get', { bot_id: bot.bot_id })
-          .catch(() => ({ code: '' })),
+          .callCloudRpc<{ code: string; chat_messages?: number }>('bot.share.get', {
+            bot_id: bot.bot_id,
+          })
+          .catch(() => ({ code: '', chat_messages: 0 })),
       ]);
       setDeliverables(Array.isArray(delivRes?.deliverables) ? delivRes.deliverables : []);
       if (usageRes) {
@@ -226,6 +222,7 @@ export function BotDetailDrawer({
         setDailyLimitInput(String(usageRes.daily_token_limit ?? 0));
       }
       setShareCode(shareRes?.code ?? '');
+      setSharedChatCount(shareRes?.chat_messages ?? 0);
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
     }
@@ -290,38 +287,6 @@ export function BotDetailDrawer({
       } else {
         setErrMsg(msg);
       }
-    }
-  };
-
-  const handleAddMemory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMemory.trim()) return;
-    setMemBusy(true);
-    setErrMsg(null);
-    try {
-      await controller.callCloudRpc('bot.memories.save', {
-        bot_id: bot.bot_id,
-        content: newMemory.trim(),
-      });
-      setNewMemory('');
-      await loadMemoriesAndFacts();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setMemBusy(false);
-    }
-  };
-
-  const handleDeleteMemory = async (memoryId: string) => {
-    setErrMsg(null);
-    try {
-      await controller.callCloudRpc('bot.memories.delete', {
-        bot_id: bot.bot_id,
-        memory_id: memoryId,
-      });
-      await loadMemoriesAndFacts();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -431,20 +396,65 @@ export function BotDetailDrawer({
     }
   };
 
-  const handleCreateConnection = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleTestConnection = async () => {
+    setStatusMsg(null);
+    setErrMsg(null);
     if (!connUrl.trim()) {
       setErrMsg('请填写连接服务地址');
       return;
     }
+    if ((connKind === 'github' || connKind === 'gitea') && !connSecret.trim()) {
+      setErrMsg('请填写访问令牌 / Personal Access Token');
+      return;
+    }
     setConnBusy(true);
-    setErrMsg(null);
+    try {
+      const res = await controller.callCloudRpc<{
+        ok: boolean;
+        tools: number;
+        writes: number;
+        message?: string;
+      }>('ecosystem.connections.test', {
+        name: connName.trim() || connKind,
+        kind: connKind,
+        endpoint_url: connUrl.trim(),
+        ...(connSecret.trim() ? { secret: connSecret.trim() } : {}),
+      });
+      setStatusMsg(
+        res?.message ||
+          (connKind === 'mcp_http'
+            ? `连接测试通过，发现 ${res?.tools ?? 0} 个 MCP 工具`
+            : '服务与凭据校验通过'),
+      );
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConnBusy(false);
+    }
+  };
+
+  const handleCreateConnection = async (e: React.FormEvent) => {
+    e.preventDefault();
     setStatusMsg(null);
+    setErrMsg(null);
+    if (!connName.trim()) {
+      setErrMsg('请填写连接显示名称');
+      return;
+    }
+    if (!connUrl.trim()) {
+      setErrMsg('请填写连接服务地址');
+      return;
+    }
+    if ((connKind === 'github' || connKind === 'gitea') && !connSecret.trim()) {
+      setErrMsg('请填写访问令牌 / Personal Access Token');
+      return;
+    }
+    setConnBusy(true);
     try {
       const created = await controller.callCloudRpc<{ connection_id: string }>(
         'ecosystem.connections.save',
         {
-          name: connName.trim() || connKind,
+          name: connName.trim(),
           kind: connKind,
           endpoint_url: connUrl.trim(),
           ...(connSecret.trim() ? { secret: connSecret.trim() } : {}),
@@ -457,8 +467,10 @@ export function BotDetailDrawer({
           enabled: true,
         });
       }
+      setConnName('');
+      setConnUrl('');
       setConnSecret('');
-      setStatusMsg('凭据已加密保存并授权给当前同事');
+      setStatusMsg('连通性校验通过，凭据已加密保存并授权给当前同事');
       await loadGrants();
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
@@ -508,8 +520,6 @@ export function BotDetailDrawer({
       setErrMsg(err instanceof Error ? err.message : String(err));
     }
   };
-
-  const memBytes = utf8ByteLength(newMemory);
 
   return (
     <aside
@@ -870,65 +880,227 @@ export function BotDetailDrawer({
                 </label>
               </div>
 
-              <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Share2 className="size-3.5 text-primary" />
-                  <span className="font-medium text-foreground">岗位分享码：</span>
-                  {shareCode ? (
-                    <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono font-semibold text-primary">
-                      {shareCode}
-                    </span>
-                  ) : (
-                    <span className="text-2xs text-muted-foreground">未发布</span>
-                  )}
+              <div className="space-y-2 border-t border-border pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <Share2 className="size-3.5 text-primary" />
+                    <span className="font-medium text-foreground">岗位与对话分享：</span>
+                    {shareCode ? (
+                      <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono font-semibold text-primary">
+                        {shareCode}
+                      </span>
+                    ) : (
+                      <span className="text-2xs text-muted-foreground">未发布</span>
+                    )}
+                    {shareCode && sharedChatCount > 0 && (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-2xs text-emerald-600 dark:text-emerald-400">
+                        含 {sharedChatCount} 条对话
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {shareCode && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(shareCode);
+                            setStatusMsg(`已复制分享码 ${shareCode}`);
+                          }}
+                          className="inline-flex items-center gap-0.5 rounded border border-border bg-background px-2 py-0.5 text-2xs hover:bg-accent"
+                        >
+                          <Copy className="size-2.5" /> 复制
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await controller.callCloudRpc('bot.share.revoke', { bot_id: bot.bot_id });
+                            setShareCode('');
+                            setSharedChatCount(0);
+                            setStatusMsg('已撤销分享码');
+                          }}
+                          className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:text-destructive"
+                        >
+                          撤销
+                        </button>
+                      </>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        setErrMsg(null);
+                        try {
+                          const pickedIds = Object.entries(selectedMsgIds)
+                            .filter(([, checked]) => checked)
+                            .map(([id]) => id);
+                          const res = await controller.callCloudRpc<{
+                            code: string;
+                            chat_messages?: number;
+                          }>('bot.share.publish', {
+                            bot_id: bot.bot_id,
+                            ...(chatPickerOpen && pickedIds.length > 0
+                              ? { message_ids: pickedIds }
+                              : {}),
+                          });
+                          setShareCode(res.code);
+                          setSharedChatCount(res.chat_messages ?? 0);
+                          setStatusMsg(
+                            res.chat_messages
+                              ? `已发布分享码 ${res.code}（附带 ${res.chat_messages} 条脱敏聊天记录）`
+                              : `已发布岗位分享码：${res.code}`,
+                          );
+                        } catch (err) {
+                          setErrMsg(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                    >
+                      {shareCode ? '更新快照' : '生成分享码'}
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  {shareCode && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(shareCode);
-                          setStatusMsg(`已复制分享码 ${shareCode}`);
-                        }}
-                        className="inline-flex items-center gap-0.5 rounded border border-border bg-background px-2 py-0.5 text-2xs hover:bg-accent"
-                      >
-                        <Copy className="size-2.5" /> 复制
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await controller.callCloudRpc('bot.share.revoke', { bot_id: bot.bot_id });
-                          setShareCode('');
-                          setStatusMsg('已撤销分享码');
-                        }}
-                        className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:text-destructive"
-                      >
-                        撤销
-                      </button>
-                    </>
-                  )}
-                  <Button
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <button
                     type="button"
-                    size="sm"
-                    variant="secondary"
                     onClick={async () => {
-                      setErrMsg(null);
-                      try {
-                        const res = await controller.callCloudRpc<{ code: string }>(
-                          'bot.share.publish',
-                          { bot_id: bot.bot_id },
-                        );
-                        setShareCode(res.code);
-                        setStatusMsg(`已发布岗位分享码：${res.code}`);
-                      } catch (err) {
-                        setErrMsg(err instanceof Error ? err.message : String(err));
+                      const nextOpen = !chatPickerOpen;
+                      setChatPickerOpen(nextOpen);
+                      if (nextOpen) {
+                        try {
+                          const res = await controller.callCloudRpc<{
+                            sessions: BotSharedChatSession[];
+                          }>('bot.chats.list', { bot_id: bot.bot_id });
+                          const msgs = (res?.sessions ?? []).flatMap((s) => s.messages ?? []);
+                          setSelectableMsgs(msgs);
+                          const initSel: Record<string, boolean> = {};
+                          for (const m of msgs) {
+                            if (m.id) initSel[m.id] = true;
+                          }
+                          setSelectedMsgIds(initSel);
+                        } catch (err) {
+                          setErrMsg(err instanceof Error ? err.message : String(err));
+                        }
                       }
                     }}
+                    className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
                   >
-                    {shareCode ? '更新快照' : '生成分享码'}
-                  </Button>
+                    <FileText className="size-3" />
+                    {chatPickerOpen
+                      ? '收起分享聊天记录勾选'
+                      : '勾选附带聊天记录（用于分享码或导出 JSON）'}
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setErrMsg(null);
+                        try {
+                          const res = await controller.callCloudRpc<{
+                            filename: string;
+                            markdown: string;
+                          }>('session.export_markdown', { session_id: bot.session_id });
+                          const blob = new Blob([res.markdown], {
+                            type: 'text/markdown;charset=utf-8',
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = res.filename || `${bot.name || 'chat'}.md`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          setStatusMsg(`已导出会话 Markdown：${res.filename}`);
+                        } catch (err) {
+                          setErrMsg(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-2xs text-foreground hover:bg-accent"
+                    >
+                      <Download className="size-2.5" /> 导出会话 (.md)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setErrMsg(null);
+                        try {
+                          const pickedIds = Object.entries(selectedMsgIds)
+                            .filter(([, checked]) => checked)
+                            .map(([id]) => id);
+                          const res = await controller.callCloudRpc<{ raw_json: string }>(
+                            'bot.spec.export',
+                            {
+                              bot_id: bot.bot_id,
+                              include_memories: true,
+                              ...(chatPickerOpen && pickedIds.length > 0
+                                ? { include_chats: true, message_ids: pickedIds }
+                                : {}),
+                            },
+                          );
+                          const blob = new Blob([res.raw_json], { type: 'application/json' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `${bot.name || 'bot'}.botspec.json`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          setStatusMsg(
+                            chatPickerOpen && pickedIds.length > 0
+                              ? `已导出含 ${pickedIds.length} 条对话的岗位包 JSON`
+                              : '已导出声明式岗位包 JSON',
+                          );
+                        } catch (err) {
+                          setErrMsg(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-2xs text-foreground hover:bg-accent"
+                    >
+                      <Download className="size-2.5" /> 导出岗位包 (.json)
+                    </button>
+                  </div>
                 </div>
+
+                {chatPickerOpen && (
+                  <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-border bg-background p-2">
+                    {selectableMsgs.length === 0 ? (
+                      <div className="py-2 text-center text-2xs text-muted-foreground">
+                        当前会话暂无可分享的聊天记录
+                      </div>
+                    ) : (
+                      selectableMsgs.map((m, idx) => {
+                        const key = m.id || `msg-${idx}`;
+                        return (
+                          <label
+                            key={key}
+                            className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-2xs hover:bg-muted/50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(m.id && selectedMsgIds[m.id])}
+                              onChange={(e) => {
+                                if (!m.id) return;
+                                setSelectedMsgIds((prev) => ({
+                                  ...prev,
+                                  [m.id!]: e.target.checked,
+                                }));
+                              }}
+                              className="mt-0.5"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <strong className="mr-1 text-foreground">
+                                {m.role === 'user' ? '用户:' : `${bot.name}:`}
+                              </strong>
+                              <span className="line-clamp-2 text-muted-foreground">
+                                {m.content}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1147,70 +1319,12 @@ export function BotDetailDrawer({
 
         {tab === 'memory' && (
           <div className="space-y-5">
-            {/* Bot Private Memories */}
-            <section className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
-                  专属岗位记忆 ({memories.length}/50)
-                </h3>
-                <span className="text-2xs text-muted-foreground">仅 {bot.name} 可见</span>
-              </div>
-              <form onSubmit={handleAddMemory} className="space-y-1.5">
-                <textarea
-                  value={newMemory}
-                  onChange={(e) => setNewMemory(e.target.value)}
-                  rows={2}
-                  placeholder="记录该岗位的长期经验、仓库约定或排障线索（单条 ≤ 500 字节）…"
-                  className="w-full rounded-lg border border-border bg-background p-2 text-xs text-foreground"
-                />
-                <div className="flex items-center justify-between">
-                  <span
-                    className={cn(
-                      'font-mono text-2xs',
-                      memBytes > 500 ? 'text-destructive' : 'text-muted-foreground',
-                    )}
-                  >
-                    {memBytes} / 500 bytes
-                  </span>
-                  <Button
-                    type="submit"
-                    size="sm"
-                    variant="secondary"
-                    disabled={memBusy || !newMemory.trim() || memBytes > 500}
-                  >
-                    <Plus className="mr-1 size-3" />
-                    写入记忆
-                  </Button>
-                </div>
-              </form>
-
-              <div className="space-y-1.5">
-                {memories.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-border p-3 text-center text-muted-foreground">
-                    暂无专属记忆，同事也可在工作中调用 memory_save 自主沉淀。
-                  </p>
-                ) : (
-                  memories.map((m) => (
-                    <div
-                      key={m.memory_id}
-                      className="flex items-start justify-between gap-2 rounded-lg border border-border bg-background p-2.5"
-                    >
-                      <p className="m-0 whitespace-pre-wrap leading-relaxed text-foreground">
-                        {m.content}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteMemory(m.memory_id)}
-                        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
-                        title="删除该条记忆"
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
+            <BotMemoryScopeSection
+              bot={bot}
+              controller={controller}
+              onStatus={setStatusMsg}
+              onError={setErrMsg}
+            />
 
             {/* Shared User Facts */}
             <section className="space-y-2 border-t border-border pt-4">
@@ -1606,28 +1720,26 @@ export function BotDetailDrawer({
                     onChange={(e) => {
                       const next = e.target.value as 'github' | 'gitea' | 'mcp_http';
                       setConnKind(next);
-                      if (next === 'github') {
-                        setConnName('GitHub');
-                        setConnUrl('https://api.github.com');
-                      } else if (next === 'gitea') {
-                        setConnName('Gitea');
-                        setConnUrl('https://git.example.com');
-                      } else {
-                        setConnName('Custom MCP');
-                        setConnUrl('https://mcp.example.com/mcp');
-                      }
+                      setErrMsg(null);
+                      setStatusMsg(null);
                     }}
                     className="rounded-md border border-border bg-background px-2 py-1 text-xs"
                   >
+                    <option value="mcp_http">Streamable HTTP MCP</option>
                     <option value="github">GitHub (PR / SWE)</option>
                     <option value="gitea">Gitea (PR / SWE)</option>
-                    <option value="mcp_http">Streamable HTTP MCP</option>
                   </select>
                   <input
                     type="text"
                     value={connName}
                     onChange={(e) => setConnName(e.target.value)}
-                    placeholder="显示名称"
+                    placeholder={
+                      connKind === 'github'
+                        ? '显示名称（如 GitHub）'
+                        : connKind === 'gitea'
+                          ? '显示名称（如 Gitea）'
+                          : '显示名称（必填，如 My MCP）'
+                    }
                     className="rounded-md border border-border bg-background px-2 py-1 text-xs"
                   />
                 </div>
@@ -1636,7 +1748,13 @@ export function BotDetailDrawer({
                   type="text"
                   value={connUrl}
                   onChange={(e) => setConnUrl(e.target.value)}
-                  placeholder="API / MCP 地址（自动拦截内网 SSRF）"
+                  placeholder={
+                    connKind === 'github'
+                      ? 'API 地址（如 https://api.github.com）'
+                      : connKind === 'gitea'
+                        ? 'Gitea 地址（如 https://git.your-org.com/api/v1）'
+                        : '远程 Streamable HTTP MCP 地址（必填）'
+                  }
                   className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
                 />
 
@@ -1644,14 +1762,27 @@ export function BotDetailDrawer({
                   type="password"
                   value={connSecret}
                   onChange={(e) => setConnSecret(e.target.value)}
-                  placeholder="Personal Access Token / Bearer Token（加密入库）"
+                  placeholder={
+                    connKind === 'mcp_http'
+                      ? 'Bearer Token / API Key（需认证的 MCP 必填，无认证可留空）'
+                      : 'Personal Access Token（必填，加密入库）'
+                  }
                   className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
                 />
 
-                <div className="flex justify-end">
+                <div className="flex justify-end gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={connBusy}
+                    onClick={() => void handleTestConnection()}
+                  >
+                    测试连接
+                  </Button>
                   <Button type="submit" size="sm" variant="default" disabled={connBusy}>
                     <Plus className="mr-1 size-3.5" />
-                    {connBusy ? '加密保存中…' : '保存并授权给该同事'}
+                    {connBusy ? '连接校验中…' : '验证并保存授权'}
                   </Button>
                 </div>
               </form>
