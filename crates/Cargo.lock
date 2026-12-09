@@ -4687,8 +4687,8 @@ dependencies = [
 
 [[package]]
 name = "vcoder-fs"
-version = "0.1.1"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.1.1#f402f93569377b5466f5fe7e0f14e9abc31f2087"
+version = "0.2.1"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.2.1#a02a6462452f42e87daf5b2e5c0820ea0a2f6957"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -4698,8 +4698,8 @@ dependencies = [
 
 [[package]]
 name = "vcoder-protocol"
-version = "0.1.1"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.1.1#f402f93569377b5466f5fe7e0f14e9abc31f2087"
+version = "0.2.1"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.2.1#a02a6462452f42e87daf5b2e5c0820ea0a2f6957"
 dependencies = [
  "serde",
  "serde_json",
@@ -4708,8 +4708,8 @@ dependencies = [
 
 [[package]]
 name = "vcoder-pty"
-version = "0.1.1"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.1.1#f402f93569377b5466f5fe7e0f14e9abc31f2087"
+version = "0.2.1"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.2.1#a02a6462452f42e87daf5b2e5c0820ea0a2f6957"
 dependencies = [
  "anyhow",
  "portable-pty",
@@ -4721,8 +4721,8 @@ dependencies = [
 
 [[package]]
 name = "vcoder-runner"
-version = "0.1.1"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.1.1#f402f93569377b5466f5fe7e0f14e9abc31f2087"
+version = "0.2.1"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.2.1#a02a6462452f42e87daf5b2e5c0820ea0a2f6957"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4742,8 +4742,8 @@ dependencies = [
 
 [[package]]
 name = "vcoder-sandbox"
-version = "0.1.1"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.1.1#f402f93569377b5466f5fe7e0f14e9abc31f2087"
+version = "0.2.1"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.2.1#a02a6462452f42e87daf5b2e5c0820ea0a2f6957"
 dependencies = [
  "libc",
  "regex",
@@ -4755,8 +4755,8 @@ dependencies = [
 
 [[package]]
 name = "vcoder-search"
-version = "0.1.1"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.1.1#f402f93569377b5466f5fe7e0f14e9abc31f2087"
+version = "0.2.1"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.2.1#a02a6462452f42e87daf5b2e5c0820ea0a2f6957"
 dependencies = [
  "regex",
  "serde",
