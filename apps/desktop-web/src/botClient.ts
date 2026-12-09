@@ -16,6 +16,7 @@ export interface BotSummary {
   name: string;
   avatar: string;
   role: string;
+  first_skill?: string;
   instructions: string;
   model: string;
   runner_id: string;
@@ -233,6 +234,8 @@ export interface BotSkillItem {
   enabled: boolean;
   source: string;
   used_by_bot?: boolean;
+  used_by_count?: number;
+  created_at_ms?: number;
   updated_at_ms: number;
 }
 
@@ -241,13 +244,22 @@ export interface CatalogAppItem {
   slug: string;
   title: string;
   description: string;
-  kind: 'github' | 'gitea' | 'mcp_http' | string;
+  kind: 'github' | 'gitea' | 'coder' | 'mcp_http' | string;
   endpoint_url: string;
   auth_type: 'token' | 'oauth' | 'none' | string;
+  headers?: Record<string, string>;
   token_header?: string;
   token_prefix?: string;
   token_hint?: string;
+  oauth_authorize_url?: string;
+  oauth_token_url?: string;
+  oauth_token_body?: 'form' | 'json' | string;
+  oauth_scopes?: string;
   oauth_client_id?: string;
+  has_client_secret?: boolean;
+  source?: string;
+  connection_count?: number;
+  updated_at_ms?: number;
   enabled: boolean;
   connected?: AppConnectionItem | null;
 }
@@ -262,6 +274,37 @@ export interface DeviceFlowStatusInfo {
   error?: string;
 }
 
+export interface BotSpecSkillDef {
+  name: string;
+  description: string;
+  body: string;
+}
+
+export interface BotSpecRoutineDef {
+  name: string;
+  cron_expr?: string;
+  interval_minutes?: number;
+  prompt: string;
+}
+
+export interface BotSpecPackageInfo {
+  format: string;
+  name: string;
+  avatar?: string;
+  role?: string;
+  default_primary?: boolean;
+  description: string;
+  instructions: string;
+  getting_started?: string;
+  tools_allowlist?: string[];
+  require_rules?: string[];
+  allow_rules?: string[];
+  skills: BotSpecSkillDef[];
+  routines: BotSpecRoutineDef[];
+  plugins: unknown[];
+  memories: string[];
+}
+
 export interface MarketTemplateItem {
   template_id: string;
   name: string;
@@ -270,7 +313,9 @@ export interface MarketTemplateItem {
   tagline: string;
   source: string;
   enabled: boolean;
+  created_by?: string;
   updated_at_ms: number;
+  package?: BotSpecPackageInfo;
 }
 
 export interface BotSharePreviewInfo {
@@ -316,7 +361,9 @@ export interface AdminUserInfo {
   session_count: number;
   disabled: boolean;
   is_admin: boolean;
-  has_byok_llm: boolean;
+  has_byok?: boolean;
+  has_byok_llm?: boolean;
+  default_model?: string;
   machine_id: string;
   machine_status: string;
 }
@@ -332,6 +379,8 @@ export interface HubSyncStatusInfo {
 }
 
 export interface AdminOverviewInfo {
+  self_org_id?: string;
+  self_user_id?: string;
   users: AdminUserInfo[];
   catalog_apps: CatalogAppItem[];
   public_skills: BotSkillItem[];
@@ -372,6 +421,7 @@ export function useBotWorkspace() {
   const [pendingItems, setPendingItems] = useState<PendingInboxItem[]>([]);
   const [machineInfo, setMachineInfo] = useState<MachineStatusInfo | null>(null);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [seenSeqByBot, setSeenSeqByBot] = useState<Record<string, number>>(loadSeenSeqMap);
   const bootstrappedRef = useRef(false);
 
@@ -448,6 +498,7 @@ export function useBotWorkspace() {
   useEffect(() => {
     if (cloudSnap.connectionStatus !== 'connected') {
       bootstrappedRef.current = false;
+      setIsAdmin(false);
       return;
     }
     const firstConnect = !bootstrappedRef.current;
@@ -455,6 +506,10 @@ export function useBotWorkspace() {
     void refreshAll(firstConnect);
     if (firstConnect) {
       void refreshTemplates();
+      controller
+        .callCloudRpc('admin.hub.status', {})
+        .then(() => setIsAdmin(true))
+        .catch(() => setIsAdmin(false));
     }
 
     const poll = setInterval(() => {
@@ -557,6 +612,18 @@ export function useBotWorkspace() {
     await refreshAll(false);
   }, [controller, refreshAll]);
 
+  const startBotOnboarding = useCallback(
+    async (botId: string) => {
+      const target = bots.find((b) => b.bot_id === botId);
+      if (target && controller.getSnapshot().activeSessionId !== target.session_id) {
+        await controller.openSession(target.session_id);
+      }
+      await controller.callCloudRpc('bot.onboarding.start', { bot_id: botId });
+      await refreshAll(false);
+    },
+    [bots, controller, refreshAll],
+  );
+
   const handoffFork = useCallback(
     async (fromBotId: string, toBotId: string, note?: string) => {
       const res = await controller.callCloudRpc<{
@@ -625,6 +692,7 @@ export function useBotWorkspace() {
     templates,
     pendingItems,
     machineInfo,
+    isAdmin,
     isBotUnread,
     refreshAll,
     refreshTemplates,
@@ -636,6 +704,7 @@ export function useBotWorkspace() {
     deleteBot,
     respondApproval,
     wakeMachine,
+    startBotOnboarding,
     handoffFork,
     saveConnection,
     loginWithSso,

@@ -41,6 +41,7 @@ function App() {
   const [pendingInboxOpen, setPendingInboxOpen] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [platformSettingsOpen, setPlatformSettingsOpen] = useState(false);
+  const [platformSettingsTab, setPlatformSettingsTab] = useState<'byok' | 'admin'>('byok');
   const [botDetailOpen, setBotDetailOpen] = useState(false);
   const [botDetailTab, setBotDetailTab] = useState<BotDetailTab>('settings');
   const [takeoverState, setTakeoverState] = useState<{
@@ -59,6 +60,7 @@ function App() {
     templates,
     pendingItems,
     machineInfo,
+    isAdmin,
     isBotUnread,
     refreshAll,
     refreshTemplates,
@@ -70,6 +72,7 @@ function App() {
     deleteBot,
     respondApproval,
     wakeMachine,
+    startBotOnboarding,
     handoffFork,
     saveConnection,
     loginWithSso,
@@ -310,7 +313,15 @@ function App() {
           onShowEcosystem={() => {
             handleOpenBotDetail(activeBot?.bot_id, 'integrations');
           }}
-          onOpenPlatformSettings={() => setPlatformSettingsOpen(true)}
+          onOpenPlatformSettings={() => {
+            setPlatformSettingsTab('byok');
+            setPlatformSettingsOpen(true);
+          }}
+          isAdmin={isAdmin}
+          onOpenAdminPanel={() => {
+            setPlatformSettingsTab('admin');
+            setPlatformSettingsOpen(true);
+          }}
         />
 
         <div
@@ -351,7 +362,11 @@ function App() {
                 pendingCount={pendingItems.length}
                 onOpenPendingInbox={() => setPendingInboxOpen(true)}
                 desktopMode={isDesktopHost}
-                onOpenPlatformSettings={() => setPlatformSettingsOpen(true)}
+                onOpenPlatformSettings={() => {
+                  setPlatformSettingsTab('byok');
+                  setPlatformSettingsOpen(true);
+                }}
+                onStartOnboarding={startBotOnboarding}
               />
             </div>
 
@@ -516,8 +531,12 @@ function App() {
 
         <PlatformSettingsModal
           open={platformSettingsOpen}
+          initialTab={platformSettingsTab}
           controller={controller}
           onClose={() => setPlatformSettingsOpen(false)}
+          onTemplatesChanged={() => {
+            void refreshTemplates();
+          }}
         />
 
         <DesktopCommandPalette

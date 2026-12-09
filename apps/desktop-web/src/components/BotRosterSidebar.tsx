@@ -15,6 +15,7 @@ import {
   PlugZap,
   Plus,
   Search,
+  Shield,
   SlidersHorizontal,
 } from 'lucide-react';
 import { Button } from '@vcoder/ui/components/button';
@@ -47,6 +48,8 @@ export interface BotRosterSidebarProps {
   onOpenLocalFolder: () => void;
   onShowEcosystem: () => void;
   onOpenPlatformSettings?: () => void;
+  isAdmin?: boolean;
+  onOpenAdminPanel?: () => void;
 }
 
 function getBotStatusBadge(bot: BotSummary, unread: boolean): {
@@ -90,6 +93,8 @@ export function BotRosterSidebar({
   onOpenLocalFolder,
   onShowEcosystem,
   onOpenPlatformSettings,
+  isAdmin = false,
+  onOpenAdminPanel,
 }: BotRosterSidebarProps) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -701,10 +706,21 @@ export function BotRosterSidebar({
                 type="button"
                 onClick={onOpenPlatformSettings}
                 className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs hover:bg-sidebar-accent hover:text-foreground"
-                title="自定义模型 (BYOK) 与平台管理"
+                title="自定义模型 (BYOK) 设置"
               >
                 <SlidersHorizontal className="size-3" />
-                <span>模型/管理</span>
+                <span>{isAdmin ? '模型' : '模型设置'}</span>
+              </button>
+            )}
+            {isAdmin && onOpenAdminPanel && (
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-primary hover:bg-sidebar-accent hover:text-primary"
+                title="打开平台管理后台（用户、应用、内置 Bot 与公共技能）"
+              >
+                <Shield className="size-3" />
+                <span>管理后台</span>
               </button>
             )}
           </div>

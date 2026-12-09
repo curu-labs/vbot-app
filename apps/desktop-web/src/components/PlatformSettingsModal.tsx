@@ -1,22 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Cpu, Power, RefreshCw, Shield, X } from 'lucide-react';
+import { Cpu, RefreshCw, Shield, X } from 'lucide-react';
 import { Button } from '@vcoder/ui/components/button';
 import { cn } from '@vcoder/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { AdminOverviewInfo, UserLLMConfigInfo } from '../botClient.ts';
+import { AdminConsoleSection } from './AdminConsoleSection.tsx';
 
 interface PlatformSettingsModalProps {
   open: boolean;
+  initialTab?: 'byok' | 'admin';
   controller: CloudBotBridgeController;
   onClose: () => void;
+  onTemplatesChanged?: () => void;
 }
 
 export function PlatformSettingsModal({
   open,
+  initialTab = 'byok',
   controller,
   onClose,
+  onTemplatesChanged,
 }: PlatformSettingsModalProps) {
-  const [tab, setTab] = useState<'byok' | 'admin'>('byok');
+  const [tab, setTab] = useState<'byok' | 'admin'>(initialTab);
   const [providerKind, setProviderKind] = useState<'anthropic' | 'openai'>('anthropic');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -85,11 +90,12 @@ export function PlatformSettingsModal({
 
   useEffect(() => {
     if (open) {
+      setTab(initialTab);
       setMsg(null);
       setErr(null);
       void loadAll();
     }
-  }, [open, loadAll]);
+  }, [open, initialTab, loadAll]);
 
   if (!open) return null;
 
@@ -154,7 +160,10 @@ export function PlatformSettingsModal({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-pop"
+        className={cn(
+          'flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-pop transition-[max-width]',
+          tab === 'admin' && isAdmin ? 'max-w-4xl' : 'max-w-2xl',
+        )}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
@@ -315,134 +324,16 @@ export function PlatformSettingsModal({
           )}
 
           {tab === 'admin' && isAdmin && adminData && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl border border-border bg-background p-2.5">
-                  <div className="text-2xs text-muted-foreground">活跃租户用户</div>
-                  <div className="mt-1 font-mono text-sm font-semibold">{adminData.users.length}</div>
-                </div>
-                <div className="rounded-xl border border-border bg-background p-2.5">
-                  <div className="text-2xs text-muted-foreground">预置应用目录</div>
-                  <div className="mt-1 font-mono text-sm font-semibold">
-                    {adminData.catalog_apps.length}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-border bg-background p-2.5">
-                  <div className="text-2xs text-muted-foreground">公共技能 / 市场模板</div>
-                  <div className="mt-1 font-mono text-sm font-semibold">
-                    {adminData.public_skills.length} / {adminData.market.length}
-                  </div>
-                </div>
-              </div>
-
-              {adminData.hub_status?.configured && (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-medium text-foreground">外部 VBot Hub 热同步目录</div>
-                    <div className="truncate font-mono text-2xs text-muted-foreground">
-                      {adminData.hub_status.hub_dir || '已配置外部 MCP 目录'}
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      setErr(null);
-                      setMsg(null);
-                      try {
-                        await controller.callCloudRpc('admin.hub.sync', {});
-                        await loadAll();
-                        setMsg('已从外部 VBot Hub 热同步最新岗位模板、公共技能与 MCP 目录');
-                      } catch (e) {
-                        setErr(e instanceof Error ? e.message : String(e));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <RefreshCw className="mr-1 size-3" />
-                    同步 Hub
-                  </Button>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <div className="font-semibold text-foreground">租户用户与持久云电脑管控</div>
-                {adminData.users.map((u) => (
-                  <div
-                    key={`${u.org_id}:${u.user_id}`}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 font-mono font-medium">
-                        <span>{u.user_id}</span>
-                        <span className="text-2xs text-muted-foreground">({u.org_id})</span>
-                        {u.disabled && (
-                          <span className="rounded bg-destructive/15 px-1.5 py-0.2 text-2xs text-destructive">
-                            已禁用
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-2xs text-muted-foreground">
-                        同事 {u.bot_count} · 会话 {u.session_count} · 云电脑 {u.machine_status}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await controller.callCloudRpc('admin.machines.control', {
-                              org_id: u.org_id,
-                              user_id: u.user_id,
-                              action: u.machine_status === 'ready' ? 'stop' : 'start',
-                            });
-                            await loadAll();
-                          } catch (e) {
-                            setErr(e instanceof Error ? e.message : String(e));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        <Power className="mr-1 size-3" />
-                        {u.machine_status === 'ready' ? '休眠云电脑' : '唤醒云电脑'}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={u.disabled ? 'default' : 'ghost'}
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await controller.callCloudRpc('admin.users.update', {
-                              org_id: u.org_id,
-                              user_id: u.user_id,
-                              disabled: !u.disabled,
-                            });
-                            await loadAll();
-                          } catch (e) {
-                            setErr(e instanceof Error ? e.message : String(e));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        {u.disabled ? '解封账号' : '禁用账号'}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <AdminConsoleSection
+              controller={controller}
+              adminData={adminData}
+              busy={busy}
+              setBusy={setBusy}
+              setMsg={setMsg}
+              setErr={setErr}
+              onReload={loadAll}
+              onTemplatesChanged={onTemplatesChanged}
+            />
           )}
         </div>
       </div>
