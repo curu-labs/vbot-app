@@ -8,7 +8,7 @@
  * 3. 当右侧 Changes 审查抽屉已展开时，自动隐藏输入框上方重复的 PendingChangesBar。
  */
 import { useState } from 'react';
-import { Lock, ShieldAlert, X } from 'lucide-react';
+import { Lock, ShieldAlert, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import {
   EmptyState,
   DesktopGettingStarted,
@@ -52,6 +52,7 @@ export interface DesktopChatStageProps {
   onOpenPendingInbox?: () => void;
   desktopMode?: boolean;
   onOpenPlatformSettings?: () => void;
+  onStartOnboarding?: (botId: string) => Promise<void>;
 }
 
 export function DesktopChatStage({
@@ -72,8 +73,10 @@ export function DesktopChatStage({
   onOpenPendingInbox,
   desktopMode = false,
   onOpenPlatformSettings,
+  onStartOnboarding,
 }: DesktopChatStageProps) {
   const [secretPasteWarn, setSecretPasteWarn] = useState(false);
+  const [onboardingBusy, setOnboardingBusy] = useState(false);
   const {
     messages,
     subagentRuns,
@@ -135,7 +138,60 @@ export function DesktopChatStage({
         )}
       >
         {messages.length === 0 ? (
-          <EmptyState onboardingSlot={<DesktopGettingStarted />} />
+          <EmptyState
+            onboardingSlot={
+              activeBot ? (
+                <div
+                  data-slot="bot-empty-onboarding"
+                  className="mt-4 flex w-full max-w-[520px] flex-col items-center gap-3 rounded-xl border border-border bg-card/85 px-5 py-4 text-center"
+                >
+                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <span className="text-lg">{activeBot.avatar || '🤖'}</span>
+                    <span>{activeBot.name}</span>
+                  </div>
+                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                    {activeBot.turn_status === 'running'
+                      ? '正在为你准备首次引导开场，请稍候…'
+                      : '新同事已就位。点击下方按钮开始首次角色引导，或直接在输入框交代具体任务。'}
+                  </p>
+                  {activeBot.turn_status !== 'running' && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {onStartOnboarding && (
+                        <button
+                          type="button"
+                          disabled={onboardingBusy}
+                          onClick={async () => {
+                            setOnboardingBusy(true);
+                            try {
+                              await onStartOnboarding(activeBot.bot_id);
+                            } finally {
+                              setOnboardingBusy(false);
+                            }
+                          }}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-92 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Sparkles className="size-3.5" />
+                          <span>{onboardingBusy ? '启动引导中…' : '开始角色引导'}</span>
+                        </button>
+                      )}
+                      {onOpenPlatformSettings && (
+                        <button
+                          type="button"
+                          onClick={onOpenPlatformSettings}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-secondary-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <SlidersHorizontal className="size-3.5" />
+                          <span>模型设置</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <DesktopGettingStarted />
+              )
+            }
+          />
         ) : (
           <MessageStream
             messages={messages}

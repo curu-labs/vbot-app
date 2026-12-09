@@ -521,6 +521,7 @@ export function convertCloudEntriesToHistoryMessages(
     }
 
     if (entry.role === 'user') {
+      if (entry.subtype === 'bootstrap') continue;
       const textParts = (entry.blocks ?? [])
         .filter((b) => b.type === 'text' && typeof b.text === 'string')
         .map((b) => b.text!)
@@ -2875,33 +2876,38 @@ export class CloudBotBridgeController {
       }
 
       case 'turn_started': {
+        const isHiddenBootstrap = Boolean(p.hidden) || p.origin === 'bootstrap';
         const msgId =
           (typeof p.entry_id === 'string' && p.entry_id) ||
           (typeof p.message_id === 'string' && p.message_id) ||
           undefined;
-        const shifted = this.consumeQueuedMessage(sessionId, p.prompt, undefined, msgId);
-        const wasLocalSend = this.consumeLocalPrompt(sessionId, p.prompt);
-        const alreadyKnown = this.hasKnownMessageId(sessionId, msgId);
-        if (msgId) this.recordKnownMessageId(sessionId, msgId);
+        if (!isHiddenBootstrap) {
+          const shifted = this.consumeQueuedMessage(sessionId, p.prompt, undefined, msgId);
+          const wasLocalSend = this.consumeLocalPrompt(sessionId, p.prompt);
+          const alreadyKnown = this.hasKnownMessageId(sessionId, msgId);
+          if (msgId) this.recordKnownMessageId(sessionId, msgId);
 
-        if (shifted) {
-          this.sendRuntimeEvent({
-            type: 'queued_message_delivered',
-            sessionId,
-            timestamp: ts,
-            origin: 'user',
-            text: shifted.text,
-            queueItemId: shifted.id,
-          });
-        } else if (!wasLocalSend && !alreadyKnown && typeof p.prompt === 'string' && p.prompt.trim()) {
-          this.sendRuntimeEvent({
-            type: 'queued_message_delivered',
-            sessionId,
-            timestamp: ts,
-            origin: 'user',
-            text: p.prompt,
-            queueItemId: msgId,
-          });
+          if (shifted) {
+            this.sendRuntimeEvent({
+              type: 'queued_message_delivered',
+              sessionId,
+              timestamp: ts,
+              origin: 'user',
+              text: shifted.text,
+              queueItemId: shifted.id,
+            });
+          } else if (!wasLocalSend && !alreadyKnown && typeof p.prompt === 'string' && p.prompt.trim()) {
+            this.sendRuntimeEvent({
+              type: 'queued_message_delivered',
+              sessionId,
+              timestamp: ts,
+              origin: 'user',
+              text: p.prompt,
+              queueItemId: msgId,
+            });
+          }
+        } else if (msgId) {
+          this.recordKnownMessageId(sessionId, msgId);
         }
         this.sendRuntimeEvent({
           type: 'state_change',
