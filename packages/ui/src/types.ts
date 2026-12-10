@@ -260,6 +260,12 @@ export interface ConfirmationData {
     /** app_connect：卡片内连接外部应用 */
     appConnect?: AppConnectRequest;
 
+    /** 外部应用（MCP）工具调用 */
+    mcpCall?: { serverName: string; toolName: string; description?: string };
+
+    /** 本轮摄入过外部不可信内容 */
+    tainted?: boolean;
+
     /** AskUserQuestion: 问题文本 */
     question?: string;
 
@@ -303,6 +309,10 @@ export interface PendingApproval {
     bashTrust?: BashTrustInput;
     /** app_connect: the app to connect from the card. */
     appConnect?: AppConnectRequest;
+    /** MCP tool call shown on the approval card. */
+    mcpCall?: ConfirmationData['mcpCall'];
+    /** The turn ingested untrusted external content. */
+    tainted?: boolean;
     /** AskUserQuestion: question text */
     question?: string;
     /** AskUserQuestion: preset option list */

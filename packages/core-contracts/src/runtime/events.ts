@@ -151,6 +151,10 @@ export interface ConfirmationRequestEvent extends BaseEvent {
       bashTrust?: { exactRuleContent: string; families: string[]; prefixRule?: string };
       /** app_connect：卡片内收集凭据并连接，连接成功后服务端自动放行。 */
       appConnect?: AppConnectRequest;
+      /** 外部应用（MCP）工具调用：审批卡据此说明“调用哪个应用的哪个工具、它做什么”。 */
+      mcpCall?: { serverName: string; toolName: string; description?: string };
+      /** 本轮摄入过外部不可信内容；与审批原因分开，卡片作为风险提示展示。 */
+      tainted?: boolean;
       question?: string;
       questionOptions?: Array<string | QuestionOption>;
       questions?: UserQuestion[];

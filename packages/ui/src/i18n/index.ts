@@ -48,13 +48,11 @@ export function resolveLanguage(vscodeDisplayLanguage: string | undefined, uiLan
 
 export default class I18n {
   private static language: SupportedLanguage = 'en-US';
-  private static resource: Record<string, unknown> = resources['en-US'];
 
   private constructor() {}
 
   static init(language: SupportedLanguage): void {
     I18n.language = language;
-    I18n.resource = resources[language] ?? resources['en-US'];
   }
 
   static getCurrentLanguage(): SupportedLanguage {
@@ -62,7 +60,12 @@ export default class I18n {
   }
 
   static t(key: string, ...args: unknown[]): string {
-    const raw = getByPath(I18n.resource, key);
+    return I18n.tIn(I18n.language, key, ...args);
+  }
+
+  /** 按指定语言翻译，不依赖当前 UI 语言（服务端文案固定中文的卡片用）。 */
+  static tIn(language: SupportedLanguage, key: string, ...args: unknown[]): string {
+    const raw = getByPath(resources[language], key);
     const text = typeof raw === 'string' ? raw : key;
 
     if (args.length === 0) return text;

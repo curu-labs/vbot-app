@@ -21,7 +21,7 @@ export interface MessagesSlice {
     setThoughtMeta: (meta: { seconds?: number; tokens?: string }, sessionId?: string) => void;
     addToolCall: (toolCall: ToolCall, sessionId?: string) => void;
     updateToolCall: (id: string, updates: Partial<ToolCall>, sessionId?: string) => void;
-    confirmTool: (toolCallId: string, confirmed: boolean, options?: { remember?: 'session' | 'global'; trustAlways?: boolean; permissionScope?: 'directory'; trust?: import('@vbot/shared').BashTrustSelection; editedContent?: string }, sessionId?: string) => void;
+    confirmTool: (toolCallId: string, confirmed: boolean, options?: { remember?: 'session' | 'global'; trustAlways?: boolean; alwaysAllowTool?: boolean; permissionScope?: 'directory'; trust?: import('@vbot/shared').BashTrustSelection; editedContent?: string }, sessionId?: string) => void;
     answerQuestion: (toolCallId: string, answer: string, sessionId?: string) => void;
     enqueueApproval: (approval: PendingApproval) => void;
     /** Drop the approval for (session, tool call); without a session, every approval with that tool call id. */

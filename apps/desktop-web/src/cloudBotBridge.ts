@@ -2582,6 +2582,7 @@ export class CloudBotBridgeController {
           const options = (msg.options ?? {}) as {
             remember?: string;
             trustAlways?: boolean;
+            alwaysAllowTool?: boolean;
             trust?: { duration?: string };
           };
           const gateKey = scopedToolKey(sid, toolCallId);
@@ -2602,6 +2603,8 @@ export class CloudBotBridgeController {
             session_id: sid,
             approval_id: approvalId,
             decision: !confirmed ? 'deny' : allowSession ? 'allow_session' : 'allow_once',
+            // 持久化“总是允许此工具”：服务端在污染态会拒绝，这里仍如实转发
+            ...(confirmed && options.alwaysAllowTool ? { always_allow_tool: true } : {}),
           });
           this.approvalGateByToolCall.delete(gateKey);
           break;
@@ -3340,6 +3343,9 @@ export class CloudBotBridgeController {
           typeof p.outbound_request === 'object' && p.outbound_request !== null
             ? (p.outbound_request as {
                 kind?: string;
+                server_name?: string;
+                tool_name?: string;
+                description?: string;
                 destination?: string;
                 query?: string;
                 allowed_domains?: string[];
@@ -3348,6 +3354,14 @@ export class CloudBotBridgeController {
               })
             : undefined;
         const appConnect = parseAppConnectPreview(rawOutbound);
+        const mcpCall =
+          rawOutbound?.kind === 'mcp_call' && rawOutbound.server_name && rawOutbound.tool_name
+            ? {
+                serverName: rawOutbound.server_name,
+                toolName: rawOutbound.tool_name,
+                ...(rawOutbound.description?.trim() ? { description: rawOutbound.description.trim() } : {}),
+              }
+            : undefined;
         const outboundRequest =
           rawOutbound?.destination && rawOutbound?.query
             ? {
@@ -3389,6 +3403,8 @@ export class CloudBotBridgeController {
               planSummary,
               ...(outboundRequest ? { outboundRequest } : {}),
               ...(appConnect ? { appConnect } : {}),
+              ...(mcpCall ? { mcpCall } : {}),
+              ...(p.tainted === true ? { tainted: true } : {}),
               riskLevel: cmd ? 'medium' : 'low',
             },
           },

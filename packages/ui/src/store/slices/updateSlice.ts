@@ -345,6 +345,8 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                     outboundRequest: request.details?.outboundRequest,
                     ...(request.details?.bashTrust ? { bashTrust: request.details.bashTrust } : {}),
                     ...(request.details?.appConnect ? { appConnect: request.details.appConnect } : {}),
+                    ...(request.details?.mcpCall ? { mcpCall: request.details.mcpCall } : {}),
+                    ...(request.details?.tainted ? { tainted: true } : {}),
                     question: request.details?.question,
                     questionOptions: request.details?.questionOptions,
                     questions: request.details?.questions,
