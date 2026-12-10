@@ -75,6 +75,7 @@ function oneOf(value: unknown, values: readonly string[]): boolean {
  */
 const EVENT_VALIDATORS = {
   text_delta: (event) => hasString(event, 'text'),
+  stream_retracted: (event) => hasNumber(event, 'textChars') && hasNumber(event, 'thoughtChars'),
   thinking_delta: (event) => hasString(event, 'text'),
   tool_use: (event) => {
     const toolCall = event.toolCall;

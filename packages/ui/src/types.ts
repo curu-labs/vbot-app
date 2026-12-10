@@ -12,7 +12,7 @@ import type {
     PersistentSessionInfo, ContextDetailUpdate, CostDetailUpdate, SlashMenuItem, WorkspaceEntry,
     PluginRegistryListParams, PluginDownloadProgress, RuntimeEvent, Attachment,
     FileViewerData, ChangeLedgerEntry, ChangeLedgerSnapshotMessage,
-    QueueItemView, BashTrustInput, BashTrustSelection,
+    QueueItemView, BashTrustInput, BashTrustSelection, AppConnectRequest,
     QueueEnqueueMessage, QueueRemoveMessage, QueueUpdateMessage, QueueReorderMessage, QueueClearMessage,
     SendMessage, NewSessionMessage, CreateWorktreeSessionMessage,
     SwitchSessionMessage, DeleteSessionMessage, AcceptChangeMessage,
@@ -61,7 +61,7 @@ export type {
     PersistentSessionInfo, ContextDetailUpdate, CostDetailUpdate, SlashMenuItem,
     PluginRegistryListParams, PluginDownloadProgress, RuntimeEvent, Attachment,
     FileViewerData, ChangeLedgerEntry, ChangeLedgerSnapshotMessage,
-    QueueItemView, BashTrustInput, BashTrustSelection,
+    QueueItemView, BashTrustInput, BashTrustSelection, AppConnectRequest,
     QueueEnqueueMessage, QueueRemoveMessage, QueueUpdateMessage, QueueReorderMessage, QueueClearMessage,
     SendMessage, NewSessionMessage, CreateWorktreeSessionMessage,
     SwitchSessionMessage, DeleteSessionMessage, AcceptChangeMessage,
@@ -257,6 +257,9 @@ export interface ConfirmationData {
     /** Bash 两级信任的输入；缺省时卡片只提供 Yes / No。 */
     bashTrust?: BashTrustInput;
 
+    /** app_connect：卡片内连接外部应用 */
+    appConnect?: AppConnectRequest;
+
     /** AskUserQuestion: 问题文本 */
     question?: string;
 
@@ -298,6 +301,8 @@ export interface PendingApproval {
     outboundRequest?: ConfirmationData['outboundRequest'];
     /** Bash 两级信任的输入；缺省时卡片只提供 Yes / No。 */
     bashTrust?: BashTrustInput;
+    /** app_connect: the app to connect from the card. */
+    appConnect?: AppConnectRequest;
     /** AskUserQuestion: question text */
     question?: string;
     /** AskUserQuestion: preset option list */

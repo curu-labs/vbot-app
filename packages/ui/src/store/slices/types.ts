@@ -15,6 +15,8 @@ export interface MessagesSlice {
     removeMessage: (id: string, sessionId?: string) => void;
     appendToLastMessage: (text: string, sessionId?: string) => void;
     setThought: (thought: string, isComplete: boolean, sessionId?: string) => void;
+    /** Drop the last `textChars` of streamed text and `thoughtChars` of thinking from the streaming assistant message. */
+    retractStreamTail: (textChars: number, thoughtChars: number, sessionId?: string) => void;
     setThoughtComplete: (sessionId?: string) => void;
     setThoughtMeta: (meta: { seconds?: number; tokens?: string }, sessionId?: string) => void;
     addToolCall: (toolCall: ToolCall, sessionId?: string) => void;

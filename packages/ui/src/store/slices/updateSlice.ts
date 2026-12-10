@@ -128,7 +128,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             flushThoughtBuffer(get(), targetSessionId);
         } else if (type === 'thinking_delta') {
             flushTextBuffer(get(), targetSessionId);
-        } else if (type === 'tool_use' || type === 'mcp_call' || type === 'session_restart') {
+        } else if (type === 'tool_use' || type === 'mcp_call' || type === 'session_restart' || type === 'stream_retracted') {
             flushTextBuffer(get(), targetSessionId);
             flushThoughtBuffer(get(), targetSessionId);
         }
@@ -151,6 +151,12 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             case 'text_delta': {
                 const e = event as import('@vbot/shared').TextDeltaEvent;
                 queueTextUpdate(e.text, get(), targetSessionId);
+                break;
+            }
+            case 'stream_retracted': {
+                // 模型调用失败后重试：撤回失败那次已流出的尾部，重试会重新流出
+                const e = event as import('@vbot/shared').StreamRetractedEvent;
+                get().retractStreamTail(e.textChars, e.thoughtChars, targetSessionId);
                 break;
             }
             case 'tool_use': {
@@ -338,6 +344,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                     riskLevel: request.details?.riskLevel,
                     outboundRequest: request.details?.outboundRequest,
                     ...(request.details?.bashTrust ? { bashTrust: request.details.bashTrust } : {}),
+                    ...(request.details?.appConnect ? { appConnect: request.details.appConnect } : {}),
                     question: request.details?.question,
                     questionOptions: request.details?.questionOptions,
                     questions: request.details?.questions,

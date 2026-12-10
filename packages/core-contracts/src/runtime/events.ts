@@ -28,6 +28,17 @@ export interface TextDeltaEvent extends BaseEvent {
   text: string;
 }
 
+/**
+ * A failed model call is being retried: drop the tail of the streaming assistant
+ * message that the failed attempt produced, since the retry streams it again.
+ * Counts are UTF-16 code units, as `string.length`.
+ */
+export interface StreamRetractedEvent extends BaseEvent {
+  type: 'stream_retracted';
+  textChars: number;
+  thoughtChars: number;
+}
+
 export interface ThinkingDeltaEvent extends BaseEvent {
   type: 'thinking_delta';
   text: string;
@@ -138,11 +149,27 @@ export interface ConfirmationRequestEvent extends BaseEvent {
       };
       /** Bash 两级信任（时长 → 范围）的输入；缺省时卡片不提供信任选项。 */
       bashTrust?: { exactRuleContent: string; families: string[]; prefixRule?: string };
+      /** app_connect：卡片内收集凭据并连接，连接成功后服务端自动放行。 */
+      appConnect?: AppConnectRequest;
       question?: string;
       questionOptions?: Array<string | QuestionOption>;
       questions?: UserQuestion[];
     };
   };
+}
+
+/** An external app the bot asks the user to connect (`app_connect`). */
+export interface AppConnectRequest {
+  slug: string;
+  title: string;
+  description?: string;
+  /** token | oauth */
+  authType: string;
+  tokenHint?: string;
+  /** Catalogue endpoint; empty means the user must supply the server address. */
+  endpointUrl?: string;
+  /** OAuth needs the user's own client ID / secret, which the card cannot collect. */
+  needsUserClient?: boolean;
 }
 
 // ─── State / lifecycle ──────────────────────────────────────────────────────
@@ -554,6 +581,7 @@ export interface ConversationEditGenerationFailedEvent extends BaseEvent {
 
 export type RuntimeEvent =
   | TextDeltaEvent
+  | StreamRetractedEvent
   | ThinkingDeltaEvent
   | ToolUseEvent
   | ToolResultEvent

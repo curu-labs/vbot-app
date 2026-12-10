@@ -724,9 +724,15 @@ export function BotDetailDrawer({
                 type="text"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder="例如 claude-sonnet-4-5 / gpt-5"
+                placeholder={`留空使用 ${controller.getEffectiveDefaultModel()}`}
+                list="bot-detail-model-choices"
                 className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
               />
+              <datalist id="bot-detail-model-choices">
+                {controller.getSelectableModels().map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
             </label>
 
             <label className="block space-y-1">

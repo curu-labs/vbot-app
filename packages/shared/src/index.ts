@@ -23,8 +23,8 @@ export * from './toolCatalog';
 // Re-export RuntimeEvent and all event subtypes from agent-core for UI consumption
 export type {
     RuntimeEvent, RuntimeEventHandler, RuntimeEventEnvelopeVersion,
-    TextDeltaEvent, ThinkingDeltaEvent, ToolUseEvent, ToolResultEvent, TokenUsageEvent,
-    PermissionRequestEvent, PermissionResolvedEvent, ConfirmationRequestEvent, StateChangeEvent, ErrorEvent,
+    TextDeltaEvent, StreamRetractedEvent, ThinkingDeltaEvent, ToolUseEvent, ToolResultEvent, TokenUsageEvent,
+    PermissionRequestEvent, PermissionResolvedEvent, ConfirmationRequestEvent, AppConnectRequest, StateChangeEvent, ErrorEvent,
     SessionBoundEvent, SessionCompleteEvent, FileChangeEvent, McpCallEvent,
     TaskListEvent, SubagentRunEvent, SessionSwitchEvent, SessionRestartEvent,
     BackgroundShellTaskEvent, StopHookEvent, QueueItemView, QueueChangedEvent, QueuedMessageDeliveredEvent, QueuedSlashDueEvent,

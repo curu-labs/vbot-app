@@ -86,6 +86,23 @@ export const rpcSchemas = {
         params: z.object({}).optional().default({}),
         result: z.custom<AuditStatsData | null>(),
     },
+    /**
+     * 审批卡内连接外部应用（app_connect）：凭据直接交给宿主保存，不经过工具参数和事件日志。
+     * 连接成功后服务端自动放行等待中的 app_connect 审批。
+     */
+    connectApp: {
+        params: z.object({
+            slug: nonEmpty,
+            token: z.string().optional(),
+            endpointUrl: z.string().optional(),
+        }),
+        result: z.object({ connected: z.literal(true) }),
+    },
+    /** 审批卡内发起 OAuth 网页授权：宿主打开授权页，授权完成后服务端自动放行审批。 */
+    startAppOAuth: {
+        params: z.object({ slug: nonEmpty }),
+        result: z.object({ opened: z.boolean() }),
+    },
 } as const;
 
 export type RpcSchemas = typeof rpcSchemas;

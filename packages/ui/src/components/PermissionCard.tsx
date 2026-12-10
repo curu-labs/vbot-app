@@ -10,7 +10,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { computeBashTrustScopeChoices } from '@vbot/shared';
 import type { BashTrustDuration, BashTrustScope } from '@vbot/shared';
-import type { PendingApproval } from '../types';
+import type { AppConnectRequest, PendingApproval } from '../types';
+import { rpc } from '../bridge';
 import { useStore } from '../store/useStore';
 import { useI18n } from '../i18n/I18nProvider';
 import { useUIHost } from '../context/UIHostContext';
@@ -58,6 +59,8 @@ function shouldShowSummary(a: PendingApproval): boolean {
   if (!s) return false;
   if (a.command && a.command.trim().startsWith(s)) return false;
   if (s === a.filePath || s === a.toolName) return false;
+  // app_connect 卡由连接面板说明用途
+  if (a.appConnect) return false;
   if (a.outboundRequest && s === a.outboundRequest.query) return false;
   return true;
 }
@@ -85,6 +88,10 @@ function isOutboundApproval(a: PendingApproval): boolean {
 }
 
 function optionsFor(a: PendingApproval, t: TFn, rootLabel: string): Option[] {
+  // app_connect 只能通过连接面板放行（连接成功后服务端自动放行），这里只给“暂不连接”
+  if (a.appConnect) {
+    return [{ act: 'no', label: t('V2.PermCard.AppConnectLater') }];
+  }
   if (a.outboundRequest) {
     return [
       { act: 'yes', label: t('V2.PermCard.Yes') },
@@ -256,6 +263,103 @@ const PERM_OPT_PTR_CLASS = 'w-2.5 shrink-0 text-transparent group-hover/opt:text
 
 const PERM_OPT_IDX_CLASS = 'shrink-0 font-mono text-xs text-muted-foreground group-hover/opt:text-primary group-focus-visible/opt:text-primary group-focus-within/opt:text-primary';
 
+/**
+ * app_connect 连接面板：凭据经宿主 RPC 直接保存（apps.catalog.connect），不经过工具参数和事件日志；
+ * 连接成功后服务端自动放行审批，卡片随 approval_resolved 消失。
+ */
+function AppConnectPanel({ app, t }: { app: AppConnectRequest; t: TFn }) {
+  const [token, setToken] = useState('');
+  const [endpoint, setEndpoint] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const needsEndpoint = !app.endpointUrl;
+  const canOAuth = app.authType === 'oauth' && !app.needsUserClient;
+
+  const connect = async () => {
+    if (busy || !token.trim() || (needsEndpoint && !endpoint.trim())) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await rpc.request('connectApp', {
+        slug: app.slug,
+        token: token.trim(),
+        ...(needsEndpoint ? { endpointUrl: endpoint.trim() } : {}),
+      });
+      setToken('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startOAuth = async () => {
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await rpc.request('startAppOAuth', { slug: app.slug });
+      if (res.opened) setNotice(t('V2.PermCard.AppConnectOAuthOpened'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputClass = 'h-7 w-full min-w-0 rounded-lg border border-border bg-transparent px-2 font-mono text-xs text-foreground outline-hidden focus:border-ring';
+  const buttonClass = 'h-7 shrink-0 rounded-lg border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50';
+  return (
+    <div data-slot="perm-app-connect" className="mb-2 space-y-2 rounded-2xl border border-border bg-background px-3 py-2.5 text-xs">
+      <div>
+        <div className="text-sm font-semibold text-foreground">{app.title}</div>
+        {app.description && <div className="mt-0.5 text-muted-foreground">{app.description}</div>}
+      </div>
+      {needsEndpoint && (
+        <input
+          data-slot="perm-app-endpoint"
+          className={inputClass}
+          value={endpoint}
+          placeholder={t('V2.PermCard.AppConnectEndpoint')}
+          onChange={(e) => setEndpoint(e.target.value)}
+        />
+      )}
+      <div className="flex gap-1.5">
+        <input
+          data-slot="perm-app-token"
+          type="password"
+          autoComplete="off"
+          className={inputClass}
+          value={token}
+          placeholder={app.tokenHint || t('V2.PermCard.AppConnectTokenPlaceholder')}
+          onChange={(e) => setToken(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Enter') { e.preventDefault(); void connect(); }
+          }}
+        />
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={busy || !token.trim() || (needsEndpoint && !endpoint.trim())}
+          onClick={() => void connect()}
+        >
+          {busy ? t('V2.PermCard.AppConnectConnecting') : t('V2.PermCard.AppConnectSubmit')}
+        </button>
+        {canOAuth && (
+          <button type="button" className={buttonClass} disabled={busy} onClick={() => void startOAuth()}>
+            {t('V2.PermCard.AppConnectOAuth')}
+          </button>
+        )}
+      </div>
+      {app.authType === 'oauth' && app.needsUserClient && (
+        <div className="text-2xs text-muted-foreground">{t('V2.PermCard.AppConnectNeedsClient')}</div>
+      )}
+      {notice && <div className="text-2xs text-primary">{notice}</div>}
+      {error && <div role="alert" className="text-2xs break-words text-destructive">{error}</div>}
+    </div>
+  );
+}
+
 export function PermissionCard({ approval }: { approval: PendingApproval }) {
   const confirmTool = useStore((s) => s.confirmTool);
   const desktopWorkspaceState = useStore((s) => s.desktopWorkspaceState);
@@ -328,6 +432,11 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         return;
       }
       if (isInteractiveTarget(e.target)) return;
+      // app_connect：Enter / 数字键不能误触“暂不连接”，只保留 Esc
+      if (approval.appConnect) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); answer('no'); }
+        return;
+      }
 
       const n = parseInt(e.key, 10);
       if (trustDuration) {
@@ -360,7 +469,8 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
 
   // 出站请求（WebFetch/WebSearch）服务端归类为 dangerous、风险 medium：按联网请求展示，不标危险
   const isOutbound = isOutboundApproval(approval);
-  const Icon = isOutbound ? Globe : TITLE_ICON[approval.type] ?? Wrench;
+  const appConnect = approval.appConnect;
+  const Icon = appConnect ? Plug : isOutbound ? Globe : TITLE_ICON[approval.type] ?? Wrench;
   // 红色只跟随服务端风险等级：rm -rf 等类型为 bash、riskLevel=high
   const isDanger = approval.riskLevel === 'high';
   const filePath = approval.filePath;
@@ -399,9 +509,19 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
           <Icon aria-hidden="true" />
         </span>
         <span data-slot="perm-title" className="shrink-0 whitespace-nowrap">
-          {isOutbound ? t('V2.PermCard.TitleOutbound') : TITLE_KEY[approval.type] ? t(TITLE_KEY[approval.type]) : approval.toolName}
+          {appConnect
+            ? t('V2.PermCard.TitleAppConnect')
+            : isOutbound ? t('V2.PermCard.TitleOutbound') : TITLE_KEY[approval.type] ? t(TITLE_KEY[approval.type]) : approval.toolName}
         </span>
-        {relPath ? (
+        {appConnect ? (
+          <span
+            data-slot="perm-tool"
+            className="ml-auto min-w-0 truncate font-mono text-xs font-normal text-muted-foreground"
+            title={appConnect.slug}
+          >
+            {appConnect.slug}
+          </span>
+        ) : relPath ? (
           <span
             data-slot="perm-path"
             className="ml-auto flex min-w-0 font-mono text-xs font-normal text-muted-foreground"
@@ -466,6 +586,7 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         )}
         {/* 宿主对超大文件只给 diff、不给完整 content：卡片只依赖 diff 渲染 */}
         {approval.diff && <PermDiff diff={approval.diff} t={t} />}
+        {appConnect && <AppConnectPanel app={appConnect} t={t} />}
 
         <div data-slot="perm-body">
           {trustDuration ? (
@@ -532,9 +653,11 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
             </>
           ) : (
             <>
-              <div data-slot="perm-question" className="px-2 pb-1 text-sm font-medium text-foreground">
-                {t('V2.PermCard.ProceedQuestion')}
-              </div>
+              {!appConnect && (
+                <div data-slot="perm-question" className="px-2 pb-1 text-sm font-medium text-foreground">
+                  {t('V2.PermCard.ProceedQuestion')}
+                </div>
+              )}
               <div data-slot="perm-opts" className="flex flex-col gap-px">
                 {options.map((o, i) => (
                   <button
@@ -554,7 +677,7 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
                 ))}
               </div>
               <div data-slot="perm-note" className="px-2 pt-1.5 text-2xs leading-snug text-pretty text-muted-foreground">
-                {t('V2.PermCard.KeyHint')}
+                {t(appConnect ? 'V2.PermCard.AppConnectNote' : 'V2.PermCard.KeyHint')}
               </div>
             </>
           )}

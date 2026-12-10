@@ -23,6 +23,7 @@ import {
   type HostToWebviewMessage,
   type PermissionMode,
   type ProviderCatalogData,
+  type AppConnectRequest,
   type RuntimeEvent,
   type Session,
   type UserQuestion,
@@ -37,6 +38,26 @@ import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/
  * - Empty query without `recursive: true` returns only root-level entries (folders first, sorted).
  * - Non-empty query or `recursive: true` returns matching folders followed by matching files.
  */
+/**
+ * Reads the server's `app_connect` approval preview (carried in
+ * `outbound_request`) into the card's request; anything else yields undefined.
+ */
+export function parseAppConnectPreview(raw: unknown): AppConnectRequest | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  if (r.kind !== 'app_connect' || !str(r.slug)) return undefined;
+  return {
+    slug: str(r.slug),
+    title: str(r.title) || str(r.slug),
+    authType: str(r.auth_type) || 'token',
+    ...(str(r.description) ? { description: str(r.description) } : {}),
+    ...(str(r.token_hint) ? { tokenHint: str(r.token_hint) } : {}),
+    ...(str(r.endpoint_url) ? { endpointUrl: str(r.endpoint_url) } : {}),
+    ...(r.needs_user_client === true ? { needsUserClient: true } : {}),
+  };
+}
+
 export function buildWorkspaceEntriesFromFiles(
   filePaths: readonly string[],
   rootPath: string,
@@ -316,15 +337,33 @@ export interface CloudBotBridgeOptions {
 
 const STORAGE_KEY = 'vcoder.cloudBot.config.v1';
 const WS_OPEN = 1;
-const FALLBACK_DEFAULT_MODEL = 'claude-sonnet-4-6';
-const PRESET_GATEWAY_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-6',
-  'claude-haiku-4-5',
-  'gpt-4.1',
-  'gpt-4.1-mini',
-  'deepseek-v3',
-] as const;
+/**
+ * The platform gateway's models as of agent-core v0.3. The server's `llm.models`
+ * replaces these on connect; they only cover a server too old to answer it.
+ */
+const FALLBACK_DEFAULT_MODEL = 'claude-haiku-5.5';
+const FALLBACK_PLATFORM_MODELS: readonly PlatformModel[] = [
+  { id: 'claude-haiku-5.5', tier: 'light' },
+  { id: 'claude-sonnet-5.5', tier: 'standard' },
+  { id: 'claude-opus-5.5', tier: 'heavy' },
+];
+
+/** Size of one streamed text or thinking delta, by its event seq. */
+interface StreamedDelta {
+  seq: number;
+  text: number;
+  thought: number;
+}
+
+/** One model of the platform gateway's catalogue (`llm.models`). */
+interface PlatformModel {
+  id: string;
+  name?: string;
+  /** Subagent difficulty the model serves: light, standard or heavy. */
+  tier?: string;
+  context_window?: number;
+  max_output_tokens?: number;
+}
 
 declare global {
   interface Window {
@@ -416,7 +455,7 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
         queryCfg.defaultModel,
         injected.defaultModel,
         persisted.defaultModel,
-      ) ?? 'claude-sonnet-4-6',
+      ) ?? FALLBACK_DEFAULT_MODEL,
     desktopMode: overrides?.desktopMode ?? injected.desktopMode ?? false,
     localDesktopApiUrl: overrides?.localDesktopApiUrl ?? injected.localDesktopApiUrl,
     localDesktopApiToken: overrides?.localDesktopApiToken ?? injected.localDesktopApiToken,
@@ -747,8 +786,15 @@ export class CloudBotBridgeController {
   private userDefaultModel = '';
   private userByokEnabled = false;
   private discoveredModels: string[] = [];
+  private platformModels: readonly PlatformModel[] = FALLBACK_PLATFORM_MODELS;
+  private platformDefaultModel = FALLBACK_DEFAULT_MODEL;
   private sessionModelBySession = new Map<string, string>();
   private pendingNewSessionModel = '';
+  /**
+   * Sizes of the running turn's streamed deltas by event seq, so a model_retry
+   * can retract what the failed attempt streamed (from its discard_from_seq).
+   */
+  private streamedDeltasBySession = new Map<string, StreamedDelta[]>();
 
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
@@ -1011,6 +1057,7 @@ export class CloudBotBridgeController {
     this.discoveredModels = [];
     this.sessionModelBySession.clear();
     this.pendingNewSessionModel = '';
+    this.streamedDeltasBySession.clear();
     this.sendHostMessage({ type: 'sessions', data: [] });
     this.sendHostMessage({ type: 'historySessions', data: [] });
   }
@@ -1742,11 +1789,27 @@ export class CloudBotBridgeController {
     }
   }
 
+  /** Model IDs the platform gateway serves, lightest first. */
+  getPlatformModels(): string[] {
+    return this.platformModels.map((m) => m.id);
+  }
+
+  /** Models a session or bot can pick: the user's own gateway's, else the platform's. */
+  getSelectableModels(): string[] {
+    const own = this.userByokEnabled ? this.discoveredModels : [];
+    return own.length > 0 ? [...own] : this.getPlatformModels();
+  }
+
+  /** The model the platform runs a session on when neither it nor the user names one. */
+  getPlatformDefaultModel(): string {
+    return this.platformDefaultModel;
+  }
+
   getEffectiveDefaultModel(): string {
     return (
       this.userDefaultModel.trim() ||
       this.config.defaultModel.trim() ||
-      FALLBACK_DEFAULT_MODEL
+      this.platformDefaultModel
     );
   }
 
@@ -1782,7 +1845,7 @@ export class CloudBotBridgeController {
       if (hint.defaultModel !== undefined) {
         const dm = hint.defaultModel.trim();
         this.userDefaultModel = dm;
-        this.updateConfig({ defaultModel: dm || FALLBACK_DEFAULT_MODEL });
+        this.updateConfig({ defaultModel: dm || this.platformDefaultModel });
       }
       if (hint.enabled !== undefined) {
         this.userByokEnabled = Boolean(hint.enabled);
@@ -1800,6 +1863,7 @@ export class CloudBotBridgeController {
 
     if (!this.socket || this.socket.readyState !== WS_OPEN) return;
     const generation = this.connectionGeneration;
+    await this.syncPlatformModels(generation);
     try {
       const cfg = await this.callCloudRpc<{
         provider_kind?: string;
@@ -1813,7 +1877,7 @@ export class CloudBotBridgeController {
       const dm = typeof cfg?.default_model === 'string' ? cfg.default_model.trim() : '';
       this.userDefaultModel = dm;
       this.userByokEnabled = Boolean(cfg?.enabled);
-      this.updateConfig({ defaultModel: dm || FALLBACK_DEFAULT_MODEL });
+      this.updateConfig({ defaultModel: dm || this.platformDefaultModel });
       this.emitModelState(this.activeSessionId);
 
       if (cfg?.has_api_key || cfg?.key_mask) {
@@ -1835,6 +1899,29 @@ export class CloudBotBridgeController {
     }
   }
 
+  /** Loads the platform gateway's catalogue; keeps the fallback if the server has none. */
+  private async syncPlatformModels(generation: number): Promise<void> {
+    try {
+      const res = await this.callCloudRpc<{ default_model?: string; models?: PlatformModel[] }>(
+        'llm.models',
+        {},
+      );
+      if (generation !== this.connectionGeneration || this.disposed) return;
+      const models = Array.isArray(res?.models)
+        ? res.models.filter((m) => typeof m?.id === 'string' && m.id.trim() !== '')
+        : [];
+      if (models.length > 0) {
+        this.platformModels = models;
+      }
+      const dm = typeof res?.default_model === 'string' ? res.default_model.trim() : '';
+      if (dm) {
+        this.platformDefaultModel = dm;
+      }
+    } catch {
+      // older servers without llm.models keep the fallback catalogue
+    }
+  }
+
   private emitModelState(sessionId: string | null = this.activeSessionId): void {
     const activeModel = this.getEffectiveSessionModel(sessionId);
     this.sendHostMessage({
@@ -1853,8 +1940,7 @@ export class CloudBotBridgeController {
   ): ProviderCatalogData {
     const defaultModel = this.getEffectiveDefaultModel();
     const activeModel = this.getEffectiveSessionModel(sessionId);
-    const baseModels =
-      this.discoveredModels.length > 0 ? this.discoveredModels : PRESET_GATEWAY_MODELS;
+    const baseModels = this.getSelectableModels();
     const models: string[] = [];
     const pushUnique = (id: string) => {
       const trimmed = id.trim();
@@ -1879,7 +1965,7 @@ export class CloudBotBridgeController {
           name: this.userByokEnabled ? 'Custom LLM Gateway (BYOK)' : 'VBot Cloud Gateway',
           models,
           defaultModel,
-          smallFastModel: models.includes('claude-haiku-4-5') ? 'claude-haiku-4-5' : defaultModel,
+          smallFastModel: this.smallFastModel(models, defaultModel),
           planModel: activeModel,
           supportsVision: true,
           credentialEnvName: 'VBOT_API_KEY',
@@ -1887,6 +1973,12 @@ export class CloudBotBridgeController {
         },
       ],
     };
+  }
+
+  /** The platform's light-tier model when it is on offer, else the default. */
+  private smallFastModel(models: readonly string[], defaultModel: string): string {
+    const light = this.platformModels.find((m) => m.tier === 'light')?.id;
+    return light && models.includes(light) ? light : defaultModel;
   }
 
   private async handleRpcRequestFromWebview(req: RpcRequestEnvelope): Promise<void> {
@@ -1934,6 +2026,39 @@ export class CloudBotBridgeController {
         case 'pickAttachments':
           replyOk({ attachments: [], rejected: [] });
           return;
+        case 'connectApp': {
+          // The credential goes straight to apps.catalog.connect, never into tool
+          // arguments; connecting resolves the waiting app_connect gate.
+          const p = (req.params ?? {}) as { slug?: string; token?: string; endpointUrl?: string };
+          if (!p.slug) {
+            replyErr('invalid_params', 'slug is required');
+            return;
+          }
+          await this.callCloudRpc('apps.catalog.connect', {
+            slug: p.slug,
+            token: p.token?.trim() ?? '',
+            ...(p.endpointUrl?.trim() ? { endpoint_url: p.endpointUrl.trim() } : {}),
+          });
+          replyOk({ connected: true });
+          return;
+        }
+        case 'startAppOAuth': {
+          const p = (req.params ?? {}) as { slug?: string };
+          if (!p.slug) {
+            replyErr('invalid_params', 'slug is required');
+            return;
+          }
+          const res = await this.callCloudRpc<{ authorize_url?: string }>('apps.oauth.start', {
+            slug: p.slug,
+            return_origin: typeof window !== 'undefined' ? window.location.origin : '',
+          });
+          const url = res?.authorize_url ?? '';
+          if (url && typeof window !== 'undefined') {
+            window.open(url, '_blank', 'noopener,noreferrer');
+          }
+          replyOk({ opened: Boolean(url) });
+          return;
+        }
         case 'getAuditStats':
           replyOk({
             totalEvents: this.subscribedSeqBySession.get(this.activeSessionId ?? '') ?? 0,
@@ -2816,6 +2941,30 @@ export class CloudBotBridgeController {
     return item;
   }
 
+  private recordStreamedDelta(sessionId: string, seq: number, text: number, thought: number): void {
+    if (!(seq > 0)) return;
+    const log = this.streamedDeltasBySession.get(sessionId);
+    if (log) log.push({ seq, text, thought });
+    else this.streamedDeltasBySession.set(sessionId, [{ seq, text, thought }]);
+  }
+
+  /** Removes and totals the deltas streamed at or after `fromSeq`. */
+  private takeStreamedDeltasFrom(sessionId: string, fromSeq: number): { text: number; thought: number } {
+    const log = this.streamedDeltasBySession.get(sessionId) ?? [];
+    const total = { text: 0, thought: 0 };
+    const kept: StreamedDelta[] = [];
+    for (const d of log) {
+      if (d.seq >= fromSeq) {
+        total.text += d.text;
+        total.thought += d.thought;
+      } else {
+        kept.push(d);
+      }
+    }
+    this.streamedDeltasBySession.set(sessionId, kept);
+    return total;
+  }
+
   private translateCloudSessionEvent(evt: CloudSessionEvent): void {
     const sessionId = evt.session_id;
     const ts = evt.timestamp_ms || Date.now();
@@ -2876,6 +3025,7 @@ export class CloudBotBridgeController {
       }
 
       case 'turn_started': {
+        this.streamedDeltasBySession.delete(sessionId);
         const isHiddenBootstrap = Boolean(p.hidden) || p.origin === 'bootstrap';
         const msgId =
           (typeof p.entry_id === 'string' && p.entry_id) ||
@@ -2918,6 +3068,23 @@ export class CloudBotBridgeController {
         break;
       }
 
+      case 'model_retry': {
+        // The failed attempt's output from discard_from_seq on is streamed again
+        // by the retry; drop it so the answer does not appear twice.
+        const from = typeof p.discard_from_seq === 'number' ? p.discard_from_seq : 0;
+        const retracted = from > 0 ? this.takeStreamedDeltasFrom(sessionId, from) : null;
+        if (retracted && (retracted.text > 0 || retracted.thought > 0)) {
+          this.sendRuntimeEvent({
+            type: 'stream_retracted',
+            sessionId,
+            timestamp: ts,
+            textChars: retracted.text,
+            thoughtChars: retracted.thought,
+          });
+        }
+        break;
+      }
+
       case 'steering_injected': {
         const promptText = typeof p.prompt === 'string' ? p.prompt : '';
         const msgId =
@@ -2941,6 +3108,7 @@ export class CloudBotBridgeController {
       case 'text_delta': {
         const delta = typeof p.delta === 'string' ? p.delta : '';
         if (delta) {
+          this.recordStreamedDelta(sessionId, evt.seq, delta.length, 0);
           this.sendRuntimeEvent({
             type: 'text_delta',
             sessionId,
@@ -2954,6 +3122,7 @@ export class CloudBotBridgeController {
       case 'thinking_delta': {
         const delta = typeof p.delta === 'string' ? p.delta : '';
         if (delta) {
+          this.recordStreamedDelta(sessionId, evt.seq, 0, delta.length);
           this.sendRuntimeEvent({
             type: 'thinking_delta',
             sessionId,
@@ -3135,6 +3304,7 @@ export class CloudBotBridgeController {
         const rawOutbound =
           typeof p.outbound_request === 'object' && p.outbound_request !== null
             ? (p.outbound_request as {
+                kind?: string;
                 destination?: string;
                 query?: string;
                 allowed_domains?: string[];
@@ -3142,6 +3312,7 @@ export class CloudBotBridgeController {
                 max_results?: number;
               })
             : undefined;
+        const appConnect = parseAppConnectPreview(rawOutbound);
         const outboundRequest =
           rawOutbound?.destination && rawOutbound?.query
             ? {
@@ -3173,6 +3344,7 @@ export class CloudBotBridgeController {
               filePath,
               planSummary,
               ...(outboundRequest ? { outboundRequest } : {}),
+              ...(appConnect ? { appConnect } : {}),
               riskLevel: cmd ? 'medium' : 'low',
             },
           },
@@ -3362,6 +3534,7 @@ export class CloudBotBridgeController {
       }
 
       case 'turn_completed': {
+        this.streamedDeltasBySession.delete(sessionId);
         const usageRaw =
           typeof p.usage === 'object' && p.usage !== null
             ? (p.usage as { input_tokens?: number; output_tokens?: number })
@@ -3390,6 +3563,7 @@ export class CloudBotBridgeController {
       }
 
       case 'turn_cancelled': {
+        this.streamedDeltasBySession.delete(sessionId);
         this.clearSessionGates(sessionId);
         this.sendRuntimeEvent({
           type: 'session_complete',
@@ -3401,6 +3575,7 @@ export class CloudBotBridgeController {
       }
 
       case 'turn_failed': {
+        this.streamedDeltasBySession.delete(sessionId);
         this.clearSessionGates(sessionId);
         const errMsg = typeof p.error === 'string' ? p.error : 'Agent turn failed';
         this.sendRuntimeEvent({

@@ -90,6 +90,41 @@ export const createMessagesSlice: SliceCreator<MessagesSlice> = (set, get) => ({
             });
         }),
 
+    retractStreamTail: (textChars, thoughtChars, sessionId) =>
+        set((state) =>
+            mutateMessages(state, sessionId, (messages) => {
+                const index = messages.length - 1;
+                const last = messages[index];
+                if (!last || last.role !== 'assistant') return messages;
+                const target = { ...last };
+                const textCut = Math.min(Math.max(0, textChars), (target.content ?? '').length);
+                const thoughtCut = Math.min(Math.max(0, thoughtChars), (target.thought ?? '').length);
+                if (textCut === 0 && thoughtCut === 0) return messages;
+                target.content = (target.content ?? '').slice(0, (target.content ?? '').length - textCut);
+                target.thought = (target.thought ?? '').slice(0, (target.thought ?? '').length - thoughtCut);
+                // The retracted output is the message's tail: walk back over its text and
+                // thought blocks and stop at anything else, such as a tool call.
+                const blocks = [...(target.contentBlocks ?? [])];
+                let text = textCut;
+                let thought = thoughtCut;
+                for (let i = blocks.length - 1; i >= 0 && (text > 0 || thought > 0); i--) {
+                    const block = blocks[i];
+                    if (block.type !== 'text' && block.type !== 'thought') break;
+                    const remaining = block.type === 'text' ? text : thought;
+                    if (remaining === 0) continue;
+                    const cut = Math.min(remaining, block.content.length);
+                    if (block.type === 'text') text -= cut;
+                    else thought -= cut;
+                    const rest = block.content.slice(0, block.content.length - cut);
+                    if (rest) blocks[i] = { ...block, content: rest };
+                    else blocks.splice(i, 1);
+                }
+                target.contentBlocks = blocks;
+                messages[index] = target;
+                return messages;
+            }),
+        ),
+
     setThoughtComplete: (sessionId) =>
         set((state) =>
             mutateMessages(state, sessionId, (messages) => {

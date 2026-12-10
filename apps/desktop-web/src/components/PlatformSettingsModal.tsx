@@ -39,6 +39,8 @@ export function PlatformSettingsModal({
   const [defaultModel, setDefaultModel] = useState('');
   const [enabled, setEnabled] = useState(false);
   const [probedModels, setProbedModels] = useState<string[]>([]);
+  // Without the user's own gateway the default must be a platform model.
+  const modelChoices = enabled ? probedModels : controller.getPlatformModels();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -555,12 +557,21 @@ export function PlatformSettingsModal({
                   type="text"
                   value={defaultModel}
                   onChange={(e) => setDefaultModel(e.target.value)}
-                  placeholder="如 claude-sonnet-4-6 或 gpt-4.1"
+                  placeholder={
+                    enabled
+                      ? '你的网关提供的模型 ID'
+                      : `留空使用平台默认（${controller.getPlatformDefaultModel()}）`
+                  }
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
                 />
-                {probedModels.length > 0 && (
+                {!enabled && (
+                  <p className="mt-1 text-2xs text-muted-foreground">
+                    未启用自定义模型时，只能选平台网关提供的模型。
+                  </p>
+                )}
+                {modelChoices.length > 0 && (
                   <div className="mt-1.5 flex flex-wrap gap-1">
-                    {probedModels.slice(0, 12).map((m) => (
+                    {modelChoices.slice(0, 12).map((m) => (
                       <button
                         key={m}
                         type="button"
