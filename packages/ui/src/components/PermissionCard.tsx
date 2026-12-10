@@ -14,8 +14,10 @@ import type { AppConnectRequest, PendingApproval } from '../types';
 import { rpc } from '../bridge';
 import { useStore } from '../store/useStore';
 import { useI18n } from '../i18n/I18nProvider';
+import I18n from '../i18n';
 import { useUIHost } from '../context/UIHostContext';
 import { cn } from '../lib/utils';
+import { Button } from './button';
 import { parseDiffRowsWithLineNumbers } from '../utils/diffHunks';
 import { PlanCard } from './PlanCard';
 import { QuestionCard } from './QuestionCard';
@@ -25,7 +27,7 @@ import { FilePen, Globe, Plug, SquareTerminal, Trash2, TriangleAlert, Wrench } f
 import type { LucideIcon } from 'lucide-react';
 
 interface Option {
-  act: 'yes' | 'session' | 'cwd' | 'trust-session' | 'trust-persist' | 'no';
+  act: 'yes' | 'session' | 'cwd' | 'trust-session' | 'trust-persist' | 'always-tool' | 'no';
   label: ReactNode;
 }
 
@@ -61,6 +63,10 @@ function shouldShowSummary(a: PendingApproval): boolean {
   if (s === a.filePath || s === a.toolName) return false;
   // app_connect 卡由连接面板说明用途
   if (a.appConnect) return false;
+  // MCP 卡用“调用哪个应用的哪个工具”作主句；服务端摘要把只读工具也写成“写操作工具”，会误导
+  if (a.mcpCall) return false;
+  // 污染态固定原因由警示条表达
+  if (a.tainted && s.startsWith(TAINTED_REASON_PREFIX)) return false;
   if (a.outboundRequest && s === a.outboundRequest.query) return false;
   return true;
 }
@@ -87,10 +93,36 @@ function isOutboundApproval(a: PendingApproval): boolean {
   return !!a.outboundRequest || /^web(fetch|search)$/i.test(a.toolName);
 }
 
+/**
+ * 工具审批卡（MCP 与其余危险操作；联网另有专属样式）：按钮式、固定中文，不带 CLI 的编号列表。
+ */
+function isToolApproval(a: PendingApproval): boolean {
+  return a.type === 'mcp' || (a.type === 'dangerous' && !isOutboundApproval(a));
+}
+
+/** agent-core 的污染态固定原因：已由 tainted 警示条表达，摘要里不再重复。 */
+const TAINTED_REASON_PREFIX = 'Turn ingested external untrusted content';
+
 function optionsFor(a: PendingApproval, t: TFn, rootLabel: string): Option[] {
   // app_connect 只能通过连接面板放行（连接成功后服务端自动放行），这里只给“暂不连接”
   if (a.appConnect) {
     return [{ act: 'no', label: t('V2.PermCard.AppConnectLater') }];
+  }
+  // app_grant：只有批准 / 拒绝；授权他人使用凭据，不提供“本会话全部允许”或目录免询问
+  if (a.toolName === 'app_grant') {
+    return [
+      { act: 'yes', label: t('V2.PermCard.GrantApprove') },
+      { act: 'no', label: t('V2.PermCard.GrantDeny') },
+    ];
+  }
+  if (isToolApproval(a)) {
+    // 对齐 bot-lite：拒绝 / 仅一次 / 总是允许此工具。
+    // 总是允许会持久修改该同事对该工具的权限，受污染回合（外部内容可能诱导调用）不提供。
+    return [
+      { act: 'yes', label: t('V2.PermCard.AllowOnce') },
+      ...(a.mcpCall && !a.tainted ? [{ act: 'always-tool' as const, label: t('V2.PermCard.AllowAlwaysTool') }] : []),
+      { act: 'no', label: t('V2.PermCard.GrantDeny') },
+    ];
   }
   if (a.outboundRequest) {
     return [
@@ -269,21 +301,21 @@ const PERM_OPT_IDX_CLASS = 'shrink-0 font-mono text-xs text-muted-foreground gro
  */
 function AppConnectPanel({ app, t }: { app: AppConnectRequest; t: TFn }) {
   const [token, setToken] = useState('');
-  const [endpoint, setEndpoint] = useState('');
+  // 服务地址始终可见可改，目录有预置地址时作为默认值
+  const [endpoint, setEndpoint] = useState(app.endpointUrl ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const needsEndpoint = !app.endpointUrl;
   const canOAuth = app.authType === 'oauth' && !app.needsUserClient;
 
   const connect = async () => {
-    if (busy || !token.trim() || (needsEndpoint && !endpoint.trim())) return;
+    if (busy || !token.trim() || !endpoint.trim()) return;
     setBusy(true); setError(''); setNotice('');
     try {
       await rpc.request('connectApp', {
         slug: app.slug,
         token: token.trim(),
-        ...(needsEndpoint ? { endpointUrl: endpoint.trim() } : {}),
+        endpointUrl: endpoint.trim(),
       });
       setToken('');
     } catch (e) {
@@ -314,15 +346,13 @@ function AppConnectPanel({ app, t }: { app: AppConnectRequest; t: TFn }) {
         <div className="text-sm font-semibold text-foreground">{app.title}</div>
         {app.description && <div className="mt-0.5 text-muted-foreground">{app.description}</div>}
       </div>
-      {needsEndpoint && (
-        <input
-          data-slot="perm-app-endpoint"
-          className={inputClass}
-          value={endpoint}
-          placeholder={t('V2.PermCard.AppConnectEndpoint')}
-          onChange={(e) => setEndpoint(e.target.value)}
-        />
-      )}
+      <input
+        data-slot="perm-app-endpoint"
+        className={inputClass}
+        value={endpoint}
+        placeholder={t('V2.PermCard.AppConnectEndpoint')}
+        onChange={(e) => setEndpoint(e.target.value)}
+      />
       <div className="flex gap-1.5">
         <input
           data-slot="perm-app-token"
@@ -340,7 +370,7 @@ function AppConnectPanel({ app, t }: { app: AppConnectRequest; t: TFn }) {
         <button
           type="button"
           className={buttonClass}
-          disabled={busy || !token.trim() || (needsEndpoint && !endpoint.trim())}
+          disabled={busy || !token.trim() || !endpoint.trim()}
           onClick={() => void connect()}
         >
           {busy ? t('V2.PermCard.AppConnectConnecting') : t('V2.PermCard.AppConnectSubmit')}
@@ -367,7 +397,10 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
   const intent = useStore((s) => (
     approval.type === 'bash' ? findShellIntent(s.messages, approval.toolCallId) : ''
   ));
-  const { t } = useI18n();
+  const { t: uiT } = useI18n();
+  // 应用连接 / 授权 / 工具审批卡的摘要来自服务端（中文或固定英文），卡片文案固定中文，避免中英混排
+  const isFixedZhCard = !!approval.appConnect || approval.toolName === 'app_grant' || isToolApproval(approval);
+  const t: TFn = isFixedZhCard ? (key, ...args) => I18n.tIn('zh-CN', key, ...args) : uiT;
   const host = useUIHost();
   const rawRoot = desktopWorkspaceState?.workspaceRoot || host.workspaceRoot;
   const rootLabel = rawRoot ? abbrevHome(rawRoot, host.homeDir) : '';
@@ -389,7 +422,9 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
       ? { remember: 'global' as const, permissionScope: 'directory' as const }
       : act === 'session'
         ? { remember: 'session' as const }
-        : undefined;
+        : act === 'always-tool'
+          ? { alwaysAllowTool: true }
+          : undefined;
     confirmTool(approval.toolCallId, act !== 'no', options, approval.sessionId);
   };
 
@@ -470,7 +505,9 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
   // 出站请求（WebFetch/WebSearch）服务端归类为 dangerous、风险 medium：按联网请求展示，不标危险
   const isOutbound = isOutboundApproval(approval);
   const appConnect = approval.appConnect;
-  const Icon = appConnect ? Plug : isOutbound ? Globe : TITLE_ICON[approval.type] ?? Wrench;
+  const isGrant = approval.toolName === 'app_grant';
+  const isButtonCard = isGrant || isToolApproval(approval);
+  const Icon = appConnect || isGrant ? Plug : isOutbound ? Globe : TITLE_ICON[approval.type] ?? Wrench;
   // 红色只跟随服务端风险等级：rm -rf 等类型为 bash、riskLevel=high
   const isDanger = approval.riskLevel === 'high';
   const filePath = approval.filePath;
@@ -511,6 +548,7 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         <span data-slot="perm-title" className="shrink-0 whitespace-nowrap">
           {appConnect
             ? t('V2.PermCard.TitleAppConnect')
+            : isGrant ? t('V2.PermCard.TitleAppGrant')
             : isOutbound ? t('V2.PermCard.TitleOutbound') : TITLE_KEY[approval.type] ? t(TITLE_KEY[approval.type]) : approval.toolName}
         </span>
         {appConnect ? (
@@ -531,7 +569,7 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
             <span className="min-w-0 shrink-[999] truncate">{relPath.slice(0, pathCut)}</span>
             <span className="min-w-0 truncate">{relPath.slice(pathCut)}</span>
           </span>
-        ) : (isOutbound || TITLE_KEY[approval.type]) && (
+        ) : !isGrant && (isOutbound || TITLE_KEY[approval.type]) && (
           <span
             data-slot="perm-tool"
             className="ml-auto min-w-0 truncate font-mono text-xs font-normal text-muted-foreground"
@@ -562,6 +600,32 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
             {approval.summary}
           </div>
         )}
+        {approval.mcpCall && (
+          <div data-slot="perm-mcp" className="px-1 pb-2">
+            <div className="text-base leading-snug font-semibold break-words text-foreground">
+              {t('V2.PermCard.McpCall', approval.mcpCall.serverName, approval.mcpCall.toolName)}
+            </div>
+            {approval.mcpCall.description && (
+              <div
+                data-slot="perm-tool-desc"
+                className="mt-1 line-clamp-3 text-xs leading-relaxed break-words text-muted-foreground"
+                title={approval.mcpCall.description}
+              >
+                {approval.mcpCall.description}
+              </div>
+            )}
+          </div>
+        )}
+        {approval.tainted && isToolApproval(approval) && (
+          <div
+            data-slot="perm-taint"
+            role="note"
+            className="mx-1 mb-2 flex items-start gap-2 rounded-xl bg-warning-subtle px-2.5 py-1.5 text-xs leading-snug text-warning-subtle-foreground"
+          >
+            <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+            <span>{t('V2.PermCard.TaintedWarn')}</span>
+          </div>
+        )}
         {out && (
           <dl
             data-slot="perm-cmd"
@@ -589,7 +653,24 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         {appConnect && <AppConnectPanel app={appConnect} t={t} />}
 
         <div data-slot="perm-body">
-          {trustDuration ? (
+          {isButtonCard ? (
+            // 按钮式审批（对齐 bot-lite 待办收件箱）：拒绝在左、批准在右；DOM 顺序仍是批准优先，Tab 先落在批准上
+            <div data-slot="perm-actions" className="flex flex-row-reverse flex-wrap gap-1.5 px-1 pt-1">
+              {options.map((o, i) => (
+                <Button
+                  key={o.act}
+                  type="button"
+                  size="sm"
+                  data-slot="perm-opt"
+                  data-act={o.act}
+                  variant={i === 0 ? 'default' : 'outline'}
+                  onClick={() => answer(o.act)}
+                >
+                  {o.label}
+                </Button>
+              ))}
+            </div>
+          ) : trustDuration ? (
             <>
               <div data-slot="perm-question" className="px-2 pb-1 text-sm font-medium text-foreground">
                 {t(trustDuration === 'session' ? 'V2.PermCard.TrustSessionTitle' : 'V2.PermCard.TrustPersistTitle')}

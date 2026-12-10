@@ -60,6 +60,8 @@ export const webviewMessageSchemas = {
             remember: z.enum(['session', 'global']).optional(),
             trustAlways: z.boolean().optional(),
             permissionScope: z.literal('directory').optional(),
+            /** 外部应用（MCP）工具：把该工具持久化为“总是允许”。 */
+            alwaysAllowTool: z.boolean().optional(),
             /** Bash 两级信任：时长 + 范围；规则由宿主按审批快照重算。 */
             trust: z.object({
                 duration: z.enum(['session', 'persist']),
