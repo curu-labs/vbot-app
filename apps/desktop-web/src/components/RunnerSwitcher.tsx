@@ -142,7 +142,7 @@ export function RunnerSwitcher({ controller, bot, machineInfo, onUpdateBot }: Ru
       >
         <CurrentIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-auto min-w-56 rounded-xl p-1">
+      <DropdownMenuContent side="top" align="start" className="w-auto min-w-56 rounded-xl p-1">
         {options.map((opt) => {
           const Icon = opt.kind === 'cloud' ? Cloud : Laptop;
           return (

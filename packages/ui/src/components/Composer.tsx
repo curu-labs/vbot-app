@@ -13,7 +13,6 @@ import {
 } from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { selectEffectivePermissionMode } from '../store/slices/helpers';
-import { PermissionModePicker, usePermissionModeCycle } from './PermissionModePicker';
 import { shallow } from '../store/createStore';
 import { postMessage, rpc } from '../bridge';
 import { RpcError } from '@vbot/shared/rpc';
@@ -29,7 +28,6 @@ import { TaskPop } from './TaskPop';
 import { TodoWidget } from './TodoWidget';
 import { WorkingIndicator } from './WorkingIndicator';
 import { MentionMenu, type MentionPickItem } from './MentionMenu';
-import { ModelPicker, type ModelSelection } from './ModelPicker';
 import { CtxPop } from './CtxPop';
 import {
   type Attachment,
@@ -71,7 +69,7 @@ const EMPTY_MENTION_ENTRIES: WorkspaceEntry[] = [];
 
 /** 工作区根路径与 ~/ 缩写统一走 pathUtils（宿主注入全局，延迟读取）。 */
 
-/** footExtra：宿主在底栏（模型选择器左侧）注入的控件，例如桌面端的执行环境切换。 */
+/** footExtra：宿主在底栏斜杠命令按钮右侧注入的控件，例如桌面端的执行环境切换。 */
 export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
   const { t } = useI18n();
   const host = useUIHost();
@@ -81,13 +79,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
   // 按钮触发的菜单带筛选框并接管焦点；键入 "/" 触发时 textarea 即筛选输入
   const [slashTriggerType, setSlashTriggerType] = useState<'input' | 'button'>('input');
   const [slashMenuHasItems, setSlashMenuHasItems] = useState(true);
-  const [showModelPop, setShowModelPop] = useState(false);
-  const [modelReadyTarget, setModelReadyTarget] = useState<{
-    providerId: string;
-    model: string;
-    slot: 'plan' | 'execute';
-    startedAt: number;
-  } | null>(null);
   const [showMention, setShowMention] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   const [mentionResult, setMentionResult] = useState<{ root: string; query: string; entries: WorkspaceEntry[] } | null>(null);
@@ -102,7 +93,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
   const composerRef = useRef<HTMLDivElement>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
   const slashButtonRef = useRef<HTMLButtonElement>(null);
-  const modelReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDraftOwnersRef = useRef(new Set<DraftOwnerSnapshot>());
 
   const rewindPop = usePopoverExit(showRewind, () => setShowRewind(false));
@@ -287,40 +277,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
     model: effectiveModel ?? modelLabel,
   };
 
-  const handleModelApply = (selection: ModelSelection) => {
-    setModelReadyTarget({
-      ...selection,
-      startedAt: Date.now(),
-    });
-    if (modelReadyTimerRef.current) clearTimeout(modelReadyTimerRef.current);
-    modelReadyTimerRef.current = setTimeout(() => {
-      setModelReadyTarget(null);
-      modelReadyTimerRef.current = null;
-    }, 2800);
-  };
-
-  // 收到目标 provider/model 的目录确认后，至少展示 1.8s 准备态再复位；无确认走 2.8s 兜底。
-  useEffect(() => {
-    if (!modelReadyTarget || !providerCatalog) return;
-    const confirmedProvider = modelReadyTarget.slot === 'plan'
-      ? providerCatalog.planProvider
-      : providerCatalog.activeProvider;
-    const confirmedModel = modelReadyTarget.slot === 'plan'
-      ? providerCatalog.planModel
-      : providerCatalog.activeModel;
-    if (confirmedProvider !== modelReadyTarget.providerId || confirmedModel !== modelReadyTarget.model) return;
-    if (modelReadyTimerRef.current) clearTimeout(modelReadyTimerRef.current);
-    const remaining = Math.max(0, 1800 - (Date.now() - modelReadyTarget.startedAt));
-    modelReadyTimerRef.current = setTimeout(() => {
-      setModelReadyTarget(null);
-      modelReadyTimerRef.current = null;
-    }, remaining);
-  }, [modelReadyTarget, providerCatalog]);
-
-  useEffect(() => () => {
-    if (modelReadyTimerRef.current) clearTimeout(modelReadyTimerRef.current);
-  }, []);
-
   // 当前编辑文件（ctx-file-chip 标签）
   const activeFileLabel = useMemo(() => {
     const name = editorContext?.activeFile?.split('/').pop() ?? '';
@@ -336,11 +292,9 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
     if (activeFileLabel) return activeFileLabel;
     return viewer?.path?.split('/').pop() ?? '';
   }, [activeFileLabel, viewer?.path]);
-  const workspaceLabel = modelReadyTarget
-    ? `Getting ${modelReadyTarget.model} ready`
-    : effectiveRoot
-      ? (inspectedFileLabel ? `${abbrevHome(effectiveRoot)} · ${inspectedFileLabel}` : abbrevHome(effectiveRoot))
-      : inspectedFileLabel;
+  const workspaceLabel = effectiveRoot
+    ? (inspectedFileLabel ? `${abbrevHome(effectiveRoot)} · ${inspectedFileLabel}` : abbrevHome(effectiveRoot))
+    : inspectedFileLabel;
 
   // Rewind 检查点：流内 user 消息。
   // 保留消息 id/content，选中即进入该消息的内联编辑——提交时走 append-only
@@ -612,23 +566,12 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
     postMessage({ type: 'cancel', sessionId: state.currentSessionId ?? undefined });
   };
 
-  const cycleMode = usePermissionModeCycle();
-
-  const openModelPop = () => {
-    setShowModelPop(true);
-  };
-
-  const closeModelPop = () => {
-    setShowModelPop(false);
-  };
-
   /** 后台任务浮层开关（slash __agents 用）。 */
   const toggleTaskPop = () => setShowTaskPop((v) => !v);
 
   // 消息流里的「已转入后台」行点击后打开后台任务浮层；外部（如工作台 @diff/@terminal 引用）触发 vcoder:insertText 时写入草稿。
   useEffect(() => {
     const open = () => setShowTaskPop(true);
-    const onOpenModelPicker = () => setShowModelPop(true);
     const onInsertText = (event: Event) => {
       const detail = (
         event as CustomEvent<{ text?: string; autoSend?: boolean; syncedToStore?: boolean }>
@@ -638,11 +581,9 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
       }
     };
     window.addEventListener('vcoder:open-task-pop', open);
-    window.addEventListener('vcoder:openModelPicker', onOpenModelPicker);
     window.addEventListener('vcoder:insertText', onInsertText);
     return () => {
       window.removeEventListener('vcoder:open-task-pop', open);
-      window.removeEventListener('vcoder:openModelPicker', onOpenModelPicker);
       window.removeEventListener('vcoder:insertText', onInsertText);
     };
   }, []);
@@ -672,10 +613,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
       postMessage({ type: 'newSession' });
       return;
     }
-    if (command === '__switch_model') {
-      openModelPop();
-      return;
-    }
     if (command === '__rewind') {
       const state = useStore.getState();
       if (state.isLoading || state.isStopping || state.editSubmitting || state.pendingFileChanges.length > 0) {
@@ -688,7 +625,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
     }
     if (command === '__providers' || command === '__mcpservers' || command === '__plugins' || command === '__permissions') {
       const tab = command === '__providers' ? 'providers' : command === '__mcpservers' ? 'mcp' : command === '__plugins' ? 'plugins' : 'permissions';
-      closeModelPop();
       setMgmtOpen(true);
       setMgmtTab(tab);
       return;
@@ -699,14 +635,12 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
     }
     if (command === '__account') {
       // 账户/凭据管理在 MgmtPanel providers tab（/provider 重构后）
-      closeModelPop();
       setMgmtOpen(true);
       setMgmtTab('providers');
       return;
     }
     if (command === '__config') {
       // 通用设置 → webview 内设置面板（general tab）
-      closeModelPop();
       setMgmtOpen(true);
       setMgmtTab('general');
       return;
@@ -919,7 +853,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
       >
         <div
           data-slot="composer-workspace"
-          data-preparing={modelReadyTarget ? 'true' : undefined}
           className="relative flex h-8 items-center gap-2.5 overflow-hidden rounded-t-3xl px-4 text-sm font-medium text-foreground [&_svg]:size-[15px] [&_svg]:shrink-0 dot-grid [&>*]:relative [&>*]:z-1 after:pointer-events-none after:absolute after:inset-0 after:dot-grid after:[--dot-grid-alpha:100%] after:opacity-0 after:transition-opacity after:duration-200 hover:after:opacity-14 hover:after:duration-90 after:[mask-image:radial-gradient(ellipse_58px_28px_at_var(--sx,72%)_50%,#000_0%,transparent_72%)]"
           aria-label="Workspace context"
           aria-live="polite"
@@ -931,7 +864,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
               <span
                 data-slot="workspace-label"
                 className="min-w-0 flex-1 truncate animate-rise-in"
-                key={modelReadyTarget?.model ?? 'workspace'}
               >
                 {workspaceLabel}
               </span>
@@ -1012,7 +944,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
             onKeyDown={(e) => {
               const ne = e.nativeEvent as unknown as { isComposing?: boolean; keyCode?: number };
               const composing = ne.isComposing === true || ne.keyCode === 229;
-              if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); cycleMode(); return; }
               if (e.key === 'Enter' && !e.shiftKey && !composing && text.trim().toLowerCase() === '/clear') {
                 e.preventDefault();
                 handleSlashSelect('__clear_conversation');
@@ -1075,6 +1006,7 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
             >
               <SquareSlash />
             </Button>
+            {footExtra}
             {activeFileLabel && (
               <button
                 type="button"
@@ -1100,14 +1032,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
             )}
             <span id="cf-spacer" data-slot="composer-spacer" className="min-w-0 flex-1" />
             <TaskPop open={showTaskPop} onOpenChange={setShowTaskPop} />
-            {footExtra}
-            <ModelPicker
-              open={showModelPop}
-              onOpenChange={setShowModelPop}
-              hasImage={attachments.some(isImageAttachment)}
-              onImageUnsupported={(model) => showAttachHint(t('Composer.ImageModelUnsupported', [model]))}
-              onApply={handleModelApply}
-            />
             {host.hostType === 'vscode' ? (contextDetail || contextCommand) && (
               <CtxPop
                 detail={contextDetail}
@@ -1126,7 +1050,6 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
                   : undefined}
               />
             ) : contextDetail && <CtxPop detail={contextDetail} />}
-            <PermissionModePicker />
             <button
               ref={sendButtonRef}
               type="button"

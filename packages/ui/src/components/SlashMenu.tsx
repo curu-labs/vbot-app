@@ -202,7 +202,6 @@ function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChang
       {
         group: t('V2Slash.GroupModel'),
         items: [
-          { kind: 'action', id: 'model', cmd: '__switch_model', label: t('V2Slash.SwitchModel'), right: modelLabel },
           { kind: 'toggle', id: 'fastmode', toggle: 'fastmode', label: t('V2Slash.FastMode'), hint: t('V2Slash.FastModeHint') },
           { kind: 'effort', id: 'effort', label: `${t('V2Slash.Effort')} (${EFFORT_SEG[effortSegIndex(effort)].label})` },
           { kind: 'toggle', id: 'thinking', toggle: 'thinking', label: t('V2Slash.Thinking') },

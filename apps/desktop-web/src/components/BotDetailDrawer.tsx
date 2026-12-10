@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Crown,
@@ -25,6 +27,7 @@ import { Input } from '@vbot/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
 import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
 import { SwitchControl } from '@vbot/ui/components/MgmtPanel';
+import { BrandIcon, modelBrand } from '@vbot/ui/components/modelBrand';
 import { useStore } from '@vbot/ui/store/useStore';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -127,6 +130,13 @@ export function BotDetailDrawer({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [heroName, setHeroName] = useState('');
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const providerCatalog = useStore((s) => s.providerCatalog);
+  const modelProvider = providerCatalog?.providers[0];
+  const modelProviderId = modelProvider?.id ?? '';
+  const defaultModel = controller.getEffectiveDefaultModel();
+  const modelChoices = controller.getSelectableModels();
+  const supportsVision = (m: string) => modelProvider?.modelCapabilities?.[m]?.supportsVision ?? modelProvider?.supportsVision === true;
   useEffect(() => {
     setHeroName(bot?.name ?? '');
   }, [bot?.name]);
@@ -143,6 +153,7 @@ export function BotDetailDrawer({
 
   // Settings form state：名称、头像、首席在头部和设定页就地保存；只有岗位职责走弹窗
   const [model, setModel] = useState('');
+  const shownModel = model.trim() || defaultModel;
   const [runnerId, setRunnerId] = useState('');
   const [instructions, setInstructions] = useState('');
   const [toolsText, setToolsText] = useState('');
@@ -290,9 +301,10 @@ export function BotDetailDrawer({
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
   };
 
-  // 失焦时值没变就不发请求
-  const commitModel = () => {
-    if (model.trim() !== (bot.model || '')) void patchBot({ model: model.trim() }, '模型已更新');
+  const pickModel = (value: string) => {
+    setModelOpen(false);
+    setModel(value);
+    if (value !== (bot.model || '')) void patchBot({ model: value }, '模型已更新');
   };
   const commitTools = () => {
     const list = toolsText.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
@@ -753,24 +765,40 @@ export function BotDetailDrawer({
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="bd-model">模型</FieldLabel>
-                  <Input
-                    id="bd-model"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    onBlur={commitModel}
-                    onKeyDown={blurOnEnter}
-                    placeholder={`留空使用 ${controller.getEffectiveDefaultModel()}`}
-                    list="bot-detail-model-choices"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="font-mono text-xs"
-                  />
-                  <datalist id="bot-detail-model-choices">
-                    {controller.getSelectableModels().map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                  <FieldDescription className="text-xs">留空使用系统默认；改完回车或点别处即保存。</FieldDescription>
+                  <Popover open={modelOpen} onOpenChange={setModelOpen}>
+                    <PopoverTrigger
+                      id="bd-model"
+                      render={<button type="button" />}
+                      className="flex h-9 w-full items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
+                    >
+                      <BrandIcon brand={modelBrand(modelProviderId, shownModel)} size={15} />
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{model.trim() ? model.trim() : `默认 · ${defaultModel}`}</span>
+                      {supportsVision(shownModel) && <span className="shrink-0 text-xs text-muted-foreground">多模态</span>}
+                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="max-h-72 w-(--anchor-width) min-w-64 overflow-y-auto p-1">
+                      {['', ...modelChoices].map((m) => {
+                        const name = m || defaultModel;
+                        const selected = model.trim() === m;
+                        return (
+                          <button
+                            key={m || '__default'}
+                            type="button"
+                            onClick={() => pickModel(m)}
+                            className={cn(
+                              'flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent',
+                              selected && 'bg-accent',
+                            )}
+                          >
+                            <BrandIcon brand={modelBrand(modelProviderId, name)} size={15} />
+                            <span className="min-w-0 flex-1 truncate font-mono text-xs">{m ? m : `默认 · ${name}`}</span>
+                            {supportsVision(name) && <span className="shrink-0 text-xs text-muted-foreground">多模态</span>}
+                            {selected && <Check className="size-3.5 shrink-0 text-primary" />}
+                          </button>
+                        );
+                      })}
+                    </PopoverContent>
+                  </Popover>
                 </Field>
               </FieldGroup>
             </section>
