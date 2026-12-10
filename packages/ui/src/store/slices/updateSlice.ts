@@ -1,6 +1,6 @@
 import type { SliceCreator, UpdateSlice, ToolCall, Task, SubagentRunUpdate, ErrorUpdate } from './types';
 import type { ConfirmationType } from '@vbot/shared';
-import { mutateMessages, createSessionState, migratePreSessionState, queueTextUpdate, flushTextBuffer, cleanupTextBuffer, cleanupAllTextBuffers, queueThoughtUpdate, flushThoughtBuffer, cleanupThoughtBuffer, cleanupAllThoughtBuffers, debugSessionTrace } from './helpers';
+import { mutateMessages, createSessionState, migratePreSessionState, queueTextUpdate, flushTextBuffer, cleanupAllTextBuffers, queueThoughtUpdate, flushThoughtBuffer, cleanupAllThoughtBuffers, debugSessionTrace } from './helpers';
 import type { AppState } from './types';
 import { admitEventGeneration, resetSessionGenerations } from '../sessionGenerations';
 import { stripEditorContext } from '../../utils/sanitizeTitle';
@@ -515,8 +515,8 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             case 'queued_slash_due': {
                 // 由宿主执行（见 webviewMessageRouter）。排队行已随 queue_changed 快照
                 // 消失，这里补上与空闲时直接发送一致的乐观回显：用户消息 + assistant
-                // 占位 + loading/压缩态。context_compacted 到来时会整体替换消息列表，
-                // 这些乐观消息随之清掉；宿主执行结束后发 slashCommandHandled 复位。
+                // 占位 + loading/压缩态。context_compacted 到来时会撤掉空占位并追加压缩标记，
+                // 宿主执行结束后发 slashCommandHandled 复位。
                 const e = event as import('@vbot/shared').QueuedSlashDueEvent;
                 const sessionMessages = targetSessionId && targetSessionId !== get().currentSessionId
                     ? get().sessionStates.get(targetSessionId)?.messages ?? []
@@ -604,47 +604,32 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             case 'context_compacted': {
                 const e = event as import('@vbot/shared').ContextCompactedEvent;
                 const summaryBlock = e.summary ? `\n\n${e.summary}` : '';
-                const compactMessage = {
-                    id: `sys-compact-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                    role: 'system' as const,
-                    content: `✦ Compacted chat · ${e.messagesRemoved} messages removed${summaryBlock}`,
-                    isComplete: true,
-                    systemEvent: { type: 'context_compacted' as const },
-                };
-
-                // The runtime has appended a new parentId:null summary root, so
-                // everything before it is no longer on the active transcript
-                // branch. Mirror that projection atomically in the live store
-                // instead of appending a banner to stale pre-compact messages.
-                // This also removes the optimistic `/compact` user bubble and
-                // empty assistant placeholder created by Composer.submit().
-                cleanupTextBuffer(targetSessionId);
-                cleanupThoughtBuffer(targetSessionId);
-                set((prevState) => {
-                    const newSessionStates = new Map(prevState.sessionStates);
-                    const sessionState = newSessionStates.get(targetSessionId) ?? createSessionState(targetSessionId);
-                    const messages = [compactMessage];
-                    // Compaction starts a new transcript branch. Completed and
-                    // failed runs belonged to tool calls on the removed branch;
-                    // retaining them makes MessageStream treat their full results
-                    // as trailing orphan cards forever. A genuinely running
-                    // background agent remains actionable and may still emit a
-                    // completion event, so keep only those.
-                    const subagentRuns = sessionState.subagentRuns.filter((run) => run.status === 'running');
-                    newSessionStates.set(targetSessionId, {
-                        ...sessionState,
-                        messages,
-                        subagentRuns,
-                        updatedAt: Date.now(),
+                // Compaction only shrinks the context the model sees (done by the
+                // runtime). The visible chat must stay intact: append a marker
+                // rather than replacing the list.
+                // Text streamed so far belongs before the marker, so flush it.
+                flushTextBuffer(get(), targetSessionId);
+                flushThoughtBuffer(get(), targetSessionId);
+                set((prev) => mutateMessages(prev, targetSessionId, (messages) => {
+                    // Drop the empty placeholder left by Composer.submit() / queued_slash_due
+                    // for a `/compact`, and close a half-streamed assistant segment.
+                    const last = messages[messages.length - 1];
+                    if (last?.role === 'assistant' && !last.isComplete) {
+                        if (!last.content && !last.contentBlocks?.length && !last.toolCalls?.length) {
+                            messages.pop();
+                        } else {
+                            messages[messages.length - 1] = { ...last, isComplete: true };
+                        }
+                    }
+                    messages.push({
+                        id: `sys-compact-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                        role: 'system',
+                        content: `✦ Context compacted${summaryBlock}`,
+                        isComplete: true,
+                        systemEvent: { type: 'context_compacted' },
                     });
-                    return {
-                        sessionStates: newSessionStates,
-                        messages: targetSessionId === prevState.currentSessionId ? messages : prevState.messages,
-                        subagentRuns: targetSessionId === prevState.currentSessionId
-                            ? subagentRuns
-                            : prevState.subagentRuns,
-                    };
-                });
+                    return messages;
+                }));
                 break;
             }
             case 'conversation_edited': {
