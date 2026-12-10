@@ -20,10 +20,7 @@ import {
   CompactSuggestion,
   ErrorLine,
   ErrorToasts,
-  MgmtPanel,
   SubagentSubView,
-  TeamsPanel,
-  UsagePanel,
   useChatStageController,
 } from '@vbot/ui/index';
 import { cn } from '@vbot/ui/lib/utils';
@@ -110,7 +107,6 @@ export function DesktopChatStage({
     mgmtOpen,
     teamsOpen,
     usageOpen,
-    mgmtTab,
     setMgmtOpen,
     setTeamsOpen,
     setUsageOpen,
@@ -121,6 +117,15 @@ export function DesktopChatStage({
     setSelectedSubagentId,
     closeSubagentView,
   } = useChatStageController({ ignoreViewerOnEscape: true });
+
+  useEffect(() => {
+    if (mgmtOpen || usageOpen || teamsOpen) {
+      setMgmtOpen(false);
+      setUsageOpen(false);
+      setTeamsOpen(false);
+      onOpenPlatformSettings?.();
+    }
+  }, [mgmtOpen, usageOpen, teamsOpen, setMgmtOpen, setUsageOpen, setTeamsOpen, onOpenPlatformSettings]);
 
   return (
     <div
@@ -308,11 +313,6 @@ export function DesktopChatStage({
           <Composer footExtra={composerFootExtra} />
         </div>
       </div>
-
-      {/* Shared Modals (Settings/Ecosystem, Agent Teams, Token Usage) */}
-      <MgmtPanel visible={mgmtOpen} activeTab={mgmtTab} onClose={() => setMgmtOpen(false)} />
-      <TeamsPanel visible={teamsOpen} onClose={() => setTeamsOpen(false)} />
-      <UsagePanel visible={usageOpen} onClose={() => setUsageOpen(false)} />
     </div>
   );
 }

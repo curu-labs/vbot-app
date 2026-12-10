@@ -60,8 +60,12 @@ export function PendingInboxModal({
       setDraftText(String(item.arguments?.body ?? ''));
       return;
     }
+    const isShellTool =
+      item.tool_name === 'Bash' ||
+      item.tool_name === 'bash.exec' ||
+      item.tool_name === 'local__bash';
     const cmd =
-      item.tool_name === 'Bash' && typeof item.arguments?.command === 'string'
+      isShellTool && typeof item.arguments?.command === 'string'
         ? item.arguments.command
         : JSON.stringify(item.arguments ?? {}, null, 2);
     setDraftText(cmd);
@@ -85,7 +89,12 @@ export function PendingInboxModal({
           };
         } else if (item.tool_name === 'pr_comment') {
           patched = { ...(item.arguments ?? {}), body: draftText };
-        } else if (item.tool_name === 'Bash' && typeof item.arguments?.command === 'string') {
+        } else if (
+          (item.tool_name === 'Bash' ||
+            item.tool_name === 'bash.exec' ||
+            item.tool_name === 'local__bash') &&
+          typeof item.arguments?.command === 'string'
+        ) {
           patched = { ...(item.arguments ?? {}), command: draftText };
         } else {
           patched = JSON.parse(draftText) as Record<string, unknown>;
@@ -145,7 +154,11 @@ export function PendingInboxModal({
             items.map((item) => {
               const isEditing = editingId === item.gate_id;
               const isBusy = busyId === item.gate_id;
-              const isBash = item.tool_name === 'Bash' && typeof item.arguments?.command === 'string';
+              const isBash =
+                (item.tool_name === 'Bash' ||
+                  item.tool_name === 'bash.exec' ||
+                  item.tool_name === 'local__bash') &&
+                typeof item.arguments?.command === 'string';
               const isSWEPR = item.tool_name === 'swe_propose_pr';
               const isPRComment = item.tool_name === 'pr_comment';
               const outbound = item.outbound_request ?? {};

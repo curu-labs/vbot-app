@@ -1107,79 +1107,117 @@ fn handle_tcp_connection(
     supervisor: &DesktopBotSupervisor,
     origin: &str,
 ) -> anyhow::Result<()> {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(());
-    }
-    let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 2 {
-        return Ok(());
-    }
-    let method = parts[0];
-    let path = parts[1];
 
-    let mut content_len = 0usize;
-    let mut headers = HashMap::new();
-    let mut duplicate_header = false;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
+    for _req_idx in 0..128 {
+        let mut request_line = String::new();
+        match reader.read_line(&mut request_line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        let parts: Vec<&str> = request_line.split_whitespace().collect();
+        if parts.len() < 2 {
             break;
         }
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_ascii_lowercase();
-            if headers.insert(key.clone(), v.trim().to_string()).is_some() {
-                duplicate_header = true;
+        let method = parts[0];
+        let path = parts[1];
+
+        let mut content_len = 0usize;
+        let mut payload_too_large = false;
+        let mut headers = HashMap::new();
+        let mut duplicate_header = false;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
+                break;
             }
-            if key == "content-length" {
-                content_len = v.trim().parse::<usize>().unwrap_or(0).min(4 * 1024 * 1024);
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim().to_ascii_lowercase();
+                if headers.insert(key.clone(), v.trim().to_string()).is_some() {
+                    duplicate_header = true;
+                }
+                if key == "content-length" {
+                    let parsed = v.trim().parse::<usize>().unwrap_or(0);
+                    if parsed > 4 * 1024 * 1024 {
+                        payload_too_large = true;
+                    } else {
+                        content_len = parsed;
+                    }
+                }
             }
         }
-    }
+        if payload_too_large {
+            let resp = json_error(413, "request payload exceeds 4 MiB desktop limit");
+            write!(
+                stream,
+                "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                resp.body.len()
+            )?;
+            stream.write_all(&resp.body)?;
+            stream.flush()?;
+            break;
+        }
 
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        reader.read_exact(&mut body)?;
-    }
+        let mut body = vec![0u8; content_len];
+        if content_len > 0 {
+            reader.read_exact(&mut body)?;
+        }
 
-    let path_only = path.split('?').next().unwrap_or(path);
-    let is_sso_callback_nav = method == "GET" && path_only.starts_with("/auth/desktop-callback/");
-    let expected_host = origin.strip_prefix("http://").unwrap_or("");
-    let allowed_origin = headers.get("origin").map(|value| value == origin).unwrap_or(true);
-    let resp = if duplicate_header {
-        json_error(400, "duplicate HTTP header")
-    } else if headers.get("host").map(String::as_str) != Some(expected_host)
-        || !allowed_origin
-        || (!is_sso_callback_nav && headers.get("sec-fetch-site").map(String::as_str) == Some("cross-site")) {
-        json_error(403, "untrusted desktop request origin")
-    } else if path_only.starts_with("/api/")
-        && headers.get("x-vcoder-desktop-token").map(String::as_str) != Some(supervisor.local_api_token.as_str()) {
-        json_error(401, "desktop capability required")
-    } else {
-        handle_desktop_http_request(method, path, &body, supervisor, origin)
-    };
-    let status_text = match resp.status_code {
-        200 => "OK",
-        204 => "No Content",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        409 => "Conflict",
-        501 => "Not Implemented",
-        403 => "Forbidden",
-        405 => "Method Not Allowed",
-        _ => "Error",
-    };
-    write!(
-        stream,
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
-        resp.status_code,
-        status_text,
-        resp.content_type,
-        resp.body.len()
-    )?;
-    stream.write_all(&resp.body)?;
-    stream.flush()?;
+        let want_keep_alive = headers
+            .get("connection")
+            .map(|c| c.eq_ignore_ascii_case("keep-alive"))
+            .unwrap_or(false);
+
+        let path_only = path.split('?').next().unwrap_or(path);
+        let is_sso_callback_nav = method == "GET" && path_only.starts_with("/auth/desktop-callback/");
+        let expected_host = origin.strip_prefix("http://").unwrap_or("");
+        let allowed_origin = headers.get("origin").map(|value| value == origin).unwrap_or(true);
+        let resp = if duplicate_header {
+            json_error(400, "duplicate HTTP header")
+        } else if headers.get("host").map(String::as_str) != Some(expected_host)
+            || !allowed_origin
+            || (!is_sso_callback_nav && headers.get("sec-fetch-site").map(String::as_str) == Some("cross-site")) {
+            json_error(403, "untrusted desktop request origin")
+        } else if path_only.starts_with("/api/")
+            && headers.get("x-vcoder-desktop-token").map(String::as_str) != Some(supervisor.local_api_token.as_str()) {
+            json_error(401, "desktop capability required")
+        } else {
+            handle_desktop_http_request(method, path, &body, supervisor, origin)
+        };
+        let status_text = match resp.status_code {
+            200 => "OK",
+            204 => "No Content",
+            400 => "Bad Request",
+            401 => "Unauthorized",
+            403 => "Forbidden",
+            404 => "Not Found",
+            405 => "Method Not Allowed",
+            409 => "Conflict",
+            413 => "Payload Too Large",
+            501 => "Not Implemented",
+            _ => "Error",
+        };
+        let conn_hdr = if want_keep_alive { "keep-alive" } else { "close" };
+        write!(
+            stream,
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: frame-ancestors 'none'\r\nConnection: {}\r\n\r\n",
+            resp.status_code,
+            status_text,
+            resp.content_type,
+            resp.body.len(),
+            conn_hdr
+        )?;
+        stream.write_all(&resp.body)?;
+        stream.flush()?;
+        if !want_keep_alive {
+            break;
+        }
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    }
     Ok(())
 }
 

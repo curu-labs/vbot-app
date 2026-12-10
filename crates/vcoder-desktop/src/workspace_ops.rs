@@ -969,8 +969,36 @@ pub fn select_folder_via_native_dialog() -> Option<PathBuf> {
         }
         None
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
+        let script = r#"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 VBot 工作区文件夹'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"#;
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Sta", "-Command", script])
+            .output()
+            .ok()?;
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(PathBuf::from(p));
+            }
+        }
+        None
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for (bin, args) in [
+            ("zenity", &["--file-selection", "--directory", "--title=选择 VBot 工作区文件夹"][..]),
+            ("kdialog", &["--getexistingdirectory", "."][..]),
+        ] {
+            if let Ok(out) = Command::new(bin).args(args).output() {
+                if out.status.success() {
+                    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !p.is_empty() {
+                        return Some(PathBuf::from(p));
+                    }
+                }
+            }
+        }
         None
     }
 }

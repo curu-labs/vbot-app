@@ -94,17 +94,15 @@ export function createRustHttpPtyAdapter(
   const cursors = new Map<string, number>();
   const dataSubs = new Set<(id: string, data: string) => void>();
   const exitSubs = new Set<(id: string, code: number) => void>();
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let pollInFlight = false;
+  let pollDelayMs = 60;
 
-  const ensurePolling = () => {
+  const scheduleNextPoll = () => {
     if (pollTimer !== null || cursors.size === 0) return;
-    pollTimer = setInterval(() => {
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
       if (pollInFlight || cursors.size === 0) {
-        if (cursors.size === 0 && pollTimer !== null) {
-          clearInterval(pollTimer);
-          pollTimer = null;
-        }
         return;
       }
       pollInFlight = true;
@@ -112,6 +110,7 @@ export function createRustHttpPtyAdapter(
       for (const [id, off] of cursors) {
         cursorObj[id] = off;
       }
+      let hadOutput = false;
       void fetchFn(`${base}/api/desktop/pty/poll`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-VCoder-Desktop-Token': localApiToken },
@@ -132,6 +131,7 @@ export function createRustHttpPtyAdapter(
             if (!cursors.has(item.id)) continue;
             cursors.set(item.id, item.next_offset);
             if (item.data) {
+              hadOutput = true;
               for (const cb of dataSubs) cb(item.id, item.data);
             }
             if (item.exited) {
@@ -144,8 +144,15 @@ export function createRustHttpPtyAdapter(
         .catch(() => {})
         .finally(() => {
           pollInFlight = false;
+          pollDelayMs = hadOutput ? 50 : Math.min(250, pollDelayMs + 40);
+          scheduleNextPoll();
         });
-    }, 45);
+    }, pollDelayMs);
+  };
+
+  const ensurePolling = () => {
+    pollDelayMs = 50;
+    scheduleNextPoll();
   };
 
   return {
@@ -525,8 +532,12 @@ export class RustDesktopHostController {
       switch (type) {
         case 'getDesktopWorkspaceState':
         case 'refreshContext':
-          await this.refreshLocalWorkspaceState();
-          void this.refreshLocalWorkspaceEntries();
+          if (this.isTargetingLocalDesktopRunner()) {
+            await this.refreshLocalWorkspaceState();
+            void this.refreshLocalWorkspaceEntries();
+            return;
+          }
+          forwardToCloud();
           return;
 
         case 'getWorkspaceEntries':
@@ -663,6 +674,10 @@ export class RustDesktopHostController {
         }
 
         case 'getMultiBufferDiffs': {
+          if (!this.isTargetingLocalDesktopRunner()) {
+            forwardToCloud();
+            return;
+          }
           const baseline = (typeof msg.baseline === 'string' ? msg.baseline : 'head') as DiffBaseline;
           const res = await this.callLocalJson<{
             baseline: DiffBaseline;
@@ -680,6 +695,10 @@ export class RustDesktopHostController {
         }
 
         case 'getFileAttribution': {
+          if (!this.isTargetingLocalDesktopRunner()) {
+            forwardToCloud();
+            return;
+          }
           const path = typeof msg.path === 'string' ? msg.path : '';
           const res = await this.callLocalJson<{
             path: string;
@@ -690,6 +709,10 @@ export class RustDesktopHostController {
         }
 
         case 'addFileNote': {
+          if (!this.isTargetingLocalDesktopRunner()) {
+            forwardToCloud();
+            return;
+          }
           const path = typeof msg.path === 'string' ? msg.path : '';
           const lr = normalizeLineRange(msg.lineRange) ?? [1, 1];
           const text = typeof msg.text === 'string' ? msg.text : '';
@@ -705,6 +728,10 @@ export class RustDesktopHostController {
         }
 
         case 'removeFileNote': {
+          if (!this.isTargetingLocalDesktopRunner()) {
+            forwardToCloud();
+            return;
+          }
           const noteId = typeof msg.noteId === 'string' ? msg.noteId : '';
           const state = await this.callLocalJson<DesktopWorkspaceState>(
             '/api/desktop/notes/remove',
@@ -727,6 +754,13 @@ export class RustDesktopHostController {
         }
 
         case 'commitWorkspaceChanges': {
+          if (!this.isTargetingLocalDesktopRunner()) {
+            this.sendHostMessage({
+              type: 'error',
+              data: { message: '当前会话运行在云端工作区上，已拦截对本机 Git 目录的直接提交操作。' },
+            });
+            return;
+          }
           const res = await this.callLocalJson<{
             ok: boolean;
             error?: string;
@@ -743,6 +777,13 @@ export class RustDesktopHostController {
         }
 
         case 'discardThreadChanges': {
+          if (!this.isTargetingLocalDesktopRunner()) {
+            this.sendHostMessage({
+              type: 'error',
+              data: { message: '当前会话运行在云端工作区上，已拦截对本机 Git 目录的回滚操作。' },
+            });
+            return;
+          }
           try {
             const state = await this.callLocalJson<DesktopWorkspaceState>('/api/desktop/git/discard', {});
             this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
@@ -795,6 +836,7 @@ export class RustDesktopHostController {
         }
 
         case 'cleanupWorktree': {
+          if (!this.isTargetingLocalDesktopRunner()) return;
           const state = await this.callLocalJson<DesktopWorkspaceState>(
             '/api/desktop/worktree/cleanup',
             {
@@ -807,6 +849,7 @@ export class RustDesktopHostController {
         }
 
         case 'syncWorktreeToMain': {
+          if (!this.isTargetingLocalDesktopRunner()) return;
           const state = await this.callLocalJson<DesktopWorkspaceState>(
             '/api/desktop/worktree/sync',
             { branch: msg.branch },

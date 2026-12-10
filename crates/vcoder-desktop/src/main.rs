@@ -44,8 +44,10 @@ struct Cli {
     #[arg(long)]
     state_config: Option<PathBuf>,
 
-    /// Local loopback address for the Desktop host server (`127.0.0.1:0` picks an ephemeral free port)
-    #[arg(long, default_value = "127.0.0.1:0")]
+    /// Local loopback address for the Desktop host server (defaults to stable `127.0.0.1:18787`
+    /// so WebView `localStorage` origin remains preserved across app restarts; pass `127.0.0.1:0`
+    /// in isolated smoke tests)
+    #[arg(long, default_value = "127.0.0.1:18787")]
     ui_addr: String,
 
     /// Open in an external browser instead of the Tauri window
@@ -205,12 +207,11 @@ fn start_desktop_host(
         workspace_root,
         bot_enabled_initially: true,
         web_dist_dir,
-        state_config_file: state_cfg,
+        state_config_file: state_cfg.clone(),
     })?;
 
     let runner_id = supervisor.status().runner_id;
-    let listener = TcpListener::bind(&cli.ui_addr)
-        .or_else(|_| TcpListener::bind("127.0.0.1:0"))?;
+    let listener = bind_stable_loopback_listener(&cli.ui_addr, state_cfg.as_deref())?;
     anyhow::ensure!(listener.local_addr()?.ip().is_loopback(), "Desktop API must bind to a loopback address");
     let local_origin = format!("http://{}", listener.local_addr()?);
     let local_url = supervisor.bootstrap_url(&local_origin);
@@ -220,4 +221,48 @@ fn start_desktop_host(
 
     supervisor.spawn_background_daemon();
     Ok((listener, supervisor, local_url))
+}
+
+fn bind_stable_loopback_listener(
+    requested_addr: &str,
+    state_cfg: Option<&std::path::Path>,
+) -> anyhow::Result<TcpListener> {
+    if requested_addr.ends_with(":0") {
+        return Ok(TcpListener::bind(requested_addr)?);
+    }
+    // Prefer previously persisted uiPort if one was saved after a port conflict
+    if requested_addr == "127.0.0.1:18787" {
+        if let Some(cfg) = state_cfg {
+            if let Ok(raw) = std::fs::read_to_string(cfg) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(port) = val["uiPort"].as_u64() {
+                        if (1024..=65535).contains(&port) {
+                            if let Ok(l) = TcpListener::bind(format!("127.0.0.1:{port}")) {
+                                return Ok(l);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(l) = TcpListener::bind(requested_addr) {
+        return Ok(l);
+    }
+    let fallback = TcpListener::bind("127.0.0.1:0")?;
+    if let (Some(cfg), Ok(addr)) = (state_cfg, fallback.local_addr()) {
+        let mut root = std::fs::read_to_string(cfg)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({}));
+        root["uiPort"] = serde_json::json!(addr.port());
+        if let Some(parent) = cfg.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(serialized) = serde_json::to_string_pretty(&root) {
+            let _ = std::fs::write(cfg, serialized);
+        }
+    }
+    Ok(fallback)
 }

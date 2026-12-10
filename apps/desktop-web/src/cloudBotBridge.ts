@@ -697,16 +697,21 @@ function inferConfirmationType(toolName: string): ConfirmationType {
   switch (toolName) {
     case 'Bash':
     case 'bash.exec':
+    case 'local__bash':
       return 'bash';
     case 'Write':
     case 'Edit':
     case 'fs.write':
     case 'fs.edit':
+    case 'local__write':
+    case 'local__edit':
       return 'file_write';
     case 'ExitPlanMode':
+    case 'plan.exit':
       return 'plan';
     case 'AskUserQuestion':
     case 'ask_user': // bot-lite 的提问工具
+    case 'user.ask':
       return 'user_question';
     default:
       return toolName.startsWith('mcp__') ? 'mcp' : 'dangerous';
@@ -1989,6 +1994,34 @@ export class CloudBotBridgeController {
     pushUnique(defaultModel);
     pushUnique(activeModel);
 
+    const modelCapabilities: NonNullable<
+      ProviderCatalogData['providers'][number]['modelCapabilities']
+    > = {};
+    for (const pm of this.platformModels) {
+      if (!pm?.id) continue;
+      const cw = typeof pm.context_window === 'number' && pm.context_window > 0 ? pm.context_window : undefined;
+      const badge =
+        cw === undefined
+          ? undefined
+          : cw >= 1_000_000
+            ? `${Math.round(cw / 100_000) / 10}M`
+            : `${Math.round(cw / 1000)}K`;
+      const tier =
+        pm.tier === 'heavy'
+          ? 'ultra'
+          : pm.tier === 'standard'
+            ? 'high'
+            : pm.tier === 'light'
+              ? 'fast'
+              : undefined;
+      modelCapabilities[pm.id] = {
+        supportsVision: true,
+        ...(pm.name ? { displayName: pm.name } : {}),
+        ...(cw ? { contextWindow: cw, contextBadge: badge } : {}),
+        ...(tier ? { intelligenceTier: tier } : {}),
+      };
+    }
+
     return {
       activeProvider: 'vbot-cloud',
       activeModel,
@@ -2003,6 +2036,7 @@ export class CloudBotBridgeController {
           smallFastModel: this.smallFastModel(models, defaultModel),
           planModel: activeModel,
           supportsVision: true,
+          ...(Object.keys(modelCapabilities).length > 0 ? { modelCapabilities } : {}),
           credentialEnvName: 'VBOT_API_KEY',
           credentialSource: 'env',
         },
@@ -3642,6 +3676,17 @@ export class CloudBotBridgeController {
             message: errMsg,
           },
         });
+        break;
+      }
+
+      case 'activity': {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('vbot:session-activity', {
+              detail: { sessionId, ...p },
+            }),
+          );
+        }
         break;
       }
 
