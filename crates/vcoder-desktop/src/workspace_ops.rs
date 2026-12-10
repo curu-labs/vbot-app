@@ -122,7 +122,7 @@ impl DesktopStateStore {
     }
 
     pub fn record_opened_workspace(&self, ws_root: &Path, git_branch: Option<String>, is_git: bool) {
-        let path_str = ws_root.display().to_string();
+        let path_str = display_path(ws_root);
         let name = ws_root
             .file_name()
             .and_then(|n| n.to_str())
@@ -131,7 +131,8 @@ impl DesktopStateStore {
         let now = now_ms();
 
         let mut g = self.inner.lock().unwrap();
-        g.0.recent_projects.retain(|p| p.path != path_str);
+        // 旧配置里可能存着带 \\?\ 的同一目录，一并去重
+        g.0.recent_projects.retain(|p| p.path != path_str && p.path.strip_prefix(r"\\?\") != Some(path_str.as_str()));
         g.0.recent_projects.insert(
             0,
             DesktopProjectEntry {
@@ -257,12 +258,22 @@ fn run_git_result(cwd: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Windows `canonicalize` yields `\\?\D:\x`; show (and compare) the plain `D:\x` form.
+/// UNC verbatim (`\\?\UNC\srv\share`) is left alone: stripping it would produce a wrong path.
+pub fn display_path(p: &Path) -> String {
+    let s = p.display().to_string();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
+        _ => s,
+    }
+}
+
 pub fn collect_desktop_workspace_state(
     guard: &WorkspaceGuard,
     store: &DesktopStateStore,
 ) -> Value {
     let root = guard.root();
-    let root_str = root.display().to_string();
+    let root_str = display_path(root);
     let ws_name = root
         .file_name()
         .and_then(|s| s.to_str())
@@ -579,7 +590,7 @@ pub fn read_file_for_viewer(
     }
 
     let content = String::from_utf8_lossy(&bytes).into_owned();
-    let notes = store.notes_for_file(&guard.root().display().to_string(), &rel_path);
+    let notes = store.notes_for_file(&display_path(guard.root()), &rel_path);
     let mut payload = json!({
         "mode": "file",
         "path": rel_path,
@@ -832,10 +843,7 @@ pub fn create_worktree_branch(
         let wt_str = wt_dir.display().to_string();
         run_git_result(guard.root(), &["worktree", "add", "-b", &branch, &wt_str, "HEAD"])?;
     }
-    let final_path = std::fs::canonicalize(&wt_dir)
-        .unwrap_or(wt_dir)
-        .display()
-        .to_string();
+    let final_path = display_path(&std::fs::canonicalize(&wt_dir).unwrap_or(wt_dir));
     store.set_action_result("attachWorktree", true, format!("Created worktree {branch}"));
     Ok((final_path, branch))
 }

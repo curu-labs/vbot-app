@@ -184,7 +184,7 @@ export function BotCreatorModal({
               </option>
               {(machineInfo?.local_runners ?? []).map((r) => (
                 <option key={r.runner_id} value={r.runner_id}>
-                  💻 本地工作区：{r.workspace_root || r.runner_id}
+                  💻 本地工作区：{r.workspace_root?.replace(/^\\\\\?\\/, '') || r.runner_id}
                 </option>
               ))}
             </select>

@@ -1,8 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
-  BookOpen,
-  Brain,
-  Clock,
   Copy,
   Crown,
   Download,
@@ -10,12 +7,8 @@ import {
   Eye,
   FileText,
   GitPullRequest,
-  Lock,
-  Package,
   Play,
-  Plug,
   Plus,
-  Save,
   Share2,
   SlidersHorizontal,
   Sparkles,
@@ -24,6 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
+import { Alert, AlertDescription } from '@vbot/ui/components/alert';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@vbot/ui/components/dialog';
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
+import { Input } from '@vbot/ui/components/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
+import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
 import { useStore } from '@vbot/ui/store/useStore';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -37,15 +36,18 @@ import type {
   BotUsageSummary,
   BotWakeup,
   DeliverableContentInfo,
-  FeishuStatusInfo,
   MachineStatusInfo,
   RemoteMcpToolItem,
   UpdateBotParams,
   UserFact,
 } from '../botClient.ts';
-import { BotDetailCatalogSection } from './BotDetailCatalogSection.tsx';
 import { BotDetailSkillsSection } from './BotDetailSkillsSection.tsx';
+import { CoderWorkspacesSection } from './CoderWorkspacesSection.tsx';
+import { FeishuConciergeSection, isFeishuConcierge } from './FeishuConciergeSection.tsx';
 import { BotMemoryScopeSection } from './BotMemoryScopeSection.tsx';
+import { getRustDesktopController } from '../rustDesktopBridge.ts';
+
+const noopSubscribe = () => () => {};
 
 export type BotDetailTab =
   | 'settings'
@@ -61,6 +63,11 @@ interface BotDetailDrawerProps {
   initialTab?: BotDetailTab;
   controller: CloudBotBridgeController;
   machineInfo: MachineStatusInfo | null;
+  onWakeMachine?: () => Promise<void>;
+  /** 打开全局「连接应用」弹窗（添加、重新连接、删除应用）。 */
+  onOpenApps?: () => void;
+  /** 连接应用弹窗里的变动计数，变化时重新拉取授权列表。 */
+  appsRev?: number;
   canDelete: boolean;
   onClose: () => void;
   onUpdateBot: (input: UpdateBotParams) => Promise<BotSummary>;
@@ -69,23 +76,53 @@ interface BotDetailDrawerProps {
 
 const AVATAR_OPTIONS = ['👑', '🛠️', '🔍', '📡', '🤖', '⚡', '🧭', '📊'];
 
+const DRAWER_TABS: Array<{ id: BotDetailTab; label: string }> = [
+  { id: 'settings', label: '设定' },
+  { id: 'skills', label: '技能' },
+  { id: 'deliverables', label: '产物' },
+  { id: 'integrations', label: '应用' },
+  { id: 'memory', label: '记忆' },
+  { id: 'routines', label: '巡检' },
+];
+
+// 项目组件库没有 select / textarea，这里复用 Input 的外观
+const CONTROL =
+  'w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30';
+
 export function BotDetailDrawer({
   open,
   bot,
   initialTab = 'settings',
   controller,
   machineInfo,
+  onWakeMachine,
+  onOpenApps,
+  appsRev = 0,
   canDelete,
   onClose,
   onUpdateBot,
   onDeleteBot,
 }: BotDetailDrawerProps) {
   const [tab, setTab] = useState<BotDetailTab>(initialTab);
+  const [wakeBusy, setWakeBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [heroName, setHeroName] = useState('');
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  useEffect(() => {
+    setHeroName(bot?.name ?? '');
+  }, [bot?.name]);
+  // 在线判断和对话底栏 RunnerSwitcher 用同一份数据（runner.list / 本机 bot 快照），两边才不会不一致。
+  const rust = getRustDesktopController();
+  const cloud = useSyncExternalStore(
+    (cb) => controller.subscribe(cb),
+    () => controller.getSnapshot(),
+  );
+  const localBot = useSyncExternalStore(
+    rust ? (cb) => rust.subscribe(cb) : noopSubscribe,
+    () => rust?.getSnapshot().localBot ?? null,
+  );
 
-  // Settings form state
-  const [name, setName] = useState('');
-  const [avatar, setAvatar] = useState('🤖');
-  const [isPrimary, setIsPrimary] = useState(false);
+  // Settings form state：名称、头像、首席在头部和设定页就地保存；只有岗位职责走弹窗
   const [model, setModel] = useState('');
   const [runnerId, setRunnerId] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -113,18 +150,7 @@ export function BotDetailDrawer({
 
   // M3: App Connections & Per-Bot Grants state
   const [grants, setGrants] = useState<BotGrantViewItem[]>([]);
-  const [connKind, setConnKind] = useState<'github' | 'gitea' | 'mcp_http'>('mcp_http');
-  const [connName, setConnName] = useState('');
-  const [connUrl, setConnUrl] = useState('');
-  const [connSecret, setConnSecret] = useState('');
-  const [connBusy, setConnBusy] = useState(false);
   const [toolsByConn, setToolsByConn] = useState<Record<string, RemoteMcpToolItem[]>>({});
-
-  // M4: Feishu Private Channel & Card Sync state
-  const [feishuInfo, setFeishuInfo] = useState<FeishuStatusInfo | null>(null);
-  const [feishuAppId, setFeishuAppId] = useState('');
-  const [feishuAppSecret, setFeishuAppSecret] = useState('');
-  const [feishuBindInstruction, setFeishuBindInstruction] = useState<string | null>(null);
 
   // M5 + M6: Deliverables, Per-Bot Token Budget, Upload, Preview & Share Code state
   const [deliverables, setDeliverables] = useState<BotDeliverable[]>([]);
@@ -145,12 +171,8 @@ export function BotDetailDrawer({
 
   useEffect(() => {
     if (!bot) return;
-    setName(bot.name);
-    setAvatar(bot.avatar || '🤖');
-    setIsPrimary(bot.is_primary);
     setModel(bot.model || '');
     setRunnerId(bot.runner_id || '');
-    setInstructions(bot.instructions || '');
     setToolsText((bot.tools_allowlist ?? []).join(', '));
     setRequireRulesText((bot.require_rules ?? []).join('\n'));
     setStatusMsg(null);
@@ -184,17 +206,10 @@ export function BotDetailDrawer({
   const loadGrants = useCallback(async () => {
     if (!bot) return;
     try {
-      const [res, fsRes] = await Promise.all([
-        controller.callCloudRpc<{ grants: BotGrantViewItem[] }>('bot.grants.list', {
-          bot_id: bot.bot_id,
-        }),
-        controller.callCloudRpc<FeishuStatusInfo>('channel.feishu.status', {}),
-      ]);
+      const res = await controller.callCloudRpc<{ grants: BotGrantViewItem[] }>('bot.grants.list', {
+        bot_id: bot.bot_id,
+      });
       setGrants(Array.isArray(res?.grants) ? res.grants : []);
-      if (fsRes) {
-        setFeishuInfo(fsRes);
-        if (fsRes.app_id) setFeishuAppId(fsRes.app_id);
-      }
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
     }
@@ -234,42 +249,146 @@ export function BotDetailDrawer({
     if (tab === 'integrations') void loadGrants();
     if (tab === 'memory') void loadMemoriesAndFacts();
     if (tab === 'routines') void loadSchedules();
-  }, [open, bot, tab, loadDeliverablesAndUsage, loadGrants, loadMemoriesAndFacts, loadSchedules]);
+  }, [open, bot, tab, appsRev, loadDeliverablesAndUsage, loadGrants, loadMemoriesAndFacts, loadSchedules]);
 
   if (!open || !bot) return null;
 
+  // 就地保存的通用入口：只发被改的字段，失败时把错误显示在右栏顶部
+  const patchBot = async (patch: Omit<UpdateBotParams, 'bot_id'>, okMsg: string) => {
+    setErrMsg(null);
+    try {
+      await onUpdateBot({ bot_id: bot.bot_id, ...patch });
+      setStatusMsg(okMsg);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const blurOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+  };
+
+  // 失焦时值没变就不发请求
+  const commitModel = () => {
+    if (model.trim() !== (bot.model || '')) void patchBot({ model: model.trim() }, '模型已更新');
+  };
+  const commitTools = () => {
+    const list = toolsText.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+    if (list.join(',') !== (bot.tools_allowlist ?? []).join(',')) void patchBot({ tools_allowlist: list }, '工具白名单已更新');
+  };
+  const commitRules = () => {
+    const list = requireRulesText.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (list.join('\n') !== (bot.require_rules ?? []).join('\n')) void patchBot({ require_rules: list }, '必审规则已更新');
+  };
+
+  // 弹窗只改岗位职责
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setErrMsg(null);
     setStatusMsg(null);
     try {
-      const toolsAllowlist = toolsText
-        .split(/[,\n]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const requireRules = requireRulesText
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      await onUpdateBot({
-        bot_id: bot.bot_id,
-        name: name.trim(),
-        avatar,
-        is_primary: isPrimary,
-        model: model.trim(),
-        runner_id: runnerId || undefined,
-        instructions,
-        tools_allowlist: toolsAllowlist,
-        require_rules: requireRules,
-      });
+      await onUpdateBot({ bot_id: bot.bot_id, instructions });
       setStatusMsg('岗位设定已保存');
+      setSettingsOpen(false);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
   };
+
+  // 每次打开弹窗都从当前同事重新取值，取消后的改动不会残留
+  const openSettings = () => {
+    setInstructions(bot.instructions || '');
+    setErrMsg(null);
+    setStatusMsg(null);
+    setSettingsOpen(true);
+  };
+
+  const handleExport = async () => {
+    setErrMsg(null);
+    try {
+      const res = await controller.callCloudRpc<{ raw_json: string }>('bot.spec.export', { bot_id: bot.bot_id, include_memories: true });
+      const url = URL.createObjectURL(new Blob([res.raw_json], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${bot.name || 'bot'}.botspec.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusMsg('已导出声明式岗位包（vcoderbot.grok/1 JSON）');
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const brief = (bot.instructions || '').trim().replace(/\s+/g, ' ');
+
+  // 选中即保存：头像是单字段小改动，不必进设定弹窗
+  const pickAvatar = async (em: string) => {
+    setAvatarOpen(false);
+    if (em === (bot.avatar || '🤖')) return;
+    setErrMsg(null);
+    try {
+      await onUpdateBot({ bot_id: bot.bot_id, avatar: em });
+      setStatusMsg('头像已更新');
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  // 失焦保存名字；空值或未变化则还原，不发请求
+  const commitHeroName = async () => {
+    const v = heroName.trim();
+    if (!v || v === bot.name) return setHeroName(bot.name);
+    setErrMsg(null);
+    try {
+      await onUpdateBot({ bot_id: bot.bot_id, name: v });
+      setStatusMsg('名称已更新');
+    } catch (err) {
+      setHeroName(bot.name);
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+  // 服务端保存时会把 auto:machine 换成云电脑的 sandbox_id，云电脑自己也会作为 cloud_vm runner 上线；
+  // 这两类都归到「持久云电脑」一项，下拉里只留真正的本机。
+  const sandboxId = machineInfo?.machine?.sandbox_id;
+  // 编号优先用实际的 sandbox_id，没创建时退回 machine_id
+  const vmId = sandboxId || machineInfo?.machine_id || '';
+  const isCloudRunner = (r: { runner_id: string; mode: string }) =>
+    r.mode === 'vm' || r.mode === 'cloud_vm' || (!!sandboxId && r.runner_id === sandboxId);
+  const localRunners = (machineInfo?.local_runners ?? []).filter((r) => !isCloudRunner(r));
+  const currentRunner =
+    !runnerId || runnerId === 'auto:machine' || (!!sandboxId && runnerId === sandboxId) ||
+    (machineInfo?.local_runners ?? []).some((r) => r.runner_id === runnerId && isCloudRunner(r))
+      ? 'auto:machine'
+      : runnerId;
+  const localRunner = localRunners.find((r) => r.runner_id === bot.runner_id);
+  const runnerLabel = currentRunner === 'auto:machine' ? `持久云电脑${vmId ? ` · ${vmId}` : ''}` : localRunner ? `本机 · ${localRunner.hostname}` : bot.runner_id;
+
+  // 状态跟随「当前运行位置」：绿=在线，黄=休眠/启动中/等待连接，红=已终止/离线，灰=未创建/未启用。
+  const connected = cloud.connectionStatus === 'connected';
+  const cloudRunnerOnline = connected && cloud.runners.some((r) => r.runner_id === sandboxId || r.mode === 'vm' || r.mode === 'cloud_vm');
+  const machineStatus = machineInfo?.machine?.status;
+  let runState: 'on' | 'wait' | 'off' | 'none' = 'none';
+  let machineHint = '';
+  if (currentRunner !== 'auto:machine') {
+    const online = connected && (localBot?.runner_id === currentRunner ? localBot.bot_enabled && localBot.connected_to_cloud : cloud.runners.some((r) => r.runner_id === currentRunner));
+    runState = online ? 'on' : 'off';
+    machineHint = online ? '本机：运行中' : '本机：离线';
+  } else if (!machineStatus) {
+    machineHint = machineInfo?.pool_enabled ? '持久云电脑：按需创建' : '持久云电脑：未启用';
+  } else if (machineStatus === 'ready') {
+    runState = cloudRunnerOnline ? 'on' : 'wait';
+    machineHint = cloudRunnerOnline ? '持久云电脑：运行中' : '持久云电脑：已启动，等待连接';
+  } else if (machineStatus === 'stopped') {
+    runState = 'wait'; machineHint = '持久云电脑：已休眠';
+  } else if (machineStatus === 'provisioning') {
+    runState = 'wait'; machineHint = '持久云电脑：启动中';
+  } else {
+    runState = 'off'; machineHint = '持久云电脑：已终止';
+  }
+  const machineDot = { on: 'bg-success', wait: 'bg-warning', off: 'bg-destructive', none: 'bg-muted-foreground/50' }[runState];
 
   const handleDeleteBot = async () => {
     if (!window.confirm(`确定解散同事「${bot.name}」及其专属会话记录吗？`)) return;
@@ -396,89 +515,6 @@ export function BotDetailDrawer({
     }
   };
 
-  const handleTestConnection = async () => {
-    setStatusMsg(null);
-    setErrMsg(null);
-    if (!connUrl.trim()) {
-      setErrMsg('请填写连接服务地址');
-      return;
-    }
-    if ((connKind === 'github' || connKind === 'gitea') && !connSecret.trim()) {
-      setErrMsg('请填写访问令牌 / Personal Access Token');
-      return;
-    }
-    setConnBusy(true);
-    try {
-      const res = await controller.callCloudRpc<{
-        ok: boolean;
-        tools: number;
-        writes: number;
-        message?: string;
-      }>('ecosystem.connections.test', {
-        name: connName.trim() || connKind,
-        kind: connKind,
-        endpoint_url: connUrl.trim(),
-        ...(connSecret.trim() ? { secret: connSecret.trim() } : {}),
-      });
-      setStatusMsg(
-        res?.message ||
-          (connKind === 'mcp_http'
-            ? `连接测试通过，发现 ${res?.tools ?? 0} 个 MCP 工具`
-            : '服务与凭据校验通过'),
-      );
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setConnBusy(false);
-    }
-  };
-
-  const handleCreateConnection = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setStatusMsg(null);
-    setErrMsg(null);
-    if (!connName.trim()) {
-      setErrMsg('请填写连接显示名称');
-      return;
-    }
-    if (!connUrl.trim()) {
-      setErrMsg('请填写连接服务地址');
-      return;
-    }
-    if ((connKind === 'github' || connKind === 'gitea') && !connSecret.trim()) {
-      setErrMsg('请填写访问令牌 / Personal Access Token');
-      return;
-    }
-    setConnBusy(true);
-    try {
-      const created = await controller.callCloudRpc<{ connection_id: string }>(
-        'ecosystem.connections.save',
-        {
-          name: connName.trim(),
-          kind: connKind,
-          endpoint_url: connUrl.trim(),
-          ...(connSecret.trim() ? { secret: connSecret.trim() } : {}),
-        },
-      );
-      if (created?.connection_id) {
-        await controller.callCloudRpc('bot.grants.save', {
-          bot_id: bot.bot_id,
-          connection_id: created.connection_id,
-          enabled: true,
-        });
-      }
-      setConnName('');
-      setConnUrl('');
-      setConnSecret('');
-      setStatusMsg('连通性校验通过，凭据已加密保存并授权给当前同事');
-      await loadGrants();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setConnBusy(false);
-    }
-  };
-
   const handleToggleGrant = async (g: BotGrantViewItem) => {
     setErrMsg(null);
     try {
@@ -488,17 +524,6 @@ export function BotDetailDrawer({
         enabled: !g.enabled,
         tool_perms: g.tool_perms ?? {},
       });
-      await loadGrants();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleDeleteConnection = async (connId: string, connTitle: string) => {
-    if (!window.confirm(`确定删除加密连接「${connTitle}」吗？`)) return;
-    setErrMsg(null);
-    try {
-      await controller.callCloudRpc('ecosystem.connections.delete', { connection_id: connId });
       await loadGrants();
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
@@ -522,304 +547,254 @@ export function BotDetailDrawer({
   };
 
   return (
+    <>
     <aside
       data-slot="bot-detail-drawer"
       data-testid="bot-detail-drawer"
       className="flex h-full w-96 shrink-0 flex-col border-l border-border bg-card text-card-foreground"
     >
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-lg">
+      {/* 标题栏 */}
+      <header className="flex items-center justify-between gap-2 px-4 pt-3">
+        <h2 className="m-0 text-sm font-semibold">同事档案</h2>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="关闭同事档案" title="关闭">
+          <X />
+        </Button>
+      </header>
+
+      {/* Hero：居中大头像，名字就地编辑（失焦或回车保存，Esc 还原） */}
+      <div className="flex flex-col items-center gap-1 px-4 pt-2 pb-3 text-center">
+        <Popover open={avatarOpen} onOpenChange={setAvatarOpen}>
+          <PopoverTrigger
+            render={<button type="button" />}
+            aria-label="更换头像"
+            title="更换头像"
+            className="flex size-16 items-center justify-center rounded-2xl bg-muted text-4xl outline-none transition-shadow hover:ring-3 hover:ring-foreground/10 focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
             {bot.avatar || '🤖'}
+          </PopoverTrigger>
+          <PopoverContent className="w-auto p-2">
+            <div role="radiogroup" aria-label="头像" className="grid grid-cols-4 gap-1.5">
+              {AVATAR_OPTIONS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  role="radio"
+                  aria-checked={(bot.avatar || '🤖') === em}
+                  onClick={() => void pickAvatar(em)}
+                  className={cn(
+                    'size-9 rounded-lg border text-lg outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+                    (bot.avatar || '🤖') === em ? 'border-primary bg-primary/10' : 'border-transparent hover:bg-muted',
+                  )}
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
+        <Input
+          aria-label="同事名称"
+          value={heroName}
+          onChange={(e) => setHeroName(e.target.value)}
+          onBlur={commitHeroName}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+            if (e.key === 'Escape') {
+              setHeroName(bot.name);
+              e.currentTarget.blur();
+            }
+          }}
+          // md:text-lg 必须写：Input 自带 md:text-sm，只写 text-lg 在桌面宽度下会被它盖掉
+          className="mt-2 h-9 max-w-64 border-transparent bg-transparent px-2 text-center text-lg font-semibold hover:bg-muted focus-visible:bg-background md:text-lg dark:bg-transparent"
+        />
+        {bot.is_primary && (
+          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-warning/10 px-1.5 py-0.5 text-2xs font-medium text-warning">
+            <Crown className="size-2.5" /> 总助
           </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="m-0 truncate text-sm font-semibold">{bot.name}</h2>
-              {bot.is_primary && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs font-medium text-amber-500">
-                  <Crown className="size-2.5" /> 总助
-                </span>
-              )}
-            </div>
-            <div className="truncate font-mono text-2xs text-muted-foreground">
-              {bot.role} · {bot.runner_id || 'auto:machine'}
-            </div>
-          </div>
+        )}
+        <div className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground" title={machineHint}>
+          <i className={cn('size-1.5 shrink-0 rounded-full', machineDot)} aria-hidden />
+          {runnerLabel}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          aria-label="关闭同事档案"
-        >
-          <X className="size-4" />
-        </button>
       </div>
 
-      {/* Tabs */}
-      <div className="grid grid-cols-6 border-b border-border bg-muted/30 px-1 pt-1.5 text-2xs">
-        <button
-          type="button"
-          onClick={() => setTab('settings')}
-          className={cn(
-            'flex items-center justify-center gap-1 border-b-2 py-2 font-medium transition-colors',
-            tab === 'settings'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <SlidersHorizontal className="size-3" />
-          <span>设定</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('skills')}
-          className={cn(
-            'flex items-center justify-center gap-1 border-b-2 py-2 font-medium transition-colors',
-            tab === 'skills'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <BookOpen className="size-3" />
-          <span>技能</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('deliverables')}
-          className={cn(
-            'flex items-center justify-center gap-1 border-b-2 py-2 font-medium transition-colors',
-            tab === 'deliverables'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <Package className="size-3" />
-          <span>产物·账单</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('integrations')}
-          className={cn(
-            'flex items-center justify-center gap-1 border-b-2 py-2 font-medium transition-colors',
-            tab === 'integrations'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <Plug className="size-3" />
-          <span>连接</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('memory')}
-          className={cn(
-            'flex items-center justify-center gap-1 border-b-2 py-2 font-medium transition-colors',
-            tab === 'memory'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <Brain className="size-3" />
-          <span>记忆</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('routines')}
-          className={cn(
-            'flex items-center justify-center gap-1 border-b-2 py-2 font-medium transition-colors',
-            tab === 'routines'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <Clock className="size-3" />
-          <span>巡检</span>
-        </button>
-      </div>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as BotDetailTab)} className="gap-0 px-4 pb-1">
+        <TabsList className="w-full">
+          {DRAWER_TABS.map(({ id, label }) => (
+            <TabsTrigger key={id} value={id} className="text-xs">
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
-      {errMsg && (
-        <div className="mx-4 mt-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {errMsg}
-        </div>
-      )}
-      {statusMsg && (
-        <div className="mx-4 mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-500">
-          {statusMsg}
+      {(errMsg || statusMsg) && (
+        <div className="space-y-2 px-4 pt-3">
+          {errMsg && (
+            <Alert variant="destructive">
+              <AlertDescription className="[overflow-wrap:anywhere]">{errMsg}</AlertDescription>
+            </Alert>
+          )}
+          {statusMsg && (
+            <p role="status" className="m-0 rounded-lg bg-success/10 px-3 py-2 text-xs text-success">
+              {statusMsg}
+            </p>
+          )}
         </div>
       )}
 
       {/* Tab Body */}
       <div className="flex-1 overflow-y-auto p-4 text-xs">
         {tab === 'settings' && (
-          <form onSubmit={handleSaveSettings} className="space-y-3.5">
-            <div className="grid grid-cols-[1fr_auto] gap-2">
-              <label className="space-y-1">
-                <span className="text-muted-foreground">同事名称</span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
-                />
-              </label>
-              <div className="space-y-1">
-                <span className="text-muted-foreground">头像</span>
-                <div className="flex flex-wrap gap-1">
-                  {AVATAR_OPTIONS.slice(0, 4).map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      onClick={() => setAvatar(em)}
-                      className={cn(
-                        'size-7 rounded-md border text-sm',
-                        avatar === em
-                          ? 'border-primary bg-primary/15'
-                          : 'border-border bg-background',
-                      )}
-                    >
-                      {em}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
-              <input
-                type="checkbox"
-                checked={isPrimary}
-                onChange={(e) => setIsPrimary(e.target.checked)}
-              />
-              <span>设为首席总助（置顶并承担统一调度）</span>
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">默认运行位置</span>
-              <select
-                value={runnerId}
-                onChange={(e) => setRunnerId(e.target.value)}
-                className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-              >
-                <option value="auto:machine">
-                  ☁️ 持久云电脑（{machineInfo?.machine_id || '保留 /workspace'}）
-                </option>
-                {machineInfo?.machine && (
-                  <option value={machineInfo.machine.sandbox_id}>
-                    ☁️ {machineInfo.machine.sandbox_id} ({machineInfo.machine.status})
-                  </option>
+          <div className="space-y-4">
+            <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-3" aria-label="运行">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="m-0 text-sm font-medium">运行</h3>
+                {machineInfo && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title={machineHint}>
+                    <i className={cn('size-2 rounded-full', machineDot)} aria-hidden />
+                    {machineHint.replace(/^[^：]+：/, '')}
+                    {machineInfo.machine?.status === 'stopped' && onWakeMachine && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={wakeBusy}
+                        onClick={() => {
+                          setWakeBusy(true);
+                          void onWakeMachine().finally(() => setWakeBusy(false));
+                        }}
+                      >
+                        {wakeBusy ? '唤醒中…' : '唤醒'}
+                      </Button>
+                    )}
+                  </span>
                 )}
-                {(machineInfo?.local_runners ?? []).map((r) => (
-                  <option key={r.runner_id} value={r.runner_id}>
-                    💻 本机 Runner · {r.hostname} ({r.workspace_root})
-                  </option>
-                ))}
-              </select>
-            </label>
+              </div>
+              <FieldGroup className="gap-3">
+                <Field>
+                  <FieldLabel htmlFor="bd-runner">运行位置</FieldLabel>
+                  <select
+                    id="bd-runner"
+                    value={currentRunner}
+                    onChange={(e) => {
+                      setRunnerId(e.target.value);
+                      void patchBot({ runner_id: e.target.value }, '运行位置已更新');
+                    }}
+                    className={cn(CONTROL, 'h-8 py-0')}
+                  >
+                    <option value="auto:machine">☁️ 持久云电脑{vmId ? ` · ${vmId}` : ''}</option>
+                    {localRunners.map((r) => (
+                      <option key={r.runner_id} value={r.runner_id}>
+                        💻 本机 · {r.hostname}
+                        {r.workspace_root ? `（${r.workspace_root.replace(/^\\\\\?\\/, '')}）` : ''}
+                      </option>
+                    ))}
+                    {/* 当前值不在上面任何一项里（例如离线的 runner）：保留一项，避免下拉显示空白 */}
+                    {!['auto:machine', ...localRunners.map((r) => r.runner_id)].includes(currentRunner) && (
+                      <option value={currentRunner}>{runnerLabel}（当前，不可用）</option>
+                    )}
+                  </select>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="bd-model">模型</FieldLabel>
+                  <Input
+                    id="bd-model"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    onBlur={commitModel}
+                    onKeyDown={blurOnEnter}
+                    placeholder={`留空使用 ${controller.getEffectiveDefaultModel()}`}
+                    list="bot-detail-model-choices"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono text-xs"
+                  />
+                  <datalist id="bot-detail-model-choices">
+                    {controller.getSelectableModels().map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                  <FieldDescription className="text-xs">留空使用系统默认；改完回车或点别处即保存。</FieldDescription>
+                </Field>
+              </FieldGroup>
+            </section>
 
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">指定模型（留空使用系统默认）</span>
+            <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-3" aria-label="设定">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="m-0 text-sm font-medium">设定</h3>
+                <Button type="button" size="sm" variant="outline" onClick={openSettings}>
+                  <SlidersHorizontal data-icon="inline-start" />
+                  编辑设定
+                </Button>
+              </div>
+              <p className={cn('m-0 line-clamp-4 text-xs leading-relaxed', brief ? 'text-foreground' : 'text-muted-foreground')}>
+                {brief || '还没有填写岗位职责。点「编辑设定」告诉它负责什么、怎么做事。'}
+              </p>
+            </section>
+
+            <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-3" aria-label="权限">
+              <h3 className="m-0 text-sm font-medium">权限</h3>
+              <FieldGroup className="gap-3">
+                <Field>
+                  <FieldLabel htmlFor="bd-tools">工具白名单</FieldLabel>
+                  <Input
+                    id="bd-tools"
+                    value={toolsText}
+                    onChange={(e) => setToolsText(e.target.value)}
+                    onBlur={commitTools}
+                    onKeyDown={blurOnEnter}
+                    placeholder="Read, Glob, Grep, Bash, WebSearch"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono text-xs"
+                  />
+                  <FieldDescription className="text-xs">逗号分隔，留空允许全部标准工具。</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="bd-require">高危必审规则</FieldLabel>
+                  <textarea
+                    id="bd-require"
+                    value={requireRulesText}
+                    onChange={(e) => setRequireRulesText(e.target.value)}
+                    onBlur={commitRules}
+                    rows={3}
+                    placeholder={'git\\s+push\nrm\\s+-rf'}
+                    spellCheck={false}
+                    className={cn(CONTROL, 'py-2 font-mono text-xs')}
+                  />
+                  <FieldDescription className="text-xs">正则，每行一条；命中后进入待我处理收件箱。点别处即保存。</FieldDescription>
+                </Field>
+              </FieldGroup>
+            </section>
+
+            <Field orientation="horizontal" className="rounded-xl border border-border bg-muted/20 px-3 py-2.5">
               <input
-                type="text"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder={`留空使用 ${controller.getEffectiveDefaultModel()}`}
-                list="bot-detail-model-choices"
-                className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                id="bd-primary"
+                type="checkbox"
+                checked={bot.is_primary}
+                onChange={(e) => void patchBot({ is_primary: e.target.checked }, e.target.checked ? '已设为首席总助' : '已取消首席总助')}
               />
-              <datalist id="bot-detail-model-choices">
-                {controller.getSelectableModels().map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-            </label>
+              <FieldLabel htmlFor="bd-primary" className="font-normal">
+                设为首席总助（置顶并承担统一调度）
+              </FieldLabel>
+            </Field>
 
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">岗位职责说明（System Instructions）</span>
-              <textarea
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                rows={5}
-                className="w-full rounded-lg border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground"
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">
-                工具白名单（逗号分隔，留空允许全部标准工具）
-              </span>
-              <input
-                type="text"
-                value={toolsText}
-                onChange={(e) => setToolsText(e.target.value)}
-                placeholder="Read, Glob, Grep, Bash, WebSearch"
-                className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">
-                高危必审正则规则（每行一条，命中后进入待我处理收件箱）
-              </span>
-              <textarea
-                value={requireRulesText}
-                onChange={(e) => setRequireRulesText(e.target.value)}
-                rows={3}
-                placeholder={'git\\s+push\nrm\\s+-rf'}
-                className="w-full rounded-lg border border-border bg-background p-2 font-mono text-xs text-foreground"
-              />
-            </label>
-
-            <div className="flex items-center justify-between pt-2">
+            <div className="flex items-center justify-between gap-2">
               {canDelete ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  onClick={handleDeleteBot}
-                >
-                  <Trash2 className="mr-1 size-3.5" />
+                <Button type="button" size="sm" variant="destructive-subtle" onClick={handleDeleteBot}>
+                  <Trash2 data-icon="inline-start" />
                   解散同事
                 </Button>
               ) : (
                 <span className="text-2xs text-muted-foreground">至少保留一位同事</span>
               )}
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={async () => {
-                    setErrMsg(null);
-                    try {
-                      const res = await controller.callCloudRpc<{ raw_json: string }>(
-                        'bot.spec.export',
-                        { bot_id: bot.bot_id, include_memories: true },
-                      );
-                      const blob = new Blob([res.raw_json], { type: 'application/json' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `${bot.name || 'bot'}.botspec.json`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      setStatusMsg('已导出声明式岗位包（vcoderbot.grok/1 JSON）');
-                    } catch (err) {
-                      setErrMsg(err instanceof Error ? err.message : String(err));
-                    }
-                  }}
-                >
-                  <Download className="mr-1 size-3.5" />
-                  导出岗位包
-                </Button>
-                <Button type="submit" size="sm" variant="default" disabled={saving}>
-                  <Save className="mr-1 size-3.5" />
-                  {saving ? '保存中…' : '保存设定'}
-                </Button>
-              </div>
+              <Button type="button" size="sm" variant="ghost" onClick={() => void handleExport()}>
+                <Download data-icon="inline-start" />
+                导出岗位包
+              </Button>
             </div>
-          </form>
+          </div>
         )}
 
         {tab === 'skills' && (
@@ -837,14 +812,14 @@ export function BotDetailDrawer({
             <section className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-muted/20 p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-foreground">上传文件到云工作区</div>
-                  <div className="text-2xs text-muted-foreground">
+                  <div className="text-sm font-medium text-foreground">上传文件到云工作区</div>
+                  <div className="text-xs text-muted-foreground">
                     自动写入 <span className="font-mono">/workspace/uploads/</span>（上限 10 MB）
                   </div>
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent">
-                  <Upload className="size-3.5 text-primary" />
-                  <span>{uploadBusy ? '上传中…' : '选择文件'}</span>
+                <Button variant="outline" size="sm" disabled={uploadBusy} render={<label className="cursor-pointer" />}>
+                  <Upload data-icon="inline-start" />
+                  {uploadBusy ? '上传中…' : '选择文件'}
                   <input
                     type="file"
                     disabled={uploadBusy}
@@ -883,7 +858,7 @@ export function BotDetailDrawer({
                       }
                     }}
                   />
-                </label>
+                </Button>
               </div>
 
               <div className="space-y-2 border-t border-border pt-2">
@@ -899,7 +874,7 @@ export function BotDetailDrawer({
                       <span className="text-2xs text-muted-foreground">未发布</span>
                     )}
                     {shareCode && sharedChatCount > 0 && (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-2xs text-emerald-600 dark:text-emerald-400">
+                      <span className="rounded bg-success/10 px-1.5 py-0.5 text-2xs text-success">
                         含 {sharedChatCount} 条对话
                       </span>
                     )}
@@ -907,28 +882,31 @@ export function BotDetailDrawer({
                   <div className="flex items-center gap-1">
                     {shareCode && (
                       <>
-                        <button
+                        <Button
                           type="button"
+                          size="xs"
+                          variant="outline"
                           onClick={() => {
                             void navigator.clipboard.writeText(shareCode);
                             setStatusMsg(`已复制分享码 ${shareCode}`);
                           }}
-                          className="inline-flex items-center gap-0.5 rounded border border-border bg-background px-2 py-0.5 text-2xs hover:bg-accent"
                         >
-                          <Copy className="size-2.5" /> 复制
-                        </button>
-                        <button
+                          <Copy data-icon="inline-start" />
+                          复制
+                        </Button>
+                        <Button
                           type="button"
+                          size="xs"
+                          variant="ghost"
                           onClick={async () => {
                             await controller.callCloudRpc('bot.share.revoke', { bot_id: bot.bot_id });
                             setShareCode('');
                             setSharedChatCount(0);
                             setStatusMsg('已撤销分享码');
                           }}
-                          className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:text-destructive"
                         >
                           撤销
-                        </button>
+                        </Button>
                       </>
                     )}
                     <Button
@@ -968,8 +946,10 @@ export function BotDetailDrawer({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
+                    size="xs"
                     onClick={async () => {
                       const nextOpen = !chatPickerOpen;
                       setChatPickerOpen(nextOpen);
@@ -990,17 +970,18 @@ export function BotDetailDrawer({
                         }
                       }
                     }}
-                    className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
                   >
-                    <FileText className="size-3" />
+                    <FileText data-icon="inline-start" />
                     {chatPickerOpen
                       ? '收起分享聊天记录勾选'
                       : '勾选附带聊天记录（用于分享码或导出 JSON）'}
-                  </button>
+                  </Button>
 
                   <div className="flex items-center gap-1.5">
-                    <button
+                    <Button
                       type="button"
+                      size="xs"
+                      variant="outline"
                       onClick={async () => {
                         setErrMsg(null);
                         try {
@@ -1022,12 +1003,14 @@ export function BotDetailDrawer({
                           setErrMsg(err instanceof Error ? err.message : String(err));
                         }
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-2xs text-foreground hover:bg-accent"
                     >
-                      <Download className="size-2.5" /> 导出会话 (.md)
-                    </button>
-                    <button
+                      <Download data-icon="inline-start" />
+                      导出会话 (.md)
+                    </Button>
+                    <Button
                       type="button"
+                      size="xs"
+                      variant="outline"
                       onClick={async () => {
                         setErrMsg(null);
                         try {
@@ -1060,10 +1043,10 @@ export function BotDetailDrawer({
                           setErrMsg(err instanceof Error ? err.message : String(err));
                         }
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-2xs text-foreground hover:bg-accent"
                     >
-                      <Download className="size-2.5" /> 导出岗位包 (.json)
-                    </button>
+                      <Download data-icon="inline-start" />
+                      导出岗位包 (.json)
+                    </Button>
                   </div>
                 </div>
 
@@ -1113,7 +1096,7 @@ export function BotDetailDrawer({
             {/* G1: First-class Deliverables */}
             <section className="space-y-2">
               <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
+                <h3 className="m-0 text-sm font-medium text-foreground">
                   正式交付物与 PR 成果 ({deliverables.length})
                 </h3>
                 <span className="text-2xs text-muted-foreground">与底层工具日志分层</span>
@@ -1142,8 +1125,12 @@ export function BotDetailDrawer({
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             {d.kind === 'file' && !d.target_ref.startsWith('http') && (
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={`预览或下载 ${d.name}`}
+                                title="安全在线预览或下载文件"
                                 onClick={async () => {
                                   setErrMsg(null);
                                   try {
@@ -1174,25 +1161,27 @@ export function BotDetailDrawer({
                                     setErrMsg(err instanceof Error ? err.message : String(err));
                                   }
                                 }}
-                                className="rounded p-1 text-primary hover:bg-muted"
-                                title="安全在线预览或下载文件"
                               >
-                                <Eye className="size-3" />
-                              </button>
+                                <Eye />
+                              </Button>
                             )}
                             {d.target_ref.startsWith('http') && (
-                              <a
-                                href={d.target_ref}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="rounded p-1 text-primary hover:bg-muted"
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={`打开 ${d.name} 的外部链接`}
                                 title="打开外部链接"
+                                render={<a href={d.target_ref} target="_blank" rel="noreferrer" />}
                               >
-                                <ExternalLink className="size-3" />
-                              </a>
+                                <ExternalLink />
+                              </Button>
                             )}
-                            <button
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={`移除 ${d.name}`}
+                              title="移除记录"
                               onClick={async () => {
                                 await controller.callCloudRpc('bot.deliverables.delete', {
                                   bot_id: bot.bot_id,
@@ -1200,11 +1189,9 @@ export function BotDetailDrawer({
                                 });
                                 await loadDeliverablesAndUsage();
                               }}
-                              className="rounded p-1 text-muted-foreground hover:text-destructive"
-                              title="移除记录"
                             >
-                              <Trash2 className="size-3" />
-                            </button>
+                              <Trash2 />
+                            </Button>
                           </div>
                         </div>
                         <div className="truncate font-mono text-2xs text-muted-foreground">
@@ -1222,13 +1209,9 @@ export function BotDetailDrawer({
                     <span className="font-mono text-xs font-semibold text-foreground">
                       预览：{previewDeliv.name} ({previewDeliv.size} B)
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewDeliv(null)}
-                      className="text-2xs text-muted-foreground hover:text-foreground"
-                    >
+                    <Button type="button" variant="ghost" size="xs" onClick={() => setPreviewDeliv(null)}>
                       关闭
-                    </button>
+                    </Button>
                   </div>
                   <pre className="m-0 max-h-56 overflow-auto rounded-lg bg-background p-2.5 font-mono text-2xs whitespace-pre-wrap text-foreground">
                     {previewDeliv.text}
@@ -1240,7 +1223,7 @@ export function BotDetailDrawer({
             {/* G3: Per-Bot Token Usage & Daily Circuit Breaker */}
             <section className="space-y-2.5 border-t border-border pt-4">
               <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
+                <h3 className="m-0 text-sm font-medium text-foreground">
                   单同事 Token 账单与日预算熔断
                 </h3>
                 {usageSummary?.budget_exceeded && (
@@ -1306,13 +1289,14 @@ export function BotDetailDrawer({
                   每日 Token 预算熔断上限（设为 0 表示不限制，防止后台 Routine 异常空烧配额）
                 </label>
                 <div className="flex items-center gap-2">
-                  <input
+                  <Input
+                    aria-label="每日 Token 预算熔断上限"
                     type="number"
                     min={0}
                     step={10000}
                     value={dailyLimitInput}
                     onChange={(e) => setDailyLimitInput(e.target.value)}
-                    className="flex-1 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs"
+                    className="flex-1 font-mono"
                   />
                   <Button type="submit" size="sm" variant="secondary" disabled={budgetBusy}>
                     保存上限
@@ -1335,27 +1319,29 @@ export function BotDetailDrawer({
             {/* Shared User Facts */}
             <section className="space-y-2 border-t border-border pt-4">
               <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
+                <h3 className="m-0 text-sm font-medium text-foreground">
                   跨同事共享画像 ({facts.length})
                 </h3>
                 <span className="text-2xs text-muted-foreground">所有 AI 同事共享</span>
               </div>
               <form onSubmit={handleSaveFact} className="grid grid-cols-[1fr_1.3fr_auto] gap-1.5">
-                <input
-                  type="text"
+                <Input
+                  aria-label="画像键"
                   value={factKey}
                   onChange={(e) => setFactKey(e.target.value)}
                   placeholder="键（如 timezone）"
-                  className="rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono"
                 />
-                <input
-                  type="text"
+                <Input
+                  aria-label="画像值"
                   value={factVal}
                   onChange={(e) => setFactVal(e.target.value)}
                   placeholder="值（如 Asia/Shanghai）"
-                  className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                  autoComplete="off"
                 />
-                <Button type="submit" size="sm" variant="secondary" disabled={memBusy}>
+                <Button type="submit" variant="secondary" disabled={memBusy}>
                   保存
                 </Button>
               </form>
@@ -1371,13 +1357,9 @@ export function BotDetailDrawer({
                       <span className="mx-1.5 text-muted-foreground">=</span>
                       <span className="text-muted-foreground">{f.value}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFact(f.key)}
-                      className="shrink-0 text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="size-3" />
-                    </button>
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label={`删除 ${f.key}`} title="删除" onClick={() => handleDeleteFact(f.key)}>
+                      <Trash2 />
+                    </Button>
                   </div>
                 ))}
               </div>
@@ -1390,7 +1372,7 @@ export function BotDetailDrawer({
             {/* Active Self-Wakeups */}
             <section className="space-y-2">
               <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
+                <h3 className="m-0 text-sm font-medium text-foreground">
                   挂起中的自唤醒预约 ({wakeups.length}/5)
                 </h3>
                 <span className="text-2xs text-muted-foreground">wait_for 触发器</span>
@@ -1433,11 +1415,13 @@ export function BotDetailDrawer({
             {/* Scheduled Routines */}
             <section className="space-y-2.5 border-t border-border pt-4">
               <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
+                <h3 className="m-0 text-sm font-medium text-foreground">
                   例行巡检与定时任务 ({schedules.length})
                 </h3>
-                <button
+                <Button
                   type="button"
+                  size="xs"
+                  variant="outline"
                   onClick={() => {
                     const msgs = useStore.getState().messages;
                     const lastUserMsg = [...msgs]
@@ -1454,10 +1438,10 @@ export function BotDetailDrawer({
                     );
                     setStatusMsg('已从最近对话提炼草稿！保存后建议先点击「试跑」验证一次。');
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:bg-primary/20"
                 >
-                  <Sparkles className="size-3" /> 从当前对话提炼
-                </button>
+                  <Sparkles data-icon="inline-start" />
+                  从当前对话提炼
+                </Button>
               </div>
 
               <form
@@ -1465,17 +1449,18 @@ export function BotDetailDrawer({
                 className="space-y-2 rounded-xl border border-border bg-muted/20 p-3"
               >
                 <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="text"
+                  <Input
+                    aria-label="任务名"
                     value={schedName}
                     onChange={(e) => setSchedName(e.target.value)}
                     placeholder="任务名（如 CI 巡检）"
-                    className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                    autoComplete="off"
                   />
                   <select
+                    aria-label="调度方式"
                     value={schedMode}
                     onChange={(e) => setSchedMode(e.target.value as 'interval' | 'cron')}
-                    className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                    className={cn(CONTROL, 'h-8 py-0')}
                   >
                     <option value="interval">按分钟间隔 (≥3m)</option>
                     <option value="cron">5 段 Cron 表达式</option>
@@ -1483,38 +1468,42 @@ export function BotDetailDrawer({
                 </div>
 
                 {schedMode === 'interval' ? (
-                  <label className="flex items-center gap-2">
-                    <span className="text-muted-foreground">每隔</span>
-                    <input
+                  <label className="flex items-center gap-2 text-muted-foreground">
+                    每隔
+                    <Input
                       type="number"
                       min={3}
+                      aria-label="间隔分钟数"
                       value={schedInterval}
                       onChange={(e) => setSchedInterval(e.target.value)}
-                      className="w-20 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                      className="w-20 font-mono"
                     />
-                    <span className="text-muted-foreground">分钟唤醒一次</span>
+                    分钟唤醒一次
                   </label>
                 ) : (
-                  <input
-                    type="text"
+                  <Input
+                    aria-label="Cron 表达式"
                     value={schedCron}
                     onChange={(e) => setSchedCron(e.target.value)}
                     placeholder="*/15 * * * * （最小间隔 3 分钟）"
-                    className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono"
                   />
                 )}
 
                 <textarea
+                  aria-label="巡检指令"
                   value={schedPrompt}
                   onChange={(e) => setSchedPrompt(e.target.value)}
-                  rows={2}
-                  placeholder="巡检指令（提示：若无异常，同事会自动调用 no_update 静默结束，不打扰你）"
-                  className="w-full rounded-md border border-border bg-background p-2 text-xs"
+                  rows={3}
+                  placeholder="巡检指令（若无异常，同事会自动调用 no_update 静默结束，不打扰你）"
+                  className={cn(CONTROL, 'py-2 leading-relaxed')}
                 />
 
                 <div className="flex justify-end">
-                  <Button type="submit" size="sm" variant="default" disabled={schedBusy}>
-                    <Plus className="mr-1 size-3.5" />
+                  <Button type="submit" size="sm" disabled={schedBusy}>
+                    <Plus data-icon="inline-start" />
                     添加例行任务
                   </Button>
                 </div>
@@ -1534,8 +1523,11 @@ export function BotDetailDrawer({
                         </span>
                       </div>
                       <div className="flex items-center gap-1">
-                        <button
+                        <Button
                           type="button"
+                          size="xs"
+                          variant="secondary"
+                          title="立即试跑一次（Dry Run）验证无误后再开启周期调度"
                           onClick={async () => {
                             setErrMsg(null);
                             try {
@@ -1548,30 +1540,30 @@ export function BotDetailDrawer({
                               setErrMsg(err instanceof Error ? err.message : String(err));
                             }
                           }}
-                          className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-primary/20"
-                          title="立即试跑一次（Dry Run）验证无误后再开启周期调度"
                         >
-                          <Play className="size-2.5" /> 试跑
-                        </button>
-                        <button
+                          <Play data-icon="inline-start" />
+                          试跑
+                        </Button>
+                        <Button
                           type="button"
+                          role="switch"
+                          size="xs"
+                          variant={sc.enabled ? 'success-subtle' : 'secondary'}
+                          aria-checked={sc.enabled}
                           onClick={() => handleToggleSchedule(sc)}
-                          className={cn(
-                            'rounded px-1.5 py-0.5 text-2xs font-medium',
-                            sc.enabled
-                              ? 'bg-emerald-500/15 text-emerald-500'
-                              : 'bg-muted text-muted-foreground',
-                          )}
                         >
                           {sc.enabled ? '已启用' : '已暂停'}
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={`删除 ${sc.name}`}
+                          title="删除"
                           onClick={() => handleDeleteSchedule(sc.schedule_id)}
-                          className="rounded p-1 text-muted-foreground hover:text-destructive"
                         >
-                          <Trash2 className="size-3" />
-                        </button>
+                          <Trash2 />
+                        </Button>
                       </div>
                     </div>
                     <p className="m-0 line-clamp-2 text-muted-foreground">{sc.prompt}</p>
@@ -1588,113 +1580,76 @@ export function BotDetailDrawer({
         )}
 
         {tab === 'integrations' && (
-          <div className="space-y-5">
-            <div className="flex items-start gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 text-2xs text-emerald-600 dark:text-emerald-400">
-              <Lock className="mt-0.5 size-3.5 shrink-0" />
-              <span>
-                所有 GitHub / Gitea Token 与 MCP 凭据经 AES-256-GCM 加密保存在控制面，
-                <strong>零明文进入云电脑或本地终端环境</strong>；SWE 提 PR 与写工具均强制走收件箱审批。
-              </span>
-            </div>
-
-            <BotDetailCatalogSection
-              bot={bot}
-              controller={controller}
-              feishuInfo={feishuInfo}
-              onReloadGrants={loadGrants}
-              onPrefillMcp={(n, u, tok) => {
-                setConnKind('mcp_http');
-                setConnName(n);
-                setConnUrl(u);
-                if (tok) setConnSecret(tok);
-              }}
-              onStatus={setStatusMsg}
-              onError={setErrMsg}
-            />
-
+          <div className="space-y-4">
+            {isFeishuConcierge(bot) && (
+              <FeishuConciergeSection controller={controller} onStatus={setStatusMsg} onError={setErrMsg} />
+            )}
+            {grants.some((g) => g.connection.slug === 'coder' && g.enabled) && (
+              <CoderWorkspacesSection bot={bot} controller={controller} onStatus={setStatusMsg} onError={setErrMsg} />
+            )}
             <section className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
-                  当前同事授权连接 ({grants.filter((g) => g.enabled).length}/{grants.length})
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="m-0 text-sm font-medium text-foreground">
+                  已授权的应用 ({grants.filter((g) => g.enabled).length}/{grants.length})
                 </h3>
-                <span className="text-2xs text-muted-foreground">按岗位最小授权</span>
+                <Button type="button" variant="link" size="xs" onClick={() => onOpenApps?.()}>
+                  连接更多应用
+                </Button>
               </div>
+              <p className="m-0 text-2xs text-muted-foreground">
+                这里只决定 {bot.name} 能用哪些已连接的应用；添加、重新连接和删除在左下角的「连接应用」里。
+              </p>
 
               {grants.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border p-3 text-center text-muted-foreground">
-                  尚未配置外部连接。在下方添加 GitHub / Gitea 或自定义 Streamable HTTP MCP 即可启用提 PR、PR 评审与外部工具。
+                  还没有连接任何应用。先在「连接应用」里连接，再回来授权给 {bot.name}。
                 </p>
               ) : (
                 <div className="space-y-2">
                   {grants.map((g) => {
                     const c = g.connection;
+                    const ok = c.status === 'ok';
                     const discovered = toolsByConn[c.connection_id];
                     return (
-                      <div
-                        key={c.connection_id}
-                        className="space-y-2 rounded-xl border border-border bg-background p-2.5"
-                      >
+                      <div key={c.connection_id} className="space-y-2 rounded-xl border border-border bg-background p-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 font-medium text-foreground">
+                              <i className={cn('size-2 shrink-0 rounded-full', ok ? 'bg-success' : 'bg-destructive')} aria-hidden />
                               <span className="truncate">{c.name}</span>
-                              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground">
-                                {c.kind}
-                              </span>
                             </div>
-                            <div className="truncate font-mono text-2xs text-muted-foreground">
-                              {c.endpoint_url}
-                              {c.secret_mask ? ` · 凭据 ${c.secret_mask}` : ''}
+                            <div className="truncate text-2xs text-muted-foreground">
+                              {ok ? (g.enabled ? '已授权' : '未授权') : '连接已失效，请在「连接应用」里重新连接'}
                             </div>
                           </div>
-
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleGrant(g)}
-                              className={cn(
-                                'rounded px-2 py-0.5 text-2xs font-medium',
-                                g.enabled
-                                  ? 'bg-emerald-500/15 text-emerald-500'
-                                  : 'bg-muted text-muted-foreground',
-                              )}
-                            >
-                              {g.enabled ? '已授权' : '未授权'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteConnection(c.connection_id, c.name)}
-                              className="rounded p-1 text-muted-foreground hover:text-destructive"
-                              title="删除连接"
-                            >
-                              <Trash2 className="size-3" />
-                            </button>
-                          </div>
+                          <Button
+                            type="button"
+                            role="switch"
+                            size="xs"
+                            variant={g.enabled ? 'success-subtle' : 'secondary'}
+                            aria-checked={g.enabled}
+                            aria-label={`${g.enabled ? '取消授权' : '授权'} ${c.name}`}
+                            disabled={!ok && !g.enabled}
+                            onClick={() => void handleToggleGrant(g)}
+                          >
+                            {g.enabled ? '已授权' : '授权'}
+                          </Button>
                         </div>
 
-                        {c.kind === 'mcp_http' && (
+                        {g.enabled && c.kind === 'mcp_http' && (
                           <div className="border-t border-border pt-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void handleLoadMcpTools(c.connection_id)}
-                              className="text-2xs text-primary hover:underline"
-                            >
-                              {discovered ? `刷新工具清单 (${discovered.length})` : '探测远端 MCP 工具清单'}
-                            </button>
+                            <Button type="button" variant="link" size="xs" onClick={() => void handleLoadMcpTools(c.connection_id)}>
+                              {discovered ? `刷新工具清单 (${discovered.length})` : '查看工具清单'}
+                            </Button>
                             {discovered && discovered.length > 0 && (
                               <div className="mt-1.5 space-y-1">
                                 {discovered.map((t) => (
-                                  <div
-                                    key={t.name}
-                                    className="flex items-center justify-between rounded bg-muted/40 px-2 py-1 text-2xs"
-                                  >
+                                  <div key={t.name} className="flex items-center justify-between rounded bg-muted/40 px-2 py-1 text-2xs">
                                     <span className="truncate font-mono text-foreground">{t.name}</span>
                                     <span
                                       className={cn(
                                         'shrink-0 rounded px-1.5 py-0.2',
-                                        t.read_only
-                                          ? 'bg-emerald-500/15 text-emerald-500'
-                                          : 'bg-warning-subtle text-warning-subtle-foreground',
+                                        t.read_only ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning',
                                       )}
                                     >
                                       {t.read_only ? '只读免审' : '写操作必审'}
@@ -1711,176 +1666,48 @@ export function BotDetailDrawer({
                 </div>
               )}
             </section>
-
-            <section className="space-y-2 border-t border-border pt-4">
-              <h3 className="m-0 text-xs font-semibold text-foreground">
-                新增代码托管或 Streamable HTTP MCP
-              </h3>
-              <form
-                onSubmit={handleCreateConnection}
-                className="space-y-2 rounded-xl border border-border bg-muted/20 p-3"
-              >
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    value={connKind}
-                    onChange={(e) => {
-                      const next = e.target.value as 'github' | 'gitea' | 'mcp_http';
-                      setConnKind(next);
-                      setErrMsg(null);
-                      setStatusMsg(null);
-                    }}
-                    className="rounded-md border border-border bg-background px-2 py-1 text-xs"
-                  >
-                    <option value="mcp_http">Streamable HTTP MCP</option>
-                    <option value="github">GitHub (PR / SWE)</option>
-                    <option value="gitea">Gitea (PR / SWE)</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={connName}
-                    onChange={(e) => setConnName(e.target.value)}
-                    placeholder={
-                      connKind === 'github'
-                        ? '显示名称（如 GitHub）'
-                        : connKind === 'gitea'
-                          ? '显示名称（如 Gitea）'
-                          : '显示名称（必填，如 My MCP）'
-                    }
-                    className="rounded-md border border-border bg-background px-2 py-1 text-xs"
-                  />
-                </div>
-
-                <input
-                  type="text"
-                  value={connUrl}
-                  onChange={(e) => setConnUrl(e.target.value)}
-                  placeholder={
-                    connKind === 'github'
-                      ? 'API 地址（如 https://api.github.com）'
-                      : connKind === 'gitea'
-                        ? 'Gitea 地址（如 https://git.your-org.com/api/v1）'
-                        : '远程 Streamable HTTP MCP 地址（必填）'
-                  }
-                  className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-                />
-
-                <input
-                  type="password"
-                  value={connSecret}
-                  onChange={(e) => setConnSecret(e.target.value)}
-                  placeholder={
-                    connKind === 'mcp_http'
-                      ? 'Bearer Token / API Key（需认证的 MCP 必填，无认证可留空）'
-                      : 'Personal Access Token（必填，加密入库）'
-                  }
-                  className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-                />
-
-                <div className="flex justify-end gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={connBusy}
-                    onClick={() => void handleTestConnection()}
-                  >
-                    测试连接
-                  </Button>
-                  <Button type="submit" size="sm" variant="default" disabled={connBusy}>
-                    <Plus className="mr-1 size-3.5" />
-                    {connBusy ? '连接校验中…' : '验证并保存授权'}
-                  </Button>
-                </div>
-              </form>
-            </section>
-
-            {/* M4: Feishu Private Entry & Interactive Card Sync */}
-            <section className="space-y-2 border-t border-border pt-4">
-              <div className="flex items-center justify-between">
-                <h3 className="m-0 text-xs font-semibold text-foreground">
-                  飞书私聊与审批卡片同步
-                </h3>
-                <span className="text-2xs text-muted-foreground">
-                  {feishuInfo?.bound_open_id ? '🟢 已绑定飞书账号' : '未绑定'}
-                </span>
-              </div>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!feishuAppId.trim()) return;
-                  setConnBusy(true);
-                  setErrMsg(null);
-                  try {
-                    const saved = await controller.callCloudRpc<FeishuStatusInfo>(
-                      'channel.feishu.configure',
-                      {
-                        app_id: feishuAppId.trim(),
-                        ...(feishuAppSecret.trim() ? { app_secret: feishuAppSecret.trim() } : {}),
-                      },
-                    );
-                    setFeishuInfo(saved);
-                    setFeishuAppSecret('');
-                    setStatusMsg('飞书自建应用配置已加密保存');
-                  } catch (err) {
-                    setErrMsg(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setConnBusy(false);
-                  }
-                }}
-                className="space-y-2 rounded-xl border border-border bg-muted/20 p-3"
-              >
-                <input
-                  type="text"
-                  value={feishuAppId}
-                  onChange={(e) => setFeishuAppId(e.target.value)}
-                  placeholder="飞书企业自建应用 App ID（cli_xxx）"
-                  className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-                />
-                <input
-                  type="password"
-                  value={feishuAppSecret}
-                  onChange={(e) => setFeishuAppSecret(e.target.value)}
-                  placeholder={
-                    feishuInfo?.secret_mask
-                      ? `App Secret 已存 (${feishuInfo.secret_mask})，留空保持不变`
-                      : '飞书应用 App Secret（加密入库）'
-                  }
-                  className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-                />
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={!feishuInfo?.app_id}
-                    onClick={async () => {
-                      try {
-                        const res = await controller.callCloudRpc<{ instruction: string }>(
-                          'channel.feishu.bind_code',
-                          {},
-                        );
-                        setFeishuBindInstruction(res.instruction);
-                      } catch (err) {
-                        setErrMsg(err instanceof Error ? err.message : String(err));
-                      }
-                    }}
-                  >
-                    生成一次性绑定码
-                  </Button>
-                  <Button type="submit" size="sm" variant="default" disabled={connBusy}>
-                    保存飞书配置
-                  </Button>
-                </div>
-                {feishuBindInstruction && (
-                  <div className="rounded-lg border border-primary/30 bg-primary/10 px-2.5 py-2 font-mono text-2xs text-foreground">
-                    {feishuBindInstruction}
-                  </div>
-                )}
-              </form>
-            </section>
           </div>
         )}
       </div>
     </aside>
+    <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <DialogContent className="max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
+        <DialogHeader className="pr-8">
+          <DialogTitle>编辑设定</DialogTitle>
+          <DialogDescription>告诉 {bot.name} 负责什么、怎么做事、产出什么。保存后立即生效。</DialogDescription>
+        </DialogHeader>
+        <form id="bot-settings-form" onSubmit={handleSaveSettings} className="min-h-0 space-y-3 overflow-y-auto pr-1 pb-1">
+          {errMsg && (
+            <Alert variant="destructive">
+              <AlertDescription className="[overflow-wrap:anywhere]">{errMsg}</AlertDescription>
+            </Alert>
+          )}
+          <Field>
+            <FieldLabel htmlFor="bd-instructions" className="sr-only">
+              岗位职责说明
+            </FieldLabel>
+            <textarea
+              id="bd-instructions"
+              autoFocus
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              rows={12}
+              placeholder="负责什么、怎么做事、产出什么"
+              className={cn(CONTROL, 'py-2 leading-relaxed')}
+            />
+            <FieldDescription className="text-xs">{instructions.trim().length} 字</FieldDescription>
+          </Field>
+        </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={saving} onClick={() => setSettingsOpen(false)}>
+            取消
+          </Button>
+          <Button type="submit" form="bot-settings-form" disabled={saving || instructions === (bot.instructions || '')}>
+            {saving ? '保存中…' : '保存'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

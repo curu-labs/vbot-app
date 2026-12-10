@@ -4,7 +4,7 @@
  * foot 完整行：+附件、/slash、模型切换、ctx 用量环、权限模式循环（点击或 Shift+Tab）。
  * @ mention 文件补全、provider 分组模型弹层、ctx 明细浮层属波二。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   getAttachmentId,
   isSupportedAttachmentFile,
@@ -71,7 +71,8 @@ const EMPTY_MENTION_ENTRIES: WorkspaceEntry[] = [];
 
 /** 工作区根路径与 ~/ 缩写统一走 pathUtils（宿主注入全局，延迟读取）。 */
 
-export function Composer() {
+/** footExtra：宿主在底栏（模型选择器左侧）注入的控件，例如桌面端的执行环境切换。 */
+export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
   const { t } = useI18n();
   const host = useUIHost();
   const [attachHint, setAttachHint] = useState<string | null>(null);
@@ -1099,6 +1100,7 @@ export function Composer() {
             )}
             <span id="cf-spacer" data-slot="composer-spacer" className="min-w-0 flex-1" />
             <TaskPop open={showTaskPop} onOpenChange={setShowTaskPop} />
+            {footExtra}
             <ModelPicker
               open={showModelPop}
               onOpenChange={setShowModelPop}

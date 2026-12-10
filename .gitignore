@@ -30,3 +30,5 @@ cloud/bin/
 *.out
 data/
 workspace/
+
+run.ps1

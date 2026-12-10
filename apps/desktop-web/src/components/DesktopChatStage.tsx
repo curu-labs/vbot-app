@@ -7,7 +7,7 @@
  *    剔除插件端冗余的侧滑历史 Drawer 与全屏遮罩 FileViewerPanel。
  * 3. 当右侧 Changes 审查抽屉已展开时，自动隐藏输入框上方重复的 PendingChangesBar。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Lock, ShieldAlert, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import {
   EmptyState,
@@ -54,6 +54,8 @@ export interface DesktopChatStageProps {
   onOpenPlatformSettings?: () => void;
   onStartOnboarding?: (botId: string) => Promise<void>;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
+  /** 输入框底栏的宿主控件（执行环境切换器）。 */
+  composerFootExtra?: ReactNode;
 }
 
 export function DesktopChatStage({
@@ -76,6 +78,7 @@ export function DesktopChatStage({
   onOpenPlatformSettings,
   onStartOnboarding,
   onExportSessionMarkdown,
+  composerFootExtra,
 }: DesktopChatStageProps) {
   const [secretPasteWarn, setSecretPasteWarn] = useState(false);
   const [compactStoppedMsg, setCompactStoppedMsg] = useState<string | null>(null);
@@ -302,7 +305,7 @@ export function DesktopChatStage({
           {/* 当右侧 Changes 抽屉未打开时才展示底部待审折叠条，避免双处重复 */}
           {activeInspectorTab !== 'changes' && <PendingChangesBar />}
           <CompactSuggestion />
-          <Composer />
+          <Composer footExtra={composerFootExtra} />
         </div>
       </div>
 

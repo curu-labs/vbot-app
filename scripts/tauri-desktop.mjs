@@ -110,6 +110,8 @@ function main() {
 
   try {
     if (!['build', 'start', 'dev'].includes(mode)) throw new Error('Expected build, start, or dev');
+    // dev：首次构建与后续 watch 都带上自动刷新标记，窗口才能在第一次改动时就刷新。
+    if (mode === 'dev') process.env.VBOT_LIVE_RELOAD = '1';
     runPnpm(['run', 'build']);
     if (mode === 'build') {
       runPnpm(['exec', 'tauri', 'build', '--features', 'tauri-shell,custom-protocol', '--no-bundle', ...args, '--', '--locked'], desktop);

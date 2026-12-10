@@ -10,9 +10,10 @@ import { subscribeHostMessages } from '@vbot/ui/hostMessageBus';
 import { useHostMessages } from '@vbot/ui/hooks/useHostMessages';
 import { UIHostProvider } from '@vbot/ui/context/UIHostContext';
 import { cn } from '@vbot/ui/lib/utils';
-import { useBotWorkspace } from './botClient.ts';
+import { useBotWorkspace, type AppConnectionItem } from './botClient.ts';
 import { BotCreatorModal } from './components/BotCreatorModal.tsx';
 import { BotDetailDrawer, type BotDetailTab } from './components/BotDetailDrawer.tsx';
+import { AppsModal } from './components/AppsModal.tsx';
 import { BotRosterSidebar } from './components/BotRosterSidebar.tsx';
 import { DesktopChatStage } from './components/DesktopChatStage';
 import { DesktopInspector, type InspectorTab } from './components/DesktopInspector';
@@ -20,6 +21,7 @@ import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
 import { PlatformSettingsModal, type PlatformSettingsTab } from './components/PlatformSettingsModal.tsx';
+import { RunnerSwitcher } from './components/RunnerSwitcher.tsx';
 import { useDesktopSidebar } from './useDesktopSidebar';
 
 function App() {
@@ -44,6 +46,10 @@ function App() {
   const [platformSettingsTab, setPlatformSettingsTab] = useState<PlatformSettingsTab>('byok');
   const [botDetailOpen, setBotDetailOpen] = useState(false);
   const [botDetailTab, setBotDetailTab] = useState<BotDetailTab>('settings');
+  const [appsOpen, setAppsOpen] = useState(false);
+  // 连接应用弹窗里有变动时加一，让打开着的同事详情重新拉取授权列表。
+  const [appsRev, setAppsRev] = useState(0);
+  const bumpAppsRev = useCallback(() => setAppsRev((n) => n + 1), []);
   const [takeoverState, setTakeoverState] = useState<{
     open: boolean;
     botId?: string;
@@ -76,10 +82,32 @@ function App() {
     wakeMachine,
     startBotOnboarding,
     handoffFork,
-    saveConnection,
-    loginWithSso,
   } = useBotWorkspace();
   const isDesktopHost = Boolean(cloudSnap.config.desktopMode);
+
+  // 左下角「连接应用」按钮上叠放的已连接应用；连接应用弹窗有变动（appsRev）时重新拉取。
+  const [connectedApps, setConnectedApps] = useState<Array<{ id: string; name: string; ok: boolean }>>([]);
+  const cloudConnected = cloudSnap.connectionStatus === 'connected';
+  useEffect(() => {
+    if (!cloudConnected) {
+      setConnectedApps([]);
+      return;
+    }
+    let cancelled = false;
+    controller
+      .callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {})
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res?.connections) ? res.connections : [];
+        setConnectedApps(list.map((c) => ({ id: c.connection_id, name: c.name, ok: c.status === 'ok' })));
+      })
+      .catch(() => {
+        // 拉取失败时保留旧列表，不影响主流程。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [controller, cloudConnected, appsRev]);
 
   // Host messages → store: shared message bus for transcript, streaming, approvals, and diffs.
   useHostMessages();
@@ -128,6 +156,9 @@ function App() {
           break;
         case 'openPendingInbox':
           setPendingInboxOpen(true);
+          break;
+        case 'openIntegrations':
+          setAppsOpen(true);
           break;
         case 'newWorktree':
           expandSidebar();
@@ -291,10 +322,8 @@ function App() {
           bots={bots}
           activeBot={activeBot}
           pendingCount={pendingItems.length}
-          machineInfo={machineInfo}
           connectionStatus={cloudSnap.connectionStatus}
-          serverUrl={cloudSnap.config.serverUrl}
-          authToken={cloudSnap.config.authToken}
+          connectedApps={connectedApps}
           authState={cloudSnap.auth}
           desktopMode={isDesktopHost}
           lastError={cloudSnap.lastError}
@@ -305,16 +334,11 @@ function App() {
           onOpenBotDetail={(botId) => handleOpenBotDetail(botId, 'settings')}
           onOpenNewBot={() => setCreatorOpen(true)}
           onOpenPendingInbox={() => setPendingInboxOpen(true)}
-          onWakeMachine={wakeMachine}
-          onSaveConnection={saveConnection}
-          onLoginWithSso={loginWithSso}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenLocalFolder={() =>
             postMessage({ type: 'executeCommand', command: 'desktop.selectWorkspace' })
           }
-          onShowEcosystem={() => {
-            handleOpenBotDetail(activeBot?.bot_id, 'integrations');
-          }}
+          onShowEcosystem={() => setAppsOpen(true)}
           onOpenPlatformSettings={() => {
             setPlatformSettingsTab('byok');
             setPlatformSettingsOpen(true);
@@ -374,6 +398,16 @@ function App() {
                 }}
                 onStartOnboarding={startBotOnboarding}
                 onExportSessionMarkdown={exportSessionMarkdown}
+                composerFootExtra={
+                  isDesktopHost ? (
+                    <RunnerSwitcher
+                      controller={controller}
+                      bot={activeBot}
+                      machineInfo={machineInfo}
+                      onUpdateBot={updateBot}
+                    />
+                  ) : null
+                }
               />
             </div>
 
@@ -439,6 +473,9 @@ function App() {
               initialTab={botDetailTab}
               controller={controller}
               machineInfo={machineInfo}
+              onWakeMachine={wakeMachine}
+              appsRev={appsRev}
+              onOpenApps={() => setAppsOpen(true)}
               canDelete={bots.length > 1}
               onClose={() => setBotDetailOpen(false)}
               onUpdateBot={updateBot}
@@ -540,6 +577,14 @@ function App() {
             setPlatformSettingsTab('account');
             setPlatformSettingsOpen(true);
           }}
+        />
+
+        <AppsModal
+          open={appsOpen}
+          controller={controller}
+          bot={activeBot}
+          onClose={() => setAppsOpen(false)}
+          onChanged={bumpAppsRev}
         />
 
         <PlatformSettingsModal

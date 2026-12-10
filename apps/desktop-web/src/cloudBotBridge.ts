@@ -706,10 +706,26 @@ function inferConfirmationType(toolName: string): ConfirmationType {
     case 'ExitPlanMode':
       return 'plan';
     case 'AskUserQuestion':
+    case 'ask_user': // bot-lite 的提问工具
       return 'user_question';
     default:
       return toolName.startsWith('mcp__') ? 'mcp' : 'dangerous';
   }
+}
+
+/** bot-lite ask_user 入参（questions[] 或顶层 question/options，multi）转成 UserQuestion[]。 */
+function askUserQuestions(args: Record<string, unknown>): UserQuestion[] {
+  const toOne = (raw: unknown): UserQuestion | null => {
+    const r = (raw ?? {}) as { question?: unknown; options?: unknown; multi?: unknown; multiSelect?: unknown };
+    if (typeof r.question !== 'string' || !r.question.trim()) return null;
+    return {
+      question: r.question,
+      options: Array.isArray(r.options) ? (r.options as string[]) : [],
+      multiSelect: r.multiSelect === true || r.multi === true,
+    } as UserQuestion;
+  };
+  const list = Array.isArray(args.questions) && args.questions.length > 0 ? args.questions : [args];
+  return list.map(toOne).filter((q): q is UserQuestion => q !== null);
 }
 
 function extractDiffTargetPath(unifiedDiff: string, fallbackPath?: string): string {
@@ -1171,8 +1187,10 @@ export class CloudBotBridgeController {
     }
 
     this.socket = ws;
+    let opened = false;
     ws.onopen = () => {
       if (this.socket !== ws) return;
+      opened = true;
       this.connectionStatus = 'connected';
       this.lastError = null;
       this.reconnectAttempts = 0;
@@ -1206,7 +1224,24 @@ export class CloudBotBridgeController {
         this.gappedSessions.add(sid);
       }
       this.rejectAllPendingRpc(new Error('WebSocket connection closed'));
-      this.scheduleReconnect();
+      if (opened || !this.fetchImpl || !this.config.authToken.trim()) {
+        this.scheduleReconnect();
+        return;
+      }
+      // 浏览器 WebSocket 拿不到 401，握手失败后用 HTTP 探测：令牌被拒就别再用它无限重试。
+      const generation = this.connectionGeneration;
+      void this.fetchImpl(wsUrl.replace(/^ws/i, 'http'))
+        .then((res) => res.status === 401, () => false)
+        .then((rejected) => {
+          if (generation !== this.connectionGeneration || this.disposed || this.socket) return;
+          if (!rejected) {
+            this.scheduleReconnect();
+            return;
+          }
+          this.connectionStatus = 'disconnected';
+          this.lastError = '登录已失效，请重新登录。';
+          this.notifyListeners();
+        });
     };
   }
 
@@ -3329,6 +3364,8 @@ export class CloudBotBridgeController {
               }
             : undefined;
 
+        const askQuestions = inferConfirmationType(toolName) === 'user_question' ? askUserQuestions(args) : [];
+
         this.sendRuntimeEvent({
           type: 'confirmation_request',
           sessionId,
@@ -3338,8 +3375,15 @@ export class CloudBotBridgeController {
             confirmationId: approvalId,
             confirmationType: inferConfirmationType(toolName),
             toolCallId: callId,
-            summary: reason,
+            summary: askQuestions[0]?.question ?? reason,
             details: {
+              ...(askQuestions.length > 0
+                ? {
+                    question: askQuestions[0].question,
+                    questionOptions: askQuestions[0].options,
+                    questions: askQuestions,
+                  }
+                : {}),
               command: cmd,
               filePath,
               planSummary,

@@ -3,14 +3,9 @@ import {
   BarChart3,
   Bell,
   Blocks,
-  Check,
-  Cloud,
-  Copy,
   Crown,
   FolderOpen,
   Inbox,
-  LogIn,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   PlugZap,
@@ -18,11 +13,22 @@ import {
   Search,
   Shield,
   SlidersHorizontal,
+  UserPlus,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
+import { Input } from '@vbot/ui/components/input';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@vbot/ui/components/dropdown-menu';
 import { cn } from '@vbot/ui/lib/utils';
+import { OPEN_CONNECTION_EVENT } from './DesktopBotStatusPill.tsx';
 import type { CloudBotSnapshot, ConnectionStatus } from '../cloudBotBridge.ts';
-import type { BotSummary, MachineStatusInfo } from '../botClient.ts';
+import type { BotSummary } from '../botClient.ts';
 
 export interface BotRosterSidebarProps {
   collapsed: boolean;
@@ -30,10 +36,9 @@ export interface BotRosterSidebarProps {
   bots: BotSummary[];
   activeBot: BotSummary | null;
   pendingCount: number;
-  machineInfo: MachineStatusInfo | null;
   connectionStatus: ConnectionStatus;
-  serverUrl: string;
-  authToken: string;
+  /** 已连接的外部应用，用于在「连接应用」按钮上叠放图标；status 非 ok 的显示红点。 */
+  connectedApps?: Array<{ id: string; name: string; ok: boolean }>;
   authState?: CloudBotSnapshot['auth'];
   desktopMode?: boolean;
   lastError: string | null;
@@ -42,9 +47,6 @@ export interface BotRosterSidebarProps {
   onOpenBotDetail: (botId: string) => void;
   onOpenNewBot: () => void;
   onOpenPendingInbox: () => void;
-  onWakeMachine: () => Promise<void>;
-  onSaveConnection: (serverUrl: string, authToken: string) => Promise<void>;
-  onLoginWithSso?: (serverUrl?: string) => Promise<void>;
   onOpenCommandPalette: () => void;
   onOpenLocalFolder: () => void;
   onShowEcosystem: () => void;
@@ -76,10 +78,8 @@ export function BotRosterSidebar({
   bots,
   activeBot,
   pendingCount,
-  machineInfo,
   connectionStatus,
-  serverUrl,
-  authToken,
+  connectedApps = [],
   authState,
   desktopMode = false,
   lastError,
@@ -88,9 +88,6 @@ export function BotRosterSidebar({
   onOpenBotDetail,
   onOpenNewBot,
   onOpenPendingInbox,
-  onWakeMachine,
-  onSaveConnection,
-  onLoginWithSso,
   onOpenCommandPalette,
   onOpenLocalFolder,
   onShowEcosystem,
@@ -101,25 +98,6 @@ export function BotRosterSidebar({
 }: BotRosterSidebarProps) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [connOpen, setConnOpen] = useState(false);
-  const defaultDraftToken = authToken || (authState?.authRequired === false ? 'local:local-user' : '');
-  const [draftUrl, setDraftUrl] = useState(serverUrl || 'http://127.0.0.1:8787');
-  const [draftToken, setDraftToken] = useState(defaultDraftToken);
-  const [authMode, setAuthMode] = useState<'local' | 'token'>('local');
-  const [localUsername, setLocalUsername] = useState('');
-  const [localPassword, setLocalPassword] = useState('');
-  const [connBusy, setConnBusy] = useState(false);
-  const [ssoBusy, setSsoBusy] = useState(false);
-  const [copiedToken, setCopiedToken] = useState(false);
-  const [wakeBusy, setWakeBusy] = useState(false);
-  const [connErr, setConnErr] = useState<string | null>(null);
-  const canLoginWithSso = Boolean(
-    onLoginWithSso && (authState?.ssoEnabled || authState?.devLoginEnabled),
-  );
-  const ssoButtonLabel = authState?.devLoginEnabled
-    ? '一键开发登录'
-    : `${authState?.providerName || 'SSO'} 登录`;
-
   const filteredBots = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return bots;
@@ -141,97 +119,16 @@ export function BotRosterSidebar({
   );
 
   const connected = connectionStatus === 'connected';
-  const machineStatus = machineInfo?.machine?.status;
-  const machineSleeping = connected && machineStatus === 'stopped';
-  const machineReady = connected && machineStatus === 'ready';
+  const userLabel = (authState?.displayName || authState?.userId || '').trim() || '我';
+  const userInitial = Array.from(userLabel)[0]?.toUpperCase() || '?';
 
-  const openConnPanel = () => {
-    setDraftUrl(serverUrl || 'http://127.0.0.1:8787');
-    setDraftToken(authToken || (authState?.authRequired === false ? 'local:local-user' : ''));
-    setConnErr(null);
-    setConnOpen((prev) => !prev);
-  };
-
-  const handleSsoLogin = async () => {
-    if (!onLoginWithSso) return;
-    setSsoBusy(true);
-    setConnErr(null);
-    try {
-      await onLoginWithSso(draftUrl.trim() || serverUrl);
-    } catch (err) {
-      setConnErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSsoBusy(false);
-    }
-  };
-
-  const handleCopyToken = async () => {
-    if (!authToken || typeof navigator === 'undefined' || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(authToken);
-      setCopiedToken(true);
-      setTimeout(() => setCopiedToken(false), 1800);
-    } catch {
-      // ignore clipboard restrictions
-    }
-  };
-
-  const handleSaveConn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedUrl = draftUrl.trim();
-    if (!trimmedUrl) {
-      setConnErr('请填写云端 bot-controld 地址');
-      return;
-    }
-    setConnBusy(true);
-    setConnErr(null);
-    try {
-      let nextToken = draftToken.trim();
-      if (authMode === 'local') {
-        if (!localUsername.trim() || !localPassword) {
-          setConnErr('请输入本地账号的用户名与密码');
-          setConnBusy(false);
-          return;
-        }
-        const httpOrigin = trimmedUrl
-          .replace(/^ws(s?):\/\//i, 'http$1://')
-          .replace(/\/+$/, '');
-        const resp = await fetch(`${httpOrigin}/auth/local/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: localUsername.trim(),
-            password: localPassword,
-          }),
-        });
-        const body = (await resp.json().catch(() => ({}))) as {
-          token?: string;
-          error?: string;
-        };
-        if (!resp.ok || !body.token) {
-          throw new Error(body.error || '用户名或密码错误');
-        }
-        nextToken = body.token;
-        setLocalPassword('');
-        setDraftToken(nextToken);
-      }
-      await onSaveConnection(trimmedUrl, nextToken);
-      setConnOpen(false);
-    } catch (err) {
-      setConnErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      setConnBusy(false);
-    }
-  };
-
-  const handleWake = async () => {
-    setWakeBusy(true);
-    try {
-      await onWakeMachine();
-    } finally {
-      setWakeBusy(false);
-    }
-  };
+  const openConnPanel = () => window.dispatchEvent(new Event(OPEN_CONNECTION_EVENT));
+  const appsBroken = connectedApps.some((a) => !a.ok);
+  const appsTitle = !connected
+    ? '连接云端后才能连接应用'
+    : connectedApps.length === 0
+      ? '连接 GitHub、飞书等外部应用，供同事按需授权'
+      : `已连接 ${connectedApps.length} 个应用${appsBroken ? '，有连接已失效' : ''}`;
 
   if (collapsed) {
     return (
@@ -319,32 +216,17 @@ export function BotRosterSidebar({
           )}
         </div>
 
-        <div className="flex flex-col items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              onToggleCollapse();
-              setConnOpen(true);
-            }}
-            className={cn(
-              'inline-flex size-8 items-center justify-center rounded-lg',
-              !connected
-                ? 'text-warning hover:bg-sidebar-accent'
-                : machineSleeping
-                  ? 'text-indigo-400 hover:bg-sidebar-accent'
-                  : 'text-emerald-500 hover:bg-sidebar-accent',
-            )}
-            title={
-              !connected
-                ? '云端未连接'
-                : machineSleeping
-                  ? '持久云电脑休眠中'
-                  : '持久云电脑就绪'
-            }
-          >
-            {machineSleeping ? <Moon className="size-4" /> : <Cloud className="size-4" />}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onShowEcosystem}
+          disabled={!connected}
+          className="relative inline-flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground disabled:opacity-50"
+          title={appsTitle}
+          aria-label="连接应用"
+        >
+          <Blocks className="size-4" />
+          {appsBroken && <i className="absolute top-1 right-1 size-2 rounded-full bg-destructive ring-2 ring-sidebar" aria-hidden />}
+        </button>
       </aside>
     );
   }
@@ -353,20 +235,58 @@ export function BotRosterSidebar({
     const selected = activeBot?.bot_id === bot.bot_id;
     const unread = isBotUnread(bot);
     const badge = getBotStatusBadge(bot, unread);
-    const subtitle = bot.preview?.trim() || bot.role || 'AI 同事';
+    const subtitle = bot.preview?.trim() || 'AI 同事';
 
+    const statusDot = (
+      <span
+        className={cn(
+          'absolute size-2.5 rounded-full ring-2 ring-sidebar',
+          badge.tone === 'running' && 'bg-emerald-500 animate-pulse',
+          badge.tone === 'unread' && 'bg-primary',
+        )}
+        title={badge.label}
+      />
+    );
+
+    // 首席：居中大头像（bot-lite 的 primary-tile）
+    if (featured) {
+      return (
+        <Button
+          key={bot.bot_id}
+          variant="ghost"
+          onClick={() => onSelectBot(bot.bot_id)}
+          title={bot.name}
+          className={cn(
+            'mx-auto my-1 h-auto w-24 flex-col gap-1.5 rounded-xl px-1 pt-2 pb-1.5',
+            selected && 'bg-sidebar-accent',
+          )}
+        >
+          <span className="relative flex size-14 items-center justify-center rounded-full bg-muted text-2xl">
+            {bot.avatar || '🤖'}
+            <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-amber-500 text-white ring-2 ring-sidebar">
+              <Crown className="size-2.5" />
+            </span>
+            {(badge.tone === 'running' || badge.tone === 'unread') && (
+              <span className="absolute top-0 right-0">{statusDot}</span>
+            )}
+          </span>
+          <span className="max-w-full truncate text-xs font-medium">{bot.name}</span>
+          {badge.tone === 'warning' && (
+            <span className="rounded-full bg-warning-subtle px-1.5 text-2xs font-medium text-warning-subtle-foreground">
+              {badge.label}
+            </span>
+          )}
+        </Button>
+      );
+    }
+
+    // 普通同事：头像 + 名称/副标题 + 右侧状态；悬停出现设定入口
     return (
       <div
         key={bot.bot_id}
         className={cn(
-          'group relative flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-colors',
-          featured
-            ? selected
-              ? 'border-primary/35 bg-sidebar-accent text-sidebar-accent-foreground shadow-2xs'
-              : 'border-sidebar-border/80 bg-card/60 hover:bg-sidebar-accent/70'
-            : selected
-              ? 'border-transparent bg-sidebar-accent text-sidebar-accent-foreground'
-              : 'border-transparent hover:bg-sidebar-accent/60',
+          'group relative flex min-h-13 items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors',
+          selected ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'hover:bg-sidebar-accent/60',
         )}
       >
         <button
@@ -374,45 +294,36 @@ export function BotRosterSidebar({
           onClick={() => onSelectBot(bot.bot_id)}
           className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
         >
-          <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/70 text-base">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-lg">
             {bot.avatar || '🤖'}
-            {bot.is_primary && (
-              <Crown className="absolute -top-1.5 -right-1.5 size-3 text-amber-500" />
-            )}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-medium text-foreground">{bot.name}</span>
-              {badge.tone === 'warning' && (
-                <span className="shrink-0 rounded-full bg-warning-subtle px-1.5 py-0.2 text-2xs font-medium text-warning-subtle-foreground">
-                  {badge.label}
-                </span>
-              )}
-              {badge.tone === 'running' && (
-                <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.2 text-2xs font-medium text-emerald-500">
-                  {badge.label}
-                </span>
-              )}
-              {badge.tone === 'unread' && (
-                <span className="size-2 shrink-0 rounded-full bg-primary" title="有新进展" />
-              )}
-            </div>
+            <span className="block truncate text-sm font-medium text-foreground">{bot.name}</span>
             <p className="m-0 truncate text-xs text-muted-foreground">{subtitle}</p>
           </div>
+          {badge.tone === 'warning' && (
+            <span className="shrink-0 rounded-full bg-warning-subtle px-1.5 py-0.5 text-2xs font-medium text-warning-subtle-foreground">
+              {badge.label}
+            </span>
+          )}
+          {badge.tone === 'running' && (
+            <span className="size-2 shrink-0 animate-pulse rounded-full bg-emerald-500" title={badge.label} />
+          )}
+          {badge.tone === 'unread' && <span className="size-2 shrink-0 rounded-full bg-primary" title="有新进展" />}
         </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          onClick={() => {
             onSelectBot(bot.bot_id);
             onOpenBotDetail(bot.bot_id);
           }}
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+          className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
           title="岗位设定、记忆与巡检"
           aria-label={`${bot.name} 设定`}
         >
-          <SlidersHorizontal className="size-3.5" />
-        </button>
+          <SlidersHorizontal />
+        </Button>
       </div>
     );
   };
@@ -423,59 +334,76 @@ export function BotRosterSidebar({
       data-testid="bot-roster-sidebar"
       className="flex h-full w-66 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground select-none"
     >
-      {/* Top Brand + Actions */}
-      <div className="flex h-13 shrink-0 items-center justify-between border-b border-sidebar-border px-3">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex size-6 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
-            V
-          </span>
-          <div className="leading-tight">
-            <div className="text-sm font-semibold text-foreground">VBot</div>
-            <div className="text-2xs text-muted-foreground">持久 AI 同事工作台</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setFilterOpen((v) => !v)}
-            className={cn(
-              'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground',
-              filterOpen && 'bg-sidebar-accent text-foreground',
-            )}
-            title="筛选同事"
-          >
-            <Search className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenNewBot}
+      {/* Top actions：参照 bot-lite，圆形「收起 / 搜索 / 新建」 */}
+      <div className="flex h-13 shrink-0 items-center gap-1.5 px-3">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="rounded-full"
+          onClick={onToggleCollapse}
+          title="收起侧栏 (⌘B)"
+          aria-label="收起侧栏"
+        >
+          <PanelLeftClose />
+        </Button>
+        <span className="flex-1" />
+        <Button
+          variant="secondary"
+          size="icon"
+          className={cn('rounded-full', filterOpen && 'bg-accent')}
+          onClick={() => {
+            setFilterOpen((v) => !v);
+            setQuery('');
+          }}
+          aria-pressed={filterOpen}
+          title="搜索同事"
+          aria-label="搜索同事"
+        >
+          <Search />
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
             disabled={!connected}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground disabled:opacity-40"
-            title={connected ? '添加 AI 同事' : '请先连接云端控制面'}
+            render={
+              <Button
+                variant="secondary"
+                size="icon"
+                className="rounded-full"
+                title={connected ? '新建' : '请先连接云端控制面'}
+                aria-label="新建"
+              />
+            }
           >
-            <Plus className="size-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-            title="收起侧栏 (⌘B)"
-          >
-            <PanelLeftClose className="size-3.5" />
-          </button>
-        </div>
+            <Plus />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-40 rounded-xl p-1">
+            <DropdownMenuItem onClick={onOpenNewBot}>
+              <UserPlus />
+              添加 AI 同事
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {filterOpen && (
-        <div className="border-b border-sidebar-border px-3 py-2">
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索同事姓名、职责或进展…"
-            className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            autoFocus
-          />
+        <div className="px-3 pb-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setFilterOpen(false);
+                  setQuery('');
+                }
+              }}
+              placeholder="搜索同事姓名、职责或进展…"
+              className="h-9 rounded-full bg-secondary pl-8 text-xs"
+              autoFocus
+            />
+          </div>
         </div>
       )}
 
@@ -526,21 +454,9 @@ export function BotRosterSidebar({
               </p>
             )}
             <div className="flex flex-col gap-1.5">
-              {canLoginWithSso && (
-                <Button
-                  size="sm"
-                  variant="default"
-                  className="w-full gap-1.5"
-                  disabled={ssoBusy}
-                  onClick={() => void handleSsoLogin()}
-                >
-                  <LogIn className="size-3.5" />
-                  <span>{ssoBusy ? '正在发起登录…' : ssoButtonLabel}</span>
-                </Button>
-              )}
               <Button
                 size="sm"
-                variant={canLoginWithSso ? 'outline' : 'default'}
+                variant="default"
                 className="w-full"
                 onClick={openConnPanel}
               >
@@ -550,27 +466,12 @@ export function BotRosterSidebar({
           </div>
         ) : (
           <>
-            {primaryBot && (
-              <section className="space-y-1">
-                <div className="px-1 text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  首席总助（Pinned）
-                </div>
-                {renderBotCard(primaryBot, true)}
-              </section>
-            )}
+            {primaryBot && renderBotCard(primaryBot, true)}
 
-            <section className="space-y-1">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  专职同事 ({specialistBots.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={onOpenNewBot}
-                  className="text-2xs text-primary hover:underline"
-                >
-                  + 添加同事
-                </button>
+            <section className="space-y-0.5">
+              <div className="flex items-center gap-1.5 px-2 text-xs font-semibold text-muted-foreground">
+                <span>专职同事</span>
+                <em className="ml-auto text-xs font-medium not-italic tabular-nums">{specialistBots.length}</em>
               </div>
               {specialistBots.length === 0 ? (
                 <button
@@ -582,7 +483,7 @@ export function BotRosterSidebar({
                   <span className="font-medium text-primary">从岗位模板一键添加 →</span>
                 </button>
               ) : (
-                <div className="space-y-1">
+                <div className="space-y-0.5">
                   {specialistBots.map((bot) => renderBotCard(bot, false))}
                 </div>
               )}
@@ -591,242 +492,86 @@ export function BotRosterSidebar({
         )}
       </div>
 
-      {/* Persistent Cloud Machine + Connection Footer */}
-      <div className="border-t border-sidebar-border bg-sidebar p-2.5 space-y-2">
-        {connOpen && (
-          <form
-            onSubmit={handleSaveConn}
-            className="space-y-2 rounded-xl border border-border bg-popover p-2.5 text-xs shadow-sm"
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-popover-foreground">云端控制面连接</span>
-              {authToken && (
-                <button
-                  type="button"
-                  onClick={() => void handleCopyToken()}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                  title="复制当前访问令牌供桌面或 CLI 使用"
-                >
-                  {copiedToken ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
-                  <span>{copiedToken ? '已复制' : '复制令牌'}</span>
-                </button>
-              )}
-            </div>
-            <input
-              type="text"
-              value={draftUrl}
-              onChange={(e) => setDraftUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8787"
-              className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
-            />
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-0.5 text-2xs">
-              <button
-                type="button"
-                onClick={() => setAuthMode('local')}
-                className={cn(
-                  'rounded py-1 font-medium transition-colors',
-                  authMode === 'local'
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                账号密码登录
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('token')}
-                className={cn(
-                  'rounded py-1 font-medium transition-colors',
-                  authMode === 'token'
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                令牌连接
-              </button>
-            </div>
-            {authMode === 'local' ? (
-              <div className="space-y-1.5">
-                <input
-                  type="text"
-                  value={localUsername}
-                  onChange={(e) => setLocalUsername(e.target.value)}
-                  placeholder="用户名（字母/数字/_.-）"
-                  autoComplete="username"
-                  className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-                />
-                <input
-                  type="password"
-                  value={localPassword}
-                  onChange={(e) => setLocalPassword(e.target.value)}
-                  placeholder="密码"
-                  autoComplete="current-password"
-                  className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-                />
-              </div>
-            ) : (
-              <input
-                type="password"
-                value={draftToken}
-                onChange={(e) => setDraftToken(e.target.value)}
-                placeholder={
-                  authState?.authRequired
-                    ? '粘贴 JWT 访问令牌，或使用下方 SSO 一键登录'
-                    : '访问令牌（无鉴权模式可填 local:local-user）'
-                }
-                autoComplete="off"
-                className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
+      {/* 左下角参照 bot-lite：头像 + 个人菜单；连接与云电脑状态在右上角 */}
+      <div className="flex shrink-0 items-center gap-2.5 border-t border-sidebar-border px-4 pt-2.5 pb-3.5">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="secondary"
+                size="icon"
+                className="size-9 shrink-0 rounded-full text-sm font-semibold"
+                title={userLabel}
+                aria-label="个人菜单"
               />
-            )}
-            {connErr && <div className="text-2xs text-destructive">{connErr}</div>}
-            <div className="flex items-center justify-between gap-1.5">
-              {canLoginWithSso ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={ssoBusy || connBusy}
-                  onClick={() => void handleSsoLogin()}
-                >
-                  {ssoBusy ? '登录中…' : ssoButtonLabel}
-                </Button>
-              ) : (
-                <span />
-              )}
-              <div className="flex items-center gap-1.5">
-                <Button type="button" size="sm" variant="ghost" onClick={() => setConnOpen(false)}>
-                  取消
-                </Button>
-                <Button type="submit" size="sm" variant="default" disabled={connBusy}>
-                  {connBusy ? '连接中…' : authMode === 'local' ? '登录并连接' : '保存并连接'}
-                </Button>
-              </div>
-            </div>
-          </form>
-        )}
-
-        <div className="flex items-center justify-between gap-1.5 rounded-xl border border-sidebar-border bg-background/60 px-2.5 py-2 text-xs">
-          <button
-            type="button"
-            onClick={openConnPanel}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-            title="点击配置云端控制面连接"
+            }
           >
-            {machineSleeping ? (
-              <Moon className="size-3.5 shrink-0 text-indigo-400" />
-            ) : (
-              <Cloud
-                className={cn(
-                  'size-3.5 shrink-0',
-                  !connected
-                    ? 'text-warning'
-                    : machineReady
-                      ? 'text-emerald-500'
-                      : 'text-muted-foreground',
-                )}
-              />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium text-foreground">
-                {!connected
-                  ? connectionStatus === 'connecting' || connectionStatus === 'reconnecting'
-                    ? '正在连接云端…'
-                    : '云端未连接'
-                  : machineSleeping
-                    ? '持久云电脑 · 已休眠'
-                    : machineReady
-                      ? '持久云电脑 · 运行中'
-                      : machineInfo?.pool_enabled
-                        ? '持久云电脑 · 按需就绪'
-                        : '云端已连接（本机 Runner）'}
-              </div>
-              <div className="truncate font-mono text-2xs text-muted-foreground">
-                {machineInfo?.machine?.workspace_dir || serverUrl || '点击配置连接'}
-              </div>
+            {userInitial}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="start" className="w-64 rounded-xl p-1">
+            <div className="flex items-baseline justify-between gap-2 px-2.5 pt-1.5 pb-2">
+              <span className="truncate text-sm font-semibold" title={userLabel}>{userLabel}</span>
+              <span className="shrink-0 text-2xs text-muted-foreground">{isAdmin ? '管理员' : '成员'}</span>
             </div>
-          </button>
-
-          {machineSleeping && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={wakeBusy}
-              onClick={handleWake}
-            >
-              {wakeBusy ? '唤醒…' : '唤醒'}
-            </Button>
-          )}
-        </div>
-
-        {/* Compact Local Workbench Utilities */}
-        <div className="flex items-center justify-between px-0.5 text-muted-foreground">
-          <div className="flex items-center gap-1">
-            {desktopMode && (
-              <button
-                type="button"
-                onClick={onOpenLocalFolder}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs hover:bg-sidebar-accent hover:text-foreground"
-                title="切换本机绑定的工作目录"
-              >
-                <FolderOpen className="size-3" />
-                <span>本机目录</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onShowEcosystem}
-              disabled={!connected}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs hover:bg-sidebar-accent hover:text-foreground disabled:opacity-40"
-              title="管理当前同事的外部应用连接与技能库"
-            >
-              <Blocks className="size-3" />
-              <span>应用/技能</span>
-            </button>
             {onOpenUsageSummary && (
-              <button
-                type="button"
-                onClick={onOpenUsageSummary}
-                disabled={!connected}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs hover:bg-sidebar-accent hover:text-foreground disabled:opacity-40"
-                title="查看所有同事的 Token 用量汇总与趋势"
-              >
-                <BarChart3 className="size-3" />
-                <span>用量</span>
-              </button>
+              <DropdownMenuItem disabled={!connected} onClick={onOpenUsageSummary} title="查看所有同事的 Token 用量汇总与趋势">
+                <BarChart3 />
+                用量
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            {desktopMode && (
+              <DropdownMenuItem onClick={onOpenLocalFolder} title="切换本机绑定的工作目录">
+                <FolderOpen />
+                本机目录
+              </DropdownMenuItem>
             )}
             {onOpenPlatformSettings && (
-              <button
-                type="button"
-                onClick={onOpenPlatformSettings}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs hover:bg-sidebar-accent hover:text-foreground"
-                title="自定义模型 (BYOK) 设置"
-              >
-                <SlidersHorizontal className="size-3" />
-                <span>{isAdmin ? '模型' : '模型设置'}</span>
-              </button>
+              <DropdownMenuItem onClick={onOpenPlatformSettings} title="自定义模型 (BYOK) 设置">
+                <SlidersHorizontal />
+                模型设置
+              </DropdownMenuItem>
             )}
             {isAdmin && onOpenAdminPanel && (
-              <button
-                type="button"
-                onClick={onOpenAdminPanel}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-primary hover:bg-sidebar-accent hover:text-primary"
-                title="打开平台管理后台（用户、应用、内置 Bot 与公共技能）"
-              >
-                <Shield className="size-3" />
-                <span>管理后台</span>
-              </button>
+              <DropdownMenuItem onClick={onOpenAdminPanel} title="打开平台管理后台（用户、应用、内置 Bot 与公共技能）">
+                <Shield />
+                管理后台
+              </DropdownMenuItem>
             )}
-          </div>
-          <button
-            type="button"
-            onClick={onOpenCommandPalette}
-            className="rounded-md px-1.5 py-1 font-mono text-2xs hover:bg-sidebar-accent hover:text-foreground"
-            title="全局命令面板 (⌘K)"
-          >
-            ⌘K
-          </button>
-        </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onOpenCommandPalette} title="全局命令面板">
+              <Search />
+              命令面板
+              <DropdownMenuShortcut>⌘K</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button
+          variant="outline"
+          className="h-9 min-w-0 flex-1 justify-start rounded-full px-3.5 text-xs font-medium"
+          disabled={!connected}
+          onClick={onShowEcosystem}
+          title={appsTitle}
+        >
+          <Blocks data-icon="inline-start" />
+          <span className="min-w-0 flex-1 truncate text-left">连接应用</span>
+          {connectedApps.length > 0 && (
+            <span className="flex shrink-0 items-center" aria-hidden>
+              {connectedApps.slice(0, 3).map((a, i) => (
+                <i
+                  key={a.id}
+                  className={cn(
+                    'relative flex size-5 items-center justify-center rounded-full bg-secondary text-2xs font-semibold not-italic text-secondary-foreground ring-2 ring-background',
+                    i > 0 && '-ml-1.5',
+                  )}
+                >
+                  {Array.from(a.name)[0]?.toUpperCase()}
+                  {!a.ok && <b className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-destructive ring-1 ring-background" />}
+                </i>
+              ))}
+            </span>
+          )}
+        </Button>
       </div>
     </aside>
   );

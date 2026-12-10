@@ -189,7 +189,7 @@ impl DesktopBotSupervisor {
         let guard = self.slot.read().unwrap();
         DesktopBotStatus {
             runner_id: guard.runner_id.clone(),
-            workspace_root: guard.workspace_root.display().to_string(),
+            workspace_root: workspace_ops::display_path(&guard.workspace_root),
             bot_enabled: self.bot_enabled.load(Ordering::Relaxed),
             connected_to_cloud: self.connected.load(Ordering::Relaxed),
             active_executions: guard.engine.active_count(),
@@ -665,7 +665,7 @@ pub fn handle_desktop_http_request(
             let guard = supervisor.workspace_guard();
             let note = DesktopFileNote {
                 id: format!("note_{}", now_ms()),
-                repo_root: guard.root().display().to_string(),
+                repo_root: workspace_ops::display_path(guard.root()),
                 path: req.path,
                 line_range: req.line_range,
                 kind: req.kind.unwrap_or_else(|| "comment".into()),
@@ -1788,7 +1788,7 @@ mod tests {
         let created = handle_desktop_http_request("POST", "/api/desktop/worktree/create", &valid, &sup, "http://127.0.0.1:1");
         assert_eq!(created.status_code, 200);
         let created: Value = serde_json::from_slice(&created.body).unwrap();
-        assert!(Path::new(created["path"].as_str().unwrap()).starts_with(b.path().canonicalize().unwrap()));
+        assert!(Path::new(created["path"].as_str().unwrap()).starts_with(workspace_ops::display_path(&b.path().canonicalize().unwrap())));
         assert_eq!(created["workspaceState"]["sessionWorktrees"]["session-b"]["path"], created["path"]);
     }
 

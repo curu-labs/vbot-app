@@ -19,7 +19,7 @@ import {
 
 export type UIHostType = 'vscode' | 'desktop';
 
-export type DesktopQuickAction = 'openProject' | 'newWorktree' | 'openChanges' | 'openTerminal';
+export type DesktopQuickAction = 'openProject' | 'newWorktree' | 'openChanges' | 'openTerminal' | 'openIntegrations';
 
 export interface UIHostCapabilities {
   /** 当前运行宿主类型 */
