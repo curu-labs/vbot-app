@@ -257,7 +257,7 @@ export function BotRosterSidebar({
           onClick={() => onSelectBot(bot.bot_id)}
           title={bot.name}
           className={cn(
-            'mx-auto my-1 h-auto w-24 flex-col gap-1.5 rounded-xl px-1 pt-2 pb-1.5',
+            'mx-auto my-1 flex h-auto w-24 flex-col gap-1.5 rounded-xl px-1 pt-2 pb-1.5',
             selected && 'bg-sidebar-accent',
           )}
         >

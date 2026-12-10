@@ -2,7 +2,7 @@
  * 会话标题与工作区上下文；文件、变更、终端统一从这里打开。
  * 面板承载位置由 Desktop Shell 决定，标题栏不持有会话或终端状态。
  */
-import { ArrowRightLeft, ArrowUp, ChevronRight, Crown, Diff, Download, Ellipsis, Folder, GitBranch, GitFork, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
+import { ArrowRightLeft, ArrowUp, ChevronRight, Crown, Diff, Download, Ellipsis, Folder, GitFork, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
 import { useMemo } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
 import { shallow } from '@vbot/ui/store/createStore';
@@ -95,8 +95,6 @@ export function DesktopStageHeader({
     shallow,
   );
 
-  const workspaceName = desktopWorkspaceState?.workspaceName || 'VBot';
-  const activeBranch = currentWorktree?.branch || desktopWorkspaceState?.gitBranch || null;
   const activeSessionTitle = useMemo(() => {
     if (!currentSessionId) return t('Common.NewChat');
     const found = historySessions.find((s) => s.id === currentSessionId);
@@ -128,7 +126,7 @@ export function DesktopStageHeader({
     <header
       data-slot="desktop-stage-header"
       data-testid="desktop-stage-header"
-      className="flex min-h-14 shrink-0 items-center justify-between gap-3 bg-background px-4 py-2.5 @max-[720px]/desktop-stage:gap-2 @max-[720px]/desktop-stage:px-2.5 @max-[420px]/desktop-stage:flex-wrap"
+      className="relative flex min-h-14 shrink-0 items-center justify-between gap-3 bg-background px-4 py-2.5 @max-[720px]/desktop-stage:gap-2 @max-[720px]/desktop-stage:px-2.5 @max-[420px]/desktop-stage:flex-wrap"
     >
       <div
         data-slot="desktop-stage-heading"
@@ -151,7 +149,11 @@ export function DesktopStageHeader({
           <Button
             variant="outline"
             data-slot="desktop-stage-title-block"
-            className={cn('h-9 max-w-full min-w-0 gap-2 rounded-full bg-card py-0 pr-2.5 pl-1.5', botDetailOpen && 'bg-accent')}
+            // 悬浮并水平居中于标题栏；窄屏退回文档流，避免压住左右按钮。
+            className={cn(
+              'absolute top-2.5 left-1/2 z-10 h-9 max-w-[38%] min-w-0 -translate-x-1/2 gap-2 rounded-full bg-card/90 py-0 pr-2.5 pl-1.5 shadow-md backdrop-blur-md @max-[720px]/desktop-stage:max-w-[45%] @max-[420px]/desktop-stage:static @max-[420px]/desktop-stage:max-w-full @max-[420px]/desktop-stage:translate-x-0',
+              botDetailOpen && 'bg-accent',
+            )}
             onClick={onToggleBotDetail}
             aria-pressed={botDetailOpen}
             title={`${activeBot.name} · ${activeSessionTitle}`}
@@ -175,40 +177,6 @@ export function DesktopStageHeader({
             {activeSessionTitle}
           </h1>
         )}
-        <div
-          data-slot="desktop-stage-context"
-          className="flex min-w-0 items-center gap-2.5 overflow-hidden text-xs leading-4 text-muted-foreground @max-[720px]/desktop-stage:hidden"
-        >
-          {activeBot?.role && <span className="truncate font-medium text-secondary-foreground">{activeBot.role}</span>}
-          <span
-            data-slot="desktop-stage-workspace"
-            className="inline-flex max-w-[45%] min-w-0 items-center gap-1 [&_svg]:size-[11px] [&_svg]:shrink-0"
-            title={desktopWorkspaceState?.workspaceRoot || workspaceName}
-          >
-            <Folder />
-            <span className="truncate">{workspaceName}</span>
-          </span>
-          {activeBranch && (
-            <span
-              data-slot="desktop-stage-branch"
-              data-worktree={currentWorktree ? 'true' : undefined}
-              className="inline-flex min-w-0 items-center gap-1 font-mono [&_svg]:size-[11px] [&_svg]:shrink-0"
-              title={
-                currentWorktree
-                  ? `${zh ? '独立 Worktree' : 'Isolated Worktree'}: ${currentWorktree.path}`
-                  : `${zh ? '分支' : 'Branch'}: ${activeBranch}`
-              }
-            >
-              <GitBranch />
-              <span className="truncate">{activeBranch}</span>
-              {currentWorktree && (
-                <span data-slot="desktop-stage-isolation" className="shrink-0 text-2xs text-primary">
-                  worktree
-                </span>
-              )}
-            </span>
-          )}
-        </div>
       </div>
 
       <div
