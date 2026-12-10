@@ -347,6 +347,10 @@ function App() {
             setPlatformSettingsTab('usage');
             setPlatformSettingsOpen(true);
           }}
+          onOpenAccountSettings={() => {
+            setPlatformSettingsTab('account');
+            setPlatformSettingsOpen(true);
+          }}
           isAdmin={isAdmin}
           onOpenAdminPanel={() => {
             setPlatformSettingsTab('admin');

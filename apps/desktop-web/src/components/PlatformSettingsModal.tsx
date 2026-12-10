@@ -14,6 +14,15 @@ import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
 
 export type PlatformSettingsTab = 'byok' | 'account' | 'usage' | 'admin';
 
+// 每个入口只打开自己的内容，不在弹窗里再切换。
+const TAB_TITLE: Record<PlatformSettingsTab, string> = {
+  byok: '模型设置',
+  account: '账号与连接',
+  usage: '用量',
+  admin: '管理后台',
+};
+const TAB_ICON = { byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
+
 interface PlatformSettingsModalProps {
   open: boolean;
   initialTab?: PlatformSettingsTab;
@@ -32,6 +41,7 @@ export function PlatformSettingsModal({
   onTemplatesChanged,
 }: PlatformSettingsModalProps) {
   const [tab, setTab] = useState<PlatformSettingsTab>(initialTab);
+  const TitleIcon = TAB_ICON[tab];
   const [providerKind, setProviderKind] = useState<'anthropic' | 'openai'>('anthropic');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -288,62 +298,10 @@ export function PlatformSettingsModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setTab('byok')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors',
-                tab === 'byok'
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Cpu className="size-3.5" />
-              自定义模型 (BYOK)
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('account')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors',
-                tab === 'account'
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <KeyRound className="size-3.5" />
-              账号与连接
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('usage')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors',
-                tab === 'usage'
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <BarChart3 className="size-3.5" />
-              用量汇总
-            </button>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setTab('admin')}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors',
-                  tab === 'admin'
-                    ? 'bg-primary/15 text-primary'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Shield className="size-3.5" />
-                平台管理 (Admin)
-              </button>
-            )}
-          </div>
+          <h2 className="m-0 flex items-center gap-2 text-sm font-semibold text-foreground">
+            <TitleIcon className="size-4 text-primary" />
+            {TAB_TITLE[tab]}
+          </h2>
           <button
             type="button"
             onClick={onClose}

@@ -6,6 +6,7 @@ import {
   Crown,
   FolderOpen,
   Inbox,
+  KeyRound,
   PanelLeftClose,
   PanelLeftOpen,
   PlugZap,
@@ -52,6 +53,7 @@ export interface BotRosterSidebarProps {
   onShowEcosystem: () => void;
   onOpenPlatformSettings?: () => void;
   onOpenUsageSummary?: () => void;
+  onOpenAccountSettings?: () => void;
   isAdmin?: boolean;
   onOpenAdminPanel?: () => void;
 }
@@ -93,6 +95,7 @@ export function BotRosterSidebar({
   onShowEcosystem,
   onOpenPlatformSettings,
   onOpenUsageSummary,
+  onOpenAccountSettings,
   isAdmin = false,
   onOpenAdminPanel,
 }: BotRosterSidebarProps) {
@@ -530,6 +533,12 @@ export function BotRosterSidebar({
               <DropdownMenuItem onClick={onOpenPlatformSettings} title="自定义模型 (BYOK) 设置">
                 <SlidersHorizontal />
                 模型设置
+              </DropdownMenuItem>
+            )}
+            {onOpenAccountSettings && (
+              <DropdownMenuItem onClick={onOpenAccountSettings} title="Cursor 账号连接与本地登录密码">
+                <KeyRound />
+                账号与连接
               </DropdownMenuItem>
             )}
             {isAdmin && onOpenAdminPanel && (
