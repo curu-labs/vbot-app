@@ -128,15 +128,18 @@ function SettingSelect<T extends string>({
   );
 }
 
-function SwitchControl({
+export function SwitchControl({
   checked,
   disabled,
   slot,
+  label,
   onToggle,
 }: {
   checked: boolean;
   disabled?: boolean;
   slot: string;
+  /** 无障碍名称；行内已有文字标签的调用方可以不传。 */
+  label?: string;
   onToggle: () => void;
 }) {
   return (
@@ -144,6 +147,7 @@ function SwitchControl({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       data-slot={slot}
       disabled={disabled}
       className={cn(

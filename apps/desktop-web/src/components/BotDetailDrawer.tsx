@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  ChevronRight,
   Copy,
   Crown,
   Download,
@@ -23,6 +24,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/compon
 import { Input } from '@vbot/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
 import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
+import { SwitchControl } from '@vbot/ui/components/MgmtPanel';
 import { useStore } from '@vbot/ui/store/useStore';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -89,6 +91,23 @@ const DRAWER_TABS: Array<{ id: BotDetailTab; label: string }> = [
 const CONTROL =
   'w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30';
 
+type ToolMode = 'allow' | 'ask' | 'deny';
+
+/**
+ * 三种权限各有固定颜色，对齐 bot-lite：绿 = 放行、琥珀 = 要问你、红 = 禁止。
+ * bar 是行左侧的状态条，on 是选中态的按钮底色，text 用于状态文字。
+ */
+const TOOL_MODES: Array<{ mode: ToolMode; label: string; bar: string; on: string; text: string }> = [
+  { mode: 'allow', label: '总是允许', bar: 'bg-success', on: 'bg-success text-success-foreground', text: 'text-success' },
+  { mode: 'ask', label: '每次询问', bar: 'bg-warning', on: 'bg-warning text-warning-foreground', text: 'text-warning' },
+  { mode: 'deny', label: '禁止', bar: 'bg-destructive', on: 'bg-destructive text-destructive-foreground', text: 'text-destructive' },
+];
+
+/** 与后端 EffectiveMcpToolMode 一致：没有覆盖项时，只读工具免审，写操作逐次询问。 */
+function defaultToolMode(readOnly: boolean): ToolMode {
+  return readOnly ? 'allow' : 'ask';
+}
+
 export function BotDetailDrawer({
   open,
   bot,
@@ -151,6 +170,9 @@ export function BotDetailDrawer({
   // M3: App Connections & Per-Bot Grants state
   const [grants, setGrants] = useState<BotGrantViewItem[]>([]);
   const [toolsByConn, setToolsByConn] = useState<Record<string, RemoteMcpToolItem[]>>({});
+  const [toolPermsFor, setToolPermsFor] = useState<string | null>(null);
+  // 工具权限弹窗里已展开描述的工具名；换应用或关闭弹窗时清空
+  const [openToolDescs, setOpenToolDescs] = useState<ReadonlySet<string>>(new Set());
 
   // M5 + M6: Deliverables, Per-Bot Token Budget, Upload, Preview & Share Code state
   const [deliverables, setDeliverables] = useState<BotDeliverable[]>([]);
@@ -541,6 +563,39 @@ export function BotDetailDrawer({
         ...prev,
         [connId]: Array.isArray(res?.tools) ? res.tools : [],
       }));
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  // 工具权限弹窗：连接 id → 打开；工具清单每次打开时刷新
+  const openToolPerms = (connId: string) => {
+    setToolPermsFor(connId);
+    setOpenToolDescs(new Set());
+    void handleLoadMcpTools(connId);
+  };
+
+  const toggleToolDesc = (name: string) =>
+    setOpenToolDescs((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(name)) next.add(name);
+      return next;
+    });
+
+  /** 把某个工具的权限写回授权；mode 为 null 表示恢复默认（删除覆盖项）。 */
+  const handleSetToolPerm = async (g: BotGrantViewItem, tool: string, mode: ToolMode | null) => {
+    setErrMsg(null);
+    const perms = { ...(g.tool_perms ?? {}) };
+    if (mode === null) delete perms[tool];
+    else perms[tool] = mode;
+    try {
+      await controller.callCloudRpc('bot.grants.save', {
+        bot_id: bot.bot_id,
+        connection_id: g.connection.connection_id,
+        enabled: g.enabled,
+        tool_perms: perms,
+      });
+      await loadGrants();
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
     }
@@ -1596,9 +1651,6 @@ export function BotDetailDrawer({
                   连接更多应用
                 </Button>
               </div>
-              <p className="m-0 text-2xs text-muted-foreground">
-                这里只决定 {bot.name} 能用哪些已连接的应用；添加、重新连接和删除在左下角的「连接应用」里。
-              </p>
 
               {grants.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border p-3 text-center text-muted-foreground">
@@ -1609,57 +1661,44 @@ export function BotDetailDrawer({
                   {grants.map((g) => {
                     const c = g.connection;
                     const ok = c.status === 'ok';
-                    const discovered = toolsByConn[c.connection_id];
+                    const canSetTools = c.kind === 'mcp_http';
                     return (
-                      <div key={c.connection_id} className="space-y-2 rounded-xl border border-border bg-background p-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 font-medium text-foreground">
-                              <i className={cn('size-2 shrink-0 rounded-full', ok ? 'bg-success' : 'bg-destructive')} aria-hidden />
-                              <span className="truncate">{c.name}</span>
-                            </div>
-                            <div className="truncate text-2xs text-muted-foreground">
-                              {ok ? (g.enabled ? '已授权' : '未授权') : '连接已失效，请在「连接应用」里重新连接'}
-                            </div>
-                          </div>
+                      <div
+                        key={c.connection_id}
+                        data-slot="bot-app-row"
+                        className="flex items-center gap-2.5 rounded-xl border border-border bg-background p-2.5"
+                      >
+                        <i
+                          className={cn('size-2.5 shrink-0 rounded-full', !ok ? 'bg-destructive' : g.enabled ? 'bg-success' : 'bg-muted-foreground/40')}
+                          aria-hidden
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium text-foreground">{c.name}</div>
+                          {/* 只在连接失效时给出文字：这是需要用户去处理的问题；正常状态由圆点颜色和开关表达 */}
+                          {!ok && (
+                            <div className="truncate text-xs text-destructive">连接已失效，请在「连接应用」里重新连接</div>
+                          )}
+                        </div>
+                        {canSetTools && (
                           <Button
                             type="button"
-                            role="switch"
+                            variant="ghost"
                             size="xs"
-                            variant={g.enabled ? 'success-subtle' : 'secondary'}
-                            aria-checked={g.enabled}
-                            aria-label={`${g.enabled ? '取消授权' : '授权'} ${c.name}`}
-                            disabled={!ok && !g.enabled}
-                            onClick={() => void handleToggleGrant(g)}
+                            disabled={!g.enabled}
+                            title={g.enabled ? undefined : '先授权这个应用'}
+                            onClick={() => openToolPerms(c.connection_id)}
                           >
-                            {g.enabled ? '已授权' : '授权'}
+                            <SlidersHorizontal data-icon="inline-start" />
+                            工具权限
                           </Button>
-                        </div>
-
-                        {g.enabled && c.kind === 'mcp_http' && (
-                          <div className="border-t border-border pt-1.5">
-                            <Button type="button" variant="link" size="xs" onClick={() => void handleLoadMcpTools(c.connection_id)}>
-                              {discovered ? `刷新工具清单 (${discovered.length})` : '查看工具清单'}
-                            </Button>
-                            {discovered && discovered.length > 0 && (
-                              <div className="mt-1.5 space-y-1">
-                                {discovered.map((t) => (
-                                  <div key={t.name} className="flex items-center justify-between rounded bg-muted/40 px-2 py-1 text-2xs">
-                                    <span className="truncate font-mono text-foreground">{t.name}</span>
-                                    <span
-                                      className={cn(
-                                        'shrink-0 rounded px-1.5 py-0.2',
-                                        t.read_only ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning',
-                                      )}
-                                    >
-                                      {t.read_only ? '只读免审' : '写操作必审'}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
                         )}
+                        <SwitchControl
+                          checked={g.enabled}
+                          disabled={!ok && !g.enabled}
+                          slot="bot-app-grant-switch"
+                          label={`${g.enabled ? '取消授权' : '授权'} ${c.name}`}
+                          onToggle={() => void handleToggleGrant(g)}
+                        />
                       </div>
                     );
                   })}
@@ -1670,6 +1709,131 @@ export function BotDetailDrawer({
         )}
       </div>
     </aside>
+    {(() => {
+      // 始终取最新的授权：每次改权限后 loadGrants 会刷新 grants，弹窗不保留副本
+      const permGrant = toolPermsFor ? grants.find((g) => g.connection.connection_id === toolPermsFor) : undefined;
+      const permTools = toolPermsFor ? toolsByConn[toolPermsFor] : undefined;
+      return (
+        <Dialog open={!!permGrant} onOpenChange={(o) => { if (!o) setToolPermsFor(null); }}>
+          {/* flex 列 + 固定最大高度：标题固定，只有列表滚动；工具很多时也不会撑出弹窗 */}
+          <DialogContent
+            data-slot="tool-perm-dialog"
+            className="flex max-h-[min(86dvh,44rem)] flex-col gap-3 overflow-hidden sm:max-w-2xl"
+          >
+            <DialogHeader className="shrink-0 pr-8">
+              <DialogTitle className="text-base">{permGrant?.connection.name} 的工具权限</DialogTitle>
+              {/* 弹窗标题只用于无障碍描述，不显示说明文字 */}
+              <DialogDescription className="sr-only">
+                设置 {bot.name} 调用每个工具时是直接执行、先询问，还是禁止。
+              </DialogDescription>
+            </DialogHeader>
+            {errMsg && (
+              <Alert variant="destructive" className="shrink-0">
+                <AlertDescription className="[overflow-wrap:anywhere]">{errMsg}</AlertDescription>
+              </Alert>
+            )}
+            {permTools && permTools.length > 0 && (
+              // 汇总：和列表里的颜色一一对应，先看总体再逐个调
+              <div data-slot="tool-perm-summary" className="flex shrink-0 items-center gap-4 text-sm">
+                {TOOL_MODES.map(({ mode, label, bar, text }) => {
+                  const n = permTools.filter(
+                    (t) => ((permGrant?.tool_perms?.[t.name] as ToolMode | undefined) ?? defaultToolMode(t.read_only)) === mode,
+                  ).length;
+                  return (
+                    <span key={mode} className="inline-flex items-center gap-1.5 text-muted-foreground">
+                      <i className={cn('size-2 rounded-full', bar)} aria-hidden />
+                      {label}
+                      <b className={cn('font-semibold tabular-nums', n > 0 ? text : 'text-muted-foreground')}>{n}</b>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            <div
+              data-slot="tool-perm-list"
+              className="-mx-1 min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain px-1"
+            >
+              {!permTools ? (
+                <p className="m-0 py-8 text-center text-sm text-muted-foreground">正在读取工具清单…</p>
+              ) : permTools.length === 0 ? (
+                <p className="m-0 rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                  这个应用没有提供可调用的工具。
+                </p>
+              ) : (
+                permTools.map((t) => {
+                  const fallback = defaultToolMode(t.read_only);
+                  const explicit = permGrant?.tool_perms?.[t.name] as ToolMode | undefined;
+                  const current = explicit ?? fallback;
+                  const currentMeta = TOOL_MODES.find((m) => m.mode === current)!;
+                  const descOpen = openToolDescs.has(t.name);
+                  const descId = `tool-desc-${toolPermsFor}-${t.name}`;
+                  return (
+                    <div
+                      key={t.name}
+                      data-slot="tool-perm-row"
+                      data-mode={current}
+                      className="relative overflow-hidden rounded-xl border border-border bg-background"
+                    >
+                      {/* 左侧状态条：不靠读文字也能扫出哪些放行、哪些要问、哪些禁止 */}
+                      <i className={cn('absolute inset-y-0 left-0 w-1', currentMeta.bar)} aria-hidden />
+                      <div className="flex items-center gap-3 py-2 pr-3 pl-4">
+                        {/* 整块信息区是按钮：点一下展开 / 收起完整描述 */}
+                        <button
+                          type="button"
+                          data-slot="tool-perm-info"
+                          aria-expanded={descOpen}
+                          aria-controls={descId}
+                          onClick={() => toggleToolDesc(t.name)}
+                          className="-my-1 -ml-1 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <ChevronRight
+                            aria-hidden
+                            className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', descOpen && 'rotate-90')}
+                          />
+                          <span className="min-w-0 truncate font-mono text-sm font-medium text-foreground">{t.name}</span>
+                          {/* 只读是常态，不标；只有会修改数据的才提示，列表更安静 */}
+                          {!t.read_only && (
+                            <span className="shrink-0 rounded bg-warning/10 px-1.5 text-xs text-warning">会修改数据</span>
+                          )}
+                        </button>
+                        <div role="radiogroup" aria-label={`${t.name} 的权限`} className="flex shrink-0 rounded-lg bg-muted p-0.5">
+                          {TOOL_MODES.map(({ mode, label, on }) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              role="radio"
+                              aria-checked={current === mode}
+                              data-mode={mode}
+                              // 选回默认值就删除覆盖项，之后默认策略变化时仍然跟随
+                              onClick={() => permGrant && void handleSetToolPerm(permGrant, t.name, mode === fallback ? null : mode)}
+                              className={cn(
+                                'cursor-pointer rounded-md border-0 px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                                current === mode ? on : 'bg-transparent text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {descOpen && (
+                        <div
+                          id={descId}
+                          data-slot="tool-perm-desc"
+                          className="border-t border-border/60 py-2 pr-4 pl-[2.375rem] text-sm leading-relaxed break-words whitespace-pre-wrap text-secondary-foreground"
+                        >
+                          {t.description?.trim() || <span className="text-muted-foreground">这个工具没有提供描述。</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      );
+    })()}
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
       <DialogContent className="max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
         <DialogHeader className="pr-8">
