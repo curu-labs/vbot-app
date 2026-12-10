@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BarChart3, Cpu, ExternalLink, KeyRound, Link2, RefreshCw, Shield, X } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
+import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
+import { Input } from '@vbot/ui/components/input';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
@@ -10,6 +12,7 @@ import type {
   UserLLMConfigInfo,
 } from '../botClient.ts';
 import { AdminConsoleSection } from './AdminConsoleSection.tsx';
+import { ModelPicker } from './ModelPicker.tsx';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
 
 export type PlatformSettingsTab = 'byok' | 'account' | 'usage' | 'admin';
@@ -247,7 +250,7 @@ export function PlatformSettingsModal({
           setDefaultModel(list[0]);
         }
       }
-      setMsg(`连通成功，探测到 ${list.length} 个可用模型`);
+      setMsg(`连接成功，获取到 ${list.length} 个模型`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -277,7 +280,7 @@ export function PlatformSettingsModal({
         enabled: Boolean(saved.enabled),
         ...(probedModels.length > 0 ? { models: probedModels } : {}),
       });
-      setMsg(saved.enabled ? '已保存并启用个人自定义模型（BYOK）' : '已保存自定义模型配置（当前未启用）');
+      onClose();
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : String(e2));
     } finally {
@@ -451,114 +454,149 @@ export function PlatformSettingsModal({
           )}
 
           {tab === 'byok' && (
-            <form onSubmit={(e) => void handleSaveByok(e)} className="space-y-3.5">
-              <p className="m-0 text-muted-foreground">
-                配置你的个人 Anthropic 或 OpenAI 兼容网关与密钥（AES-256-GCM 加密存储，开启后自动接管你名下所有 AI 同事的模型调用）。
-              </p>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block font-medium text-muted-foreground">协议类型</label>
-                  <select
-                    value={providerKind}
-                    onChange={(e) => setProviderKind(e.target.value as 'anthropic' | 'openai')}
-                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs"
-                  >
-                    <option value="anthropic">Anthropic Messages (/v1/messages)</option>
-                    <option value="openai">OpenAI Compatible (/v1/chat/completions)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block font-medium text-muted-foreground">Base URL（留空用官方默认）</label>
-                  <input
-                    type="text"
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder={
-                      providerKind === 'openai'
-                        ? 'https://api.openai.com'
-                        : 'https://api.anthropic.com'
-                    }
-                    className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block font-medium text-muted-foreground">
-                  API Key {keyMask ? `（已加密保存：${keyMask}，留空保持不变）` : ''}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="sk-..."
-                    className="flex-1 rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
-                  />
-                  <Button
+            <form onSubmit={(e) => void handleSaveByok(e)} className="space-y-5">
+              <div role="radiogroup" aria-label="模型来源" className="grid grid-cols-2 gap-2">
+                {[
+                  { on: false, title: '平台模型', desc: '使用平台提供的网关，无需配置' },
+                  { on: true, title: '自己的网关', desc: '用你的 API Key，接管所有 AI 同事' },
+                ].map(({ on, title, desc }) => (
+                  <button
+                    key={title}
                     type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => void handleProbeModels()}
+                    role="radio"
+                    aria-checked={enabled === on}
+                    onClick={() => setEnabled(on)}
+                    className={cn(
+                      'rounded-xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                      enabled === on
+                        ? 'border-primary bg-primary/8'
+                        : 'border-border bg-card hover:bg-muted/60',
+                    )}
                   >
-                    <RefreshCw className="mr-1 size-3.5" />
-                    探测模型列表
-                  </Button>
-                </div>
+                    <span className="block text-sm font-medium text-foreground">{title}</span>
+                    <span className="mt-0.5 block text-muted-foreground">{desc}</span>
+                  </button>
+                ))}
               </div>
 
-              <div>
-                <label className="mb-1 block font-medium text-muted-foreground">默认模型 ID</label>
-                <input
-                  type="text"
-                  value={defaultModel}
-                  onChange={(e) => setDefaultModel(e.target.value)}
-                  placeholder={
-                    enabled
-                      ? '你的网关提供的模型 ID'
-                      : `留空使用平台默认（${controller.getPlatformDefaultModel()}）`
-                  }
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
-                />
-                {!enabled && (
-                  <p className="mt-1 text-2xs text-muted-foreground">
-                    未启用自定义模型时，只能选平台网关提供的模型。
-                  </p>
-                )}
-                {modelChoices.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {modelChoices.slice(0, 12).map((m) => (
+              {enabled && (
+                <fieldset className="m-0 space-y-3 rounded-xl border border-border p-4">
+                  <legend className="px-1.5 text-xs font-medium text-foreground">网关连接</legend>
+                  <div role="radiogroup" aria-label="协议类型" className="flex gap-1 rounded-lg bg-muted p-0.5">
+                    {(
+                      [
+                        ['anthropic', 'Anthropic', '/v1/messages'],
+                        ['openai', 'OpenAI 兼容', '/v1/chat/completions'],
+                      ] as const
+                    ).map(([kind, name, path]) => (
                       <button
-                        key={m}
+                        key={kind}
                         type="button"
-                        onClick={() => setDefaultModel(m)}
+                        role="radio"
+                        aria-checked={providerKind === kind}
+                        onClick={() => setProviderKind(kind)}
+                        title={path}
                         className={cn(
-                          'rounded border px-2 py-0.5 font-mono text-2xs',
-                          defaultModel === m
-                            ? 'border-primary bg-primary/15 text-primary'
-                            : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                          'flex-1 rounded-md px-3 py-1.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                          providerKind === kind
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        {m}
+                        {name}
                       </button>
                     ))}
                   </div>
+
+                  <Field>
+                    <FieldLabel htmlFor="byok-base-url" className="text-xs">
+                      Base URL
+                    </FieldLabel>
+                    <Input
+                      id="byok-base-url"
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder={
+                        providerKind === 'openai' ? 'https://api.openai.com' : 'https://api.anthropic.com'
+                      }
+                      className="font-mono text-xs"
+                    />
+                    <FieldDescription className="text-2xs">留空使用官方地址。</FieldDescription>
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="byok-api-key" className="text-xs">
+                      API Key
+                    </FieldLabel>
+                    <div className="flex gap-2">
+                      <Input
+                        id="byok-api-key"
+                        type="password"
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        placeholder={keyMask ? `已保存 ${keyMask}` : 'sk-...'}
+                        autoComplete="off"
+                        className="font-mono text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => void handleProbeModels()}
+                        className="shrink-0"
+                      >
+                        <RefreshCw className={cn('mr-1 size-3.5', busy && 'animate-spin')} />
+                        获取模型
+                      </Button>
+                    </div>
+                    <FieldDescription className="text-2xs">
+                      {keyMask ? '留空则继续使用已保存的密钥。' : ''}密钥加密存储，仅你的账号可用。
+                    </FieldDescription>
+                  </Field>
+                </fieldset>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs font-medium text-foreground">默认模型</span>
+                  <span className="text-2xs text-muted-foreground">
+                    {modelChoices.length > 0 ? `${modelChoices.length} 个可选` : ''}
+                  </span>
+                </div>
+                {modelChoices.length > 0 ? (
+                  <ModelPicker
+                    models={modelChoices}
+                    value={defaultModel}
+                    onChange={setDefaultModel}
+                    emptyLabel={enabled ? undefined : `平台默认（${controller.getPlatformDefaultModel()}）`}
+                  />
+                ) : enabled ? (
+                  <>
+                    <Input
+                      aria-label="默认模型"
+                      value={defaultModel}
+                      onChange={(e) => setDefaultModel(e.target.value)}
+                      placeholder="输入网关提供的模型 ID"
+                      className="font-mono text-xs"
+                    />
+                    <p className="m-0 text-2xs text-muted-foreground">
+                      填好密钥后点「获取模型」，可以直接从列表里选。
+                    </p>
+                  </>
+                ) : (
+                  <p className="m-0 rounded-lg border border-dashed border-border px-3 py-3 text-muted-foreground">
+                    平台暂时没有可选模型，将使用平台默认。
+                  </p>
                 )}
               </div>
 
-              <div className="flex items-center justify-between border-t border-border pt-3">
-                <label className="flex items-center gap-2 font-medium text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={enabled}
-                    onChange={(e) => setEnabled(e.target.checked)}
-                  />
-                  启用自定义模型（覆盖平台默认网关）
-                </label>
+              <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
+                <span className="text-muted-foreground">
+                  {enabled ? '保存后，你的 AI 同事将改用自己的网关。' : '保存后，使用平台网关。'}
+                </span>
                 <Button type="submit" size="sm" disabled={busy}>
-                  保存配置
+                  保存设置
                 </Button>
               </div>
             </form>
