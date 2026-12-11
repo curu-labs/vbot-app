@@ -3,6 +3,7 @@ import type { ChatMessage } from '../types';
 import { useStore } from '../store/useStore';
 import { canRegenerateMessage } from '../store/slices/helpers';
 import { useI18n } from '../i18n/I18nProvider';
+import { useUIHost } from '../context/UIHostContext';
 import { MessageFooter } from './message';
 import { Button } from './button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from './dialog';
@@ -11,8 +12,10 @@ import { RotateCcw } from 'lucide-react';
 export function RegenerateMessageButton({ userMessage }: { userMessage: ChatMessage }) {
   const sessionId = useStore((state) => state.currentSessionId);
   const canRegenerate = useStore((state) => canRegenerateMessage(state, userMessage));
+  // 常驻会话（数字员工）不支持重新生成（回退改写历史）。
+  const { residentSession } = useUIHost();
   // 不可用时直接隐藏，避免长期展示一个禁用的图标。
-  if (!sessionId || !canRegenerate) return null;
+  if (!sessionId || !canRegenerate || residentSession) return null;
 
   return (
     <RegenerateMessageAction

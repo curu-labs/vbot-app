@@ -7,6 +7,8 @@ import {
   type CloudSandboxSummary,
 } from './cloudBotBridge.ts';
 import { getRustDesktopController } from './rustDesktopBridge.ts';
+import { C2ErrorCode, type ApprovalDecision, type PendingActionItem, type ReminderView, type TakeoverLeaseView } from './transport/c2.ts';
+import { rpcErrorCode } from './transport/socket.ts';
 
 export interface BotSummary {
   bot_id: string;
@@ -56,20 +58,22 @@ export interface CreateBotParams {
   role?: string;
   instructions?: string;
   model?: string;
-  runner_id?: string;
   tools_allowlist?: string[];
   require_rules?: string[];
   allow_rules?: string[];
   is_primary?: boolean;
 }
 
+/**
+ * Fields of `bot.update`. There is no `runner_id`: an employee's main computer is
+ * its persistent cloud computer (C2 §2.2 (3)); desktops are granted as devices.
+ */
 export interface UpdateBotParams {
   bot_id: string;
   name?: string;
   avatar?: string;
   instructions?: string;
   model?: string;
-  runner_id?: string;
   tools_allowlist?: string[];
   require_rules?: string[];
   allow_rules?: string[];
@@ -122,33 +126,11 @@ export interface BotSchedule {
   created_at_ms: number;
 }
 
-export interface BotWakeup {
-  wakeup_id: string;
-  bot_id: string;
-  session_id: string;
-  event_kind: 'timer' | 'process_exit';
-  target_id?: string;
-  note: string;
-  deadline_ms: number;
-  status: string;
-}
+/** A future reminder in the employee's inbox (`bot.schedules.list` → `reminders`). */
+export type BotReminder = ReminderView;
 
-export interface PendingInboxItem {
-  gate_id: string;
-  gate_kind: 'approval' | 'question' | string;
-  session_id: string;
-  turn_id: string;
-  bot_id?: string;
-  bot_name?: string;
-  bot_avatar?: string;
-  tool_call_id: string;
-  tool_name: string;
-  reason?: string;
-  tainted?: boolean;
-  arguments?: Record<string, unknown>;
-  outbound_request?: Record<string, unknown>;
-  created_at_ms: number;
-}
+/** An item of `pending.list`: an approval, a question or a desktop takeover. */
+export type PendingInboxItem = PendingActionItem;
 
 export interface BotDeliverable {
   deliverable_id: string;
@@ -214,14 +196,8 @@ export interface RemoteMcpToolItem {
   effective_mode: string;
 }
 
-export interface TakeoverLeaseInfo {
-  bot_id: string;
-  conn_id: string;
-  target_url?: string;
-  active: boolean;
-  taken_at_ms: number;
-  last_touch_ms: number;
-}
+/** A desktop takeover lease; takeover.acquire returns C2 TakeoverLeaseView. */
+export type TakeoverLeaseInfo = Omit<TakeoverLeaseView, 'lease_until_ms'> & { lease_until_ms?: number };
 
 export interface FeishuStatusInfo {
   app_id: string;
@@ -458,6 +434,21 @@ export function resolveActiveCloudController(): CloudBotBridgeController {
 
 const SEEN_SEQ_STORAGE_KEY = 'vbot.seenSeqByBot.v1';
 
+/** session.event kinds that change the roster, the pending inbox or the cloud computer. */
+const REFRESH_KINDS = new Set([
+  'approval_requested',
+  'approval_resolved',
+  'question_requested',
+  'question_answered',
+  'takeover_requested',
+  'takeover_resolved',
+  'turn_started',
+  'turn_completed',
+  'turn_cancelled',
+  'turn_failed',
+  'machine_woken',
+]);
+
 function loadSeenSeqMap(): Record<string, number> {
   if (typeof localStorage === 'undefined') return {};
   try {
@@ -519,6 +510,7 @@ export function useBotWorkspace() {
         ]);
         const nextBots = Array.isArray(botRes?.bots) ? botRes.bots : [];
         setBots(nextBots);
+        controller.setBotDirectory(nextBots);
         setPendingItems(Array.isArray(pendRes?.items) ? pendRes.items : []);
         setMachineInfo(machRes ?? null);
 
@@ -558,6 +550,21 @@ export function useBotWorkspace() {
       // ignore transient disconnect
     }
   }, [controller]);
+
+  // Pending actions and the cloud computer change with session events: refresh
+  // the roster / inbox / machine at once instead of waiting for the poll.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = controller.onSessionEvent((evt) => {
+      if (!REFRESH_KINDS.has(evt.kind)) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void refreshAll(false), 150);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [controller, refreshAll]);
 
   useEffect(() => {
     if (cloudSnap.connectionStatus !== 'connected') {
@@ -605,11 +612,10 @@ export function useBotWorkspace() {
   );
 
   const importBotSpec = useCallback(
-    async (rawJson: string, includeChats = true, runnerId?: string): Promise<BotSummary> => {
+    async (rawJson: string, includeChats = true): Promise<BotSummary> => {
       const created = await controller.callCloudRpc<BotSummary>('bot.spec.import', {
         raw_json: rawJson,
         include_chats: includeChats,
-        ...(runnerId ? { runner_id: runnerId } : {}),
       });
       await refreshAll(false);
       setSelectedBotId(created.bot_id);
@@ -620,11 +626,10 @@ export function useBotWorkspace() {
   );
 
   const importShareCode = useCallback(
-    async (code: string, runnerId?: string, includeChats = true): Promise<BotSummary> => {
+    async (code: string, includeChats = true): Promise<BotSummary> => {
       const created = await controller.callCloudRpc<BotSummary>('bot.share.import', {
         code,
         include_chats: includeChats,
-        ...(runnerId ? { runner_id: runnerId } : {}),
       });
       await refreshAll(false);
       setSelectedBotId(created.bot_id);
@@ -635,11 +640,8 @@ export function useBotWorkspace() {
   );
 
   const importGrokLink = useCallback(
-    async (link: string, runnerId?: string): Promise<BotSummary> => {
-      const created = await controller.callCloudRpc<BotSummary>('grok.import', {
-        link,
-        ...(runnerId ? { runner_id: runnerId } : {}),
-      });
+    async (link: string): Promise<BotSummary> => {
+      const created = await controller.callCloudRpc<BotSummary>('grok.import', { link });
       await refreshAll(false);
       setSelectedBotId(created.bot_id);
       await controller.openSession(created.session_id);
@@ -669,11 +671,7 @@ export function useBotWorkspace() {
   const updateBot = useCallback(
     async (input: UpdateBotParams): Promise<BotSummary> => {
       const updated = await controller.callCloudRpc<BotSummary>('bot.update', input as unknown as Record<string, unknown>);
-      controller.notifySessionModelChanged(updated.session_id, updated.model);
       await refreshAll(false);
-      if (input.runner_id !== undefined && controller.getSnapshot().activeSessionId === updated.session_id) {
-        await controller.openSession(updated.session_id);
-      }
       return updated;
     },
     [controller, refreshAll],
@@ -688,19 +686,28 @@ export function useBotWorkspace() {
     [controller, refreshAll, selectedBotId],
   );
 
+  /** `approval.respond` for an approval item; a takeover is completed only by `takeover.release`. */
   const respondApproval = useCallback(
     async (
       item: PendingInboxItem,
-      decision: 'allow_once' | 'allow_with_patch' | 'allow_session' | 'deny',
+      decision: ApprovalDecision,
       options?: { modifiedArguments?: Record<string, unknown>; feedback?: string },
     ) => {
-      await controller.callCloudRpc('approval.respond', {
-        session_id: item.session_id,
-        approval_id: item.gate_id,
-        decision,
-        ...(options?.feedback ? { feedback: options.feedback } : {}),
-        ...(options?.modifiedArguments ? { modified_arguments: options.modifiedArguments } : {}),
-      });
+      if (item.kind !== 'approval') throw new Error('只有审批类待办可以批准或拒绝。');
+      try {
+        await controller.callCloudRpc('approval.respond', {
+          action_id: item.action_id,
+          decision,
+          ...(options?.feedback ? { feedback: options.feedback } : {}),
+          ...(options?.modifiedArguments ? { modified_arguments: options.modifiedArguments } : {}),
+        });
+      } catch (err) {
+        if (rpcErrorCode(err) === C2ErrorCode.Conflict) {
+          await refreshAll(false);
+          throw new Error('该待办已在其他入口处理。');
+        }
+        throw err;
+      }
       await refreshAll(false);
     },
     [controller, refreshAll],
@@ -721,25 +728,6 @@ export function useBotWorkspace() {
       await refreshAll(false);
     },
     [bots, controller, refreshAll],
-  );
-
-  const handoffFork = useCallback(
-    async (fromBotId: string, toBotId: string, note?: string) => {
-      const res = await controller.callCloudRpc<{
-        to_bot_id: string;
-        session_id: string;
-        turn_id: string;
-      }>('bot.handoff_fork', {
-        from_bot_id: fromBotId,
-        to_bot_id: toBotId,
-        note: note ?? '',
-      });
-      await refreshAll(false);
-      setSelectedBotId(res.to_bot_id);
-      await controller.openSession(res.session_id);
-      return res;
-    },
-    [controller, refreshAll],
   );
 
   const saveConnection = useCallback(
@@ -806,7 +794,6 @@ export function useBotWorkspace() {
     respondApproval,
     wakeMachine,
     startBotOnboarding,
-    handoffFork,
     saveConnection,
     loginWithSso,
   };

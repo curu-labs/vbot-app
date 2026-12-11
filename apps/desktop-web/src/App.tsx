@@ -21,7 +21,6 @@ import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
 import { PlatformSettingsModal, type PlatformSettingsTab } from './components/PlatformSettingsModal.tsx';
-import { RunnerSwitcher } from './components/RunnerSwitcher.tsx';
 import { useDesktopSidebar } from './useDesktopSidebar';
 
 function App() {
@@ -81,7 +80,6 @@ function App() {
     respondApproval,
     wakeMachine,
     startBotOnboarding,
-    handoffFork,
   } = useBotWorkspace();
   const isDesktopHost = Boolean(cloudSnap.config.desktopMode);
 
@@ -308,6 +306,7 @@ function App() {
   return (
     <UIHostProvider
       hostType="desktop"
+      residentSession
       canRunShellInTerminal={isDesktopHost}
       onQuickAction={executeDesktopAction}
       onRunInTerminal={handleRunInTerminal}
@@ -388,11 +387,6 @@ function App() {
                 onOpenTakeover={() =>
                   setTakeoverState({ open: true, botId: activeBot?.bot_id, autoAcquire: false })
                 }
-                onHandoffToBot={(toBotId) => {
-                  if (activeBot) {
-                    void handoffFork(activeBot.bot_id, toBotId);
-                  }
-                }}
                 pendingCount={pendingItems.length}
                 onOpenPendingInbox={() => setPendingInboxOpen(true)}
                 desktopMode={isDesktopHost}
@@ -402,15 +396,10 @@ function App() {
                 }}
                 onStartOnboarding={startBotOnboarding}
                 onExportSessionMarkdown={exportSessionMarkdown}
-                composerFootExtra={
-                  isDesktopHost ? (
-                    <RunnerSwitcher
-                      controller={controller}
-                      bot={activeBot}
-                      machineInfo={machineInfo}
-                      onUpdateBot={updateBot}
-                    />
-                  ) : null
+                activityText={activeBot ? cloudSnap.activityBySession[activeBot.session_id] ?? null : null}
+                takeovers={activeBot ? cloudSnap.takeoversBySession[activeBot.session_id] : undefined}
+                onOpenTakeoverCard={(card) =>
+                  setTakeoverState({ open: true, botId: card.botId, targetUrl: card.url, autoAcquire: true })
                 }
               />
             </div>
@@ -568,7 +557,6 @@ function App() {
         <BotCreatorModal
           open={creatorOpen}
           templates={templates}
-          machineInfo={machineInfo}
           controller={controller}
           onClose={() => setCreatorOpen(false)}
           onRefreshTemplates={refreshTemplates}

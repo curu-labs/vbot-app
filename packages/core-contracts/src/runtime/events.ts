@@ -97,13 +97,24 @@ export interface QuestionOption {
   value?: string;
   description?: string;
   preview?: string;
+  /** Marked as the suggested choice by the asker. */
+  recommended?: boolean;
 }
+
+/** Explicit answer widget of a question (VBot C2 `QuestionSpec.input_type`). */
+export type QuestionInputType = 'single_select' | 'multi_select' | 'text' | 'date' | 'datetime';
 
 export interface UserQuestion {
   question: string;
   header?: string;
   options?: Array<string | QuestionOption>;
   multiSelect?: boolean;
+  /** Stable answer key; answers are keyed by it when present. */
+  id?: string;
+  /** Answer widget; when absent the card infers it from the options. */
+  inputType?: QuestionInputType;
+  required?: boolean;
+  placeholder?: string;
 }
 
 export interface PermissionRequestEvent extends BaseEvent {
@@ -277,6 +288,38 @@ export interface TaskListEvent extends BaseEvent {
   type: 'task_list';
   tasks: Array<{ id: string; title: string; status: string; activeForm?: string; children?: unknown[] }>;
   currentTaskId?: string;
+}
+
+/**
+ * A chat bubble identified by id: added when absent, otherwise replaced and
+ * completed (a streamed draft is finalized under the same id).
+ */
+export interface ChatMessageEvent extends BaseEvent {
+  type: 'chat_message';
+  message: {
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    timestamp?: string;
+  };
+}
+
+/**
+ * Streamed text of the assistant bubble `messageId`, created on first delta.
+ * `replace` sets the whole draft (a snapshot after reconnecting) instead of
+ * appending to it.
+ */
+export interface ChatMessageDeltaEvent extends BaseEvent {
+  type: 'chat_message_delta';
+  messageId: string;
+  text: string;
+  replace?: boolean;
+}
+
+/** Drops the unfinished draft bubble `messageId`: its message never came. */
+export interface ChatMessageDiscardEvent extends BaseEvent {
+  type: 'chat_message_discard';
+  messageId: string;
 }
 
 /** A Brief/SendUserMessage delivery — surfaced as assistant text in the UI. */
@@ -601,6 +644,9 @@ export type RuntimeEvent =
   | McpCallEvent
   | TaskListEvent
   | UserMessageEvent
+  | ChatMessageEvent
+  | ChatMessageDeltaEvent
+  | ChatMessageDiscardEvent
   | SubagentRunEvent
   | BackgroundShellTaskEvent
   | QueuedMessageDeliveredEvent

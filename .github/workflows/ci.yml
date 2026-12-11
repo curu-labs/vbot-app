@@ -25,6 +25,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
+      # The C2 golden test reads the contract's vectors from vbot-controld (the
+      # single source of the client API). A private repo needs a read token in
+      # the VBOT_CONTROLD_TOKEN secret; the job token covers a public one.
+      - name: Check out the C2 contract (vbot-controld)
+        uses: actions/checkout@v4
+        with:
+          repository: curu-labs/vbot-controld
+          ref: feat/digital-employee-runtime
+          path: _deps/vbot-controld
+          token: ${{ secrets.VBOT_CONTROLD_TOKEN || github.token }}
+          sparse-checkout: api
+      - name: Unit tests (C2 golden vectors, chat model)
+        run: pnpm test
+        env:
+          VBOT_C2_GOLDEN: ${{ github.workspace }}/_deps/vbot-controld/api/golden_vectors.json
+      - name: Unit tests (@vbot/ui question utils)
+        run: node --test packages/ui/src/utils/questionUtils.test.ts
 
   rust:
     name: Rust Desktop Host (embedded runner from agent-core)

@@ -8,16 +8,25 @@
  *   问题文本
  *   1. 选项…  n+1. 其他（展开自定义输入）
  *   提示行：数字键选择 · Tab/←→ 切换 · Esc 跳过
- * 单问题且单选时隐藏提交页与箭头，选中即提交（CLI 的 hideSubmitTab 行为）。
+ * 只有一道题（多选除外）时隐藏提交页与箭头，选中 / 填好即提交（CLI 的 hideSubmitTab 行为）。
  *
- * 答案以 { 问题: 答案 } JSON 经 store.answerQuestion 回传；跳过回传空串。
+ * 题型取自题目显式的 inputType（C2 QuestionSpec.input_type），不再按题干猜测。
+ * 答案以 { 题目 id: 答案 } JSON 经 store.answerQuestion 回传（单选=选项 value，
+ * 多选=value 的 JSON 数组串，日期=YYYY-MM-DD，日期时间=YYYY-MM-DDTHH:mm）；跳过回传空串。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PendingApproval } from '../types';
 import { useStore } from '../store/useStore';
 import { useI18n } from '../i18n/I18nProvider';
 import { cn } from '../lib/utils';
-import { isIsoDate, normalizeQuestionSource, type NormalizedQuestion } from '../utils/questionUtils';
+import {
+  displayQuestionAnswer,
+  encodeQuestionAnswer,
+  joinIsoDateTime,
+  normalizeQuestionSource,
+  splitIsoDateTime,
+  type NormalizedQuestion,
+} from '../utils/questionUtils';
 import { DatePicker } from './DatePicker';
 import {
   ArrowUp,
@@ -54,34 +63,33 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
   const [customOpen, setCustomOpen] = useState<Record<number, boolean>>({});
   const customRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // 单问题 + 单选：无需复核页，选中即提交（cli hideSubmitTab）。
-  const hideSubmitTab = questions.length === 1 && !questions[0]?.multiSelect;
+  // 单问题（多选除外）：无需复核页，选中 / 填好即提交（cli hideSubmitTab）。
+  const hideSubmitTab = questions.length === 1 && questions[0]?.inputType !== 'multi_select';
   const maxIndex = hideSubmitTab ? Math.max(questions.length - 1, 0) : questions.length;
   const inSubmitView = !hideSubmitTab && index === questions.length;
   const current: NormalizedQuestion | undefined = inSubmitView ? undefined : questions[index];
 
+  /** 编码后的答案（见 encodeQuestionAnswer）；日期类的半截输入视为未填，不会回传给 Agent。 */
   const valueFor = useCallback((i: number): string => {
     const question = questions[i];
     if (!question) return '';
-    const raw = (customText[i] ?? '').trim();
-    // 日期题的自定义值只认合法的 YYYY-MM-DD，其余视为未填，避免把半截输入回传给 Agent。
-    const custom = question.inputType === 'date' && !isIsoDate(raw) ? '' : raw;
-    if (question.options.length === 0) return custom;
-    const labels = (picked[i] ?? []).filter((value) => value !== OTHER);
-    const parts = custom ? [...labels, custom] : labels;
-    return parts.join(', ');
-  }, [customText, picked, questions]);
+    // 「其他」只对未声明题型的旧题开放；选择题的自由输入只在展开「其他」时生效。
+    const custom = question.allowOther && !customOpen[i] && question.options.length > 0 ? '' : customText[i] ?? '';
+    return encodeQuestionAnswer(question, (picked[i] ?? []).filter((value) => value !== OTHER), custom);
+  }, [customOpen, customText, picked, questions]);
 
   const answers = useMemo(() => {
     const result: Record<string, string> = {};
     for (const [i, question] of questions.entries()) {
       const value = valueFor(i);
-      if (value) result[question.question] = value;
+      if (value) result[question.key] = value;
     }
     return result;
   }, [questions, valueFor]);
 
-  const allAnswered = questions.length > 0 && questions.every((_, i) => valueFor(i).length > 0);
+  // 有必答题时只要求必答题已答；否则沿用「全部作答」。
+  const hasRequired = questions.some((q) => q.required);
+  const allAnswered = questions.length > 0 && questions.every((q, i) => (hasRequired && !q.required) || valueFor(i).length > 0);
 
   const submit = useCallback((override?: Record<string, string>) => {
     const payload = override ?? answers;
@@ -101,7 +109,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
   const commit = useCallback((i: number, value: string) => {
     if (hideSubmitTab) {
       const question = questions[i];
-      if (question) submit({ ...answers, [question.question]: value });
+      if (question) submit({ ...answers, [question.key]: value });
       return;
     }
     advance();
@@ -109,7 +117,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
 
   const selectOption = useCallback((optionIndex: number) => {
     if (!current) return;
-    const isOther = optionIndex === current.options.length;
+    const isOther = current.allowOther && optionIndex === current.options.length;
     if (isOther) {
       setCustomOpen((prev) => ({ ...prev, [index]: true }));
       // 展开后聚焦，用户可以直接打字。
@@ -132,11 +140,11 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
       return;
     }
     setPicked((prev) => ({ ...prev, [index]: [option.value] }));
-    // 日期题单选：选预设选项与选具体日期互斥，选了选项就清掉之前点的日期。
-    if (current.inputType) setCustomText((prev) => ({ ...prev, [index]: '' }));
-    const custom = current.inputType ? '' : (customText[index] ?? '').trim();
-    commit(index, custom ? `${option.value}, ${custom}` : option.value);
-  }, [commit, current, customText, index]);
+    // 单选：预设选项与自由输入 / 具体日期互斥，选了选项就清掉它们。
+    setCustomText((prev) => ({ ...prev, [index]: '' }));
+    setCustomOpen((prev) => ({ ...prev, [index]: false }));
+    commit(index, option.value);
+  }, [commit, current, index]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -180,11 +188,11 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
         setIndex((prev) => Math.max(prev - 1, 0));
         return;
       }
-      // 日期题没有「其他」行，数字键只对应预设选项。
+      // 只有未声明题型的旧题有「其他」行，数字键其余只对应预设选项。
       if (!current) return;
       const n = parseInt(e.key, 10);
       // n === options.length + 1 是「其他」（自定义输入）。
-      const choiceCount = current.options.length + (current.inputType ? 0 : 1);
+      const choiceCount = current.options.length + (current.allowOther ? 1 : 0);
       if (n >= 1 && n <= choiceCount) {
         e.preventDefault();
         selectOption(n - 1);
@@ -196,7 +204,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
 
   if (questions.length === 0) return null;
 
-  const hint = current?.inputType === 'date'
+  const hint = current?.inputType === 'date' || current?.inputType === 'datetime'
     ? t('V2.PermCard.QuestionHintDate')
     : hideSubmitTab
       ? t('V2.PermCard.QuestionHintSingle')
@@ -326,21 +334,19 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                 <span data-slot="question-mode">
                   {current.inputType === 'date'
                     ? t('Agent.QuestionDate')
-                    : current.multiSelect ? t('Agent.QuestionMultiSelect') : t('Agent.QuestionSingleSelect')}
+                    : current.inputType === 'datetime'
+                      ? t('Agent.QuestionDateTime')
+                      : current.inputType === 'text'
+                        ? t('Agent.QuestionFreeText')
+                        : current.multiSelect ? t('Agent.QuestionMultiSelect') : t('Agent.QuestionSingleSelect')}
                 </span>
+                {current.required && (
+                  <span data-slot="question-required" className="ml-1 text-warning">{t('Agent.QuestionRequired')}</span>
+                )}
               </span>
             </div>
 
-            {current.inputType === 'date' && current.options.length === 0 && (
-              <DatePicker
-                className="mt-1"
-                aria-label={current.question}
-                value={customText[index] ?? ''}
-                onChange={(value) => setCustomText((prev) => ({ ...prev, [index]: value }))}
-              />
-            )}
-
-            {(current.inputType !== 'date' || current.options.length > 0) && (<>
+            {current.options.length > 0 && (
             <div
               data-slot="question-opts"
               className="flex flex-col gap-px"
@@ -386,7 +392,14 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                       {optionIndex + 1}.
                     </span>
                     <span data-slot="question-opt-copy" className="flex flex-col gap-px">
-                      <span data-slot="question-opt-label" className="font-medium">{option.label}</span>
+                      <span data-slot="question-opt-label" className="font-medium">
+                        {option.label}
+                        {option.recommended && (
+                          <span data-slot="question-opt-recommended" className="ml-1.5 rounded-md bg-primary/10 px-1 text-2xs font-normal text-primary">
+                            {t('Agent.QuestionRecommended')}
+                          </span>
+                        )}
+                      </span>
                       {option.description && (
                         <span data-slot="question-opt-desc" className="text-xs leading-normal text-muted-foreground">
                           {option.description}
@@ -396,7 +409,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                   </button>
                 );
               })}
-              {current.inputType !== 'date' && (() => {
+              {current.allowOther && (() => {
                 const otherSelected = Boolean(customOpen[index]);
                 const OtherIcon = current.multiSelect
                   ? otherSelected ? SquareCheck : Square
@@ -441,12 +454,13 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                 );
               })()}
             </div>
+            )}
 
-            {/* 带选项的日期题：日期选择器取代「其他」，选了日期就取消已点的预设选项。 */}
+            {/* 日期题：带预设选项时日期选择器取代「其他」，选了日期就取消已点的预设选项。 */}
             {current.inputType === 'date' && (
               <DatePicker
                 className="mt-1"
-                placeholder={t('Agent.QuestionPickOtherDate')}
+                placeholder={current.options.length > 0 ? t('Agent.QuestionPickOtherDate') : current.placeholder}
                 aria-label={current.question}
                 value={customText[index] ?? ''}
                 onChange={(value) => {
@@ -456,13 +470,41 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
               />
             )}
 
-            {current.inputType !== 'date' && (customOpen[index] || current.options.length === 0) && (
+            {/* 日期时间题：日期选择器 + 时间输入，答案为 YYYY-MM-DDTHH:mm（本地时间）。 */}
+            {current.inputType === 'datetime' && (() => {
+              const { date, time } = splitIsoDateTime(customText[index] ?? '');
+              const setParts = (nextDate: string, nextTime: string) => {
+                setCustomText((prev) => ({ ...prev, [index]: joinIsoDateTime(nextDate, nextTime) || `${nextDate}T${nextTime}` }));
+                setPicked((prev) => ({ ...prev, [index]: [] }));
+              };
+              return (
+                <div data-slot="question-datetime" className="mt-1 flex items-center gap-2">
+                  <DatePicker
+                    className="min-w-0 flex-1"
+                    placeholder={current.options.length > 0 ? t('Agent.QuestionPickOtherDate') : current.placeholder}
+                    aria-label={current.question}
+                    value={date}
+                    onChange={(value) => setParts(value, time)}
+                  />
+                  <input
+                    type="time"
+                    data-slot="question-time"
+                    aria-label={`${current.question} · ${t('Agent.QuestionTime')}`}
+                    className="h-9 w-28 shrink-0 rounded-xl border border-border bg-background px-2.5 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    value={time}
+                    onChange={(e) => setParts(date, e.target.value)}
+                  />
+                </div>
+              );
+            })()}
+
+            {(current.inputType === 'text' || (current.allowOther && customOpen[index])) && (
               <textarea
                 ref={customRef}
                 data-slot="question-textarea"
                 className="mt-1 box-border w-full resize-y rounded-xl border border-border bg-background px-2 py-1.5 font-sans text-sm leading-[1.6] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
                 rows={current.options.length === 0 ? 3 : 2}
-                placeholder={t('Agent.QuestionPlaceholder')}
+                placeholder={current.placeholder || t('Agent.QuestionPlaceholder')}
                 value={customText[index] ?? ''}
                 onChange={(e) => setCustomText((prev) => ({ ...prev, [index]: e.target.value }))}
                 onKeyDown={(e) => {
@@ -474,7 +516,6 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                 }}
               />
             )}
-            </>)}
           </div>
         )}
 
@@ -501,7 +542,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                       data-empty={ans ? undefined : 'true'}
                       className={cn('text-sm', ans ? 'text-primary' : 'text-muted-foreground')}
                     >
-                      {ans || t('V2.PermCard.QuestionNoAnswer')}
+                      {ans ? displayQuestionAnswer(question, ans) : t('V2.PermCard.QuestionNoAnswer')}
                     </span>
                   </li>
                 );

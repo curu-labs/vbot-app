@@ -8,7 +8,7 @@
  * 3. 当右侧 Changes 审查抽屉已展开时，自动隐藏输入框上方重复的 PendingChangesBar。
  */
 import { useEffect, useState, type ReactNode } from 'react';
-import { Lock, ShieldAlert, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { Activity, Lock, Monitor, ShieldAlert, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import {
   EmptyState,
   DesktopGettingStarted,
@@ -25,6 +25,7 @@ import {
 } from '@vbot/ui/index';
 import { cn } from '@vbot/ui/lib/utils';
 import type { BotSummary } from '../botClient.ts';
+import type { TakeoverCard } from '../chat/c2Chat.ts';
 import type { InspectorTab } from './DesktopInspector';
 import { DesktopStageHeader } from './DesktopStageHeader';
 
@@ -44,15 +45,19 @@ export interface DesktopChatStageProps {
   onToggleBotDetail?: () => void;
   onOpenVaultIntegrations?: () => void;
   onOpenTakeover?: () => void;
-  onHandoffToBot?: (toBotId: string) => void;
   pendingCount?: number;
   onOpenPendingInbox?: () => void;
   desktopMode?: boolean;
   onOpenPlatformSettings?: () => void;
   onStartOnboarding?: (botId: string) => Promise<void>;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
-  /** 输入框底栏的宿主控件（执行环境切换器）。 */
+  /** 输入框底栏的宿主控件。 */
   composerFootExtra?: ReactNode;
+  /** 员工此刻在做什么（C2 activity），空闲时为 null。 */
+  activityText?: string | null;
+  /** 员工等待你接管云电脑的待办；只有 takeover.release 能完成它们。 */
+  takeovers?: readonly TakeoverCard[];
+  onOpenTakeoverCard?: (card: TakeoverCard) => void;
 }
 
 export function DesktopChatStage({
@@ -68,7 +73,6 @@ export function DesktopChatStage({
   onToggleBotDetail,
   onOpenVaultIntegrations,
   onOpenTakeover,
-  onHandoffToBot,
   pendingCount,
   onOpenPendingInbox,
   desktopMode = false,
@@ -76,30 +80,12 @@ export function DesktopChatStage({
   onStartOnboarding,
   onExportSessionMarkdown,
   composerFootExtra,
+  activityText,
+  takeovers,
+  onOpenTakeoverCard,
 }: DesktopChatStageProps) {
   const [secretPasteWarn, setSecretPasteWarn] = useState(false);
-  const [compactStoppedMsg, setCompactStoppedMsg] = useState<string | null>(null);
   const [onboardingBusy, setOnboardingBusy] = useState(false);
-
-  useEffect(() => {
-    const onCompactStopped = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ sessionId?: string; message?: string | null }>).detail;
-      if (
-        activeBot?.session_id &&
-        detail?.sessionId &&
-        detail.sessionId !== activeBot.session_id
-      ) {
-        return;
-      }
-      setCompactStoppedMsg(detail?.message ?? null);
-    };
-    window.addEventListener('vbot:compact-stopped', onCompactStopped);
-    return () => window.removeEventListener('vbot:compact-stopped', onCompactStopped);
-  }, [activeBot?.session_id]);
-
-  useEffect(() => {
-    setCompactStoppedMsg(null);
-  }, [activeBot?.session_id]);
   const {
     messages,
     subagentRuns,
@@ -145,7 +131,6 @@ export function DesktopChatStage({
         botDetailOpen={botDetailOpen}
         onToggleBotDetail={onToggleBotDetail}
         onOpenTakeover={onOpenTakeover}
-        onHandoffToBot={onHandoffToBot}
         pendingCount={pendingCount}
         onOpenPendingInbox={onOpenPendingInbox}
         desktopMode={desktopMode}
@@ -245,25 +230,45 @@ export function DesktopChatStage({
           }}
           className="mx-auto flex w-full max-w-[964px] shrink-0 flex-col px-[clamp(6px,calc(5cqw-12px),36px)] [&_#composer]:rounded-[18px] [&_#composer]:shadow-none [&_#composer:focus-within]:shadow-[0_0_0_1px_var(--vc-border)]"
         >
-          {compactStoppedMsg && (
+          {activityText && (
             <div
-              data-slot="compact-stopped-banner"
-              className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300"
+              data-slot="bot-activity-line"
+              role="status"
+              aria-live="polite"
+              className="mb-1.5 flex min-w-0 items-center gap-1.5 px-2 text-xs text-muted-foreground"
             >
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="size-4 shrink-0" />
-                <span>{compactStoppedMsg}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCompactStoppedMsg(null)}
-                className="rounded p-0.5 hover:bg-amber-500/20"
-                aria-label="关闭压缩提示"
-              >
-                <X className="size-3.5" />
-              </button>
+              <Activity className="size-3.5 shrink-0 animate-pulse text-primary" aria-hidden />
+              <span className="min-w-0 truncate">
+                {activeBot ? `${activeBot.name}：` : ''}
+                {activityText}
+              </span>
             </div>
           )}
+
+          {(takeovers ?? []).map((card) => (
+            <div
+              key={card.actionId}
+              data-slot="takeover-card"
+              className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-xs"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <Monitor className="mt-0.5 size-4 shrink-0 text-primary" />
+                <div className="min-w-0">
+                  <div className="font-medium text-foreground">需要你接管云电脑：{card.reason}</div>
+                  {card.url && <div className="truncate font-mono text-2xs text-muted-foreground">{card.url}</div>}
+                </div>
+              </div>
+              {onOpenTakeoverCard && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTakeoverCard(card)}
+                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border-0 bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-92"
+                >
+                  打开云桌面接管
+                </button>
+              )}
+            </div>
+          ))}
 
           {secretPasteWarn && (
             <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300">

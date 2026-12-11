@@ -17,6 +17,12 @@ interface DesktopTakeoverModalProps {
 
 const VNC_URL_STORAGE_KEY = 'vbot.desktopVncUrl.v1';
 
+/**
+ * Remote desktop of an employee's cloud computer. A takeover the employee asked
+ * for (pending action kind "takeover") is completed only by `takeover.release`,
+ * which returns the control and resolves those actions (`resolved_action_ids`).
+ */
+
 export function DesktopTakeoverModal({
   open,
   bot,
@@ -36,8 +42,13 @@ export function DesktopTakeoverModal({
     return localStorage.getItem(VNC_URL_STORAGE_KEY) ?? '';
   });
   const [editingVnc, setEditingVnc] = useState(false);
+  const [releaseNote, setReleaseNote] = useState('');
 
   const isController = Boolean(lease?.active && lease.conn_id === connIdRef.current);
+  // This window took the latest lease: it can hand back even after the lease
+  // lapsed while idle (C2 takeover.release).
+  const canHandBack = Boolean(lease && lease.conn_id === connIdRef.current);
+  const lapsed = canHandBack && !isController;
 
   const fetchStatus = useCallback(async () => {
     if (!bot) return;
@@ -76,10 +87,18 @@ export function DesktopTakeoverModal({
       setBusy(true);
       setErrMsg(null);
       try {
-        await controller.callCloudRpc('takeover.release', {
+        const res = await controller.callCloudRpc<{ released: boolean; resolved_action_ids: string[] }>('takeover.release', {
           bot_id: bot.bot_id,
           conn_id: connIdRef.current,
+          ...(releaseNote.trim() ? { note: releaseNote.trim() } : {}),
         });
+        if (!res?.released) {
+          // Another window took the desktop since: nothing was handed back.
+          setErrMsg('交还没有生效：这个窗口已不再持有接管（可能已在其他窗口接管）。请重新接管后再交还。');
+          void fetchStatus();
+          return;
+        }
+        setReleaseNote('');
         setLease({
           bot_id: bot.bot_id,
           conn_id: '',
@@ -95,7 +114,7 @@ export function DesktopTakeoverModal({
         setBusy(false);
       }
     },
-    [bot, controller, onClose, onReleased],
+    [bot, controller, fetchStatus, onClose, onReleased, releaseNote],
   );
 
   useEffect(() => {
@@ -107,19 +126,35 @@ export function DesktopTakeoverModal({
     const timer = setInterval(() => {
       void fetchStatus();
     }, 3000);
-    return () => clearInterval(timer);
-  }, [open, bot, autoAcquire, acquireControl, fetchStatus]);
+    // desktop_taken / desktop_released / takeover_resolved change the lease at once.
+    const off = controller.onSessionEvent((evt) => {
+      if (evt.kind !== 'desktop_taken' && evt.kind !== 'desktop_released' && evt.kind !== 'takeover_resolved') return;
+      if (evt.payload?.bot_id === bot.bot_id) void fetchStatus();
+    });
+    return () => {
+      clearInterval(timer);
+      off();
+    };
+  }, [open, bot, autoAcquire, acquireControl, controller, fetchStatus]);
 
   const handleUserInteraction = useCallback(() => {
     if (!isController || !bot) return;
     const now = Date.now();
     if (now - lastTouchRef.current < 15_000) return;
     lastTouchRef.current = now;
-    void controller.callCloudRpc('takeover.touch', {
-      bot_id: bot.bot_id,
-      conn_id: connIdRef.current,
-    });
-  }, [bot, controller, isController]);
+    void controller
+      .callCloudRpc<{ ok: boolean; lease_until_ms: number }>('takeover.touch', {
+        bot_id: bot.bot_id,
+        conn_id: connIdRef.current,
+      })
+      .then((res) => {
+        if (res?.ok) return;
+        // The lease ended (expired or taken elsewhere): back to watching.
+        setErrMsg('接管已超时或已在其他入口交还，请重新接管。');
+        void fetchStatus();
+      })
+      .catch(() => undefined);
+  }, [bot, controller, fetchStatus, isController]);
 
   if (!open || !bot) return null;
 
@@ -163,6 +198,10 @@ export function DesktopTakeoverModal({
                     <>
                       <Hand className="size-3" /> 你正在亲自操作（AI 屏幕指令已暂停避让）
                     </>
+                  ) : lapsed ? (
+                    <>
+                      <Hand className="size-3" /> 接管因闲置已暂停，可交还或重新接管
+                    </>
                   ) : (
                     <>
                       <Eye className="size-3" /> 观看中（只读模式）
@@ -171,7 +210,7 @@ export function DesktopTakeoverModal({
                 </span>
               </div>
               <div className="text-2xs text-muted-foreground">
-                接管期间仅暂停该同事的浏览器屏幕指令（browser_*），终端与记忆整理不受影响；3 分钟无操作自动交还。
+                接管期间仅暂停该同事的浏览器屏幕指令（browser_*），终端与记忆整理不受影响；3 分钟无操作会暂停接管（不算交还），点「交还」后同事才会继续。
               </div>
             </div>
           </div>
@@ -185,7 +224,23 @@ export function DesktopTakeoverModal({
               noVNC 地址
             </button>
 
-            {isController ? (
+            {canHandBack && (
+              <input
+                type="text"
+                value={releaseNote}
+                onChange={(e) => setReleaseNote(e.target.value)}
+                placeholder="交还说明（可选）"
+                aria-label="交还说明"
+                className="h-7 w-40 rounded-md border border-border bg-background px-2 text-xs"
+              />
+            )}
+            {lapsed && (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => void acquireControl()}>
+                <Hand className="mr-1 size-3.5" />
+                重新接管
+              </Button>
+            )}
+            {canHandBack ? (
               <Button
                 size="sm"
                 variant="default"

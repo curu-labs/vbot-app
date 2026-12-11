@@ -8,20 +8,18 @@ import type {
   BotTemplate,
   CreateBotParams,
   GrokLinkPreviewInfo,
-  MachineStatusInfo,
 } from '../botClient.ts';
 
 interface BotCreatorModalProps {
   open: boolean;
   templates: BotTemplate[];
-  machineInfo: MachineStatusInfo | null;
   controller?: CloudBotBridgeController;
   onClose: () => void;
   onRefreshTemplates?: () => Promise<void> | void;
   onCreate: (input: CreateBotParams) => Promise<BotSummary>;
-  onImportSpec?: (rawJson: string, includeChats?: boolean, runnerId?: string) => Promise<BotSummary>;
-  onImportShareCode?: (code: string, runnerId?: string, includeChats?: boolean) => Promise<BotSummary>;
-  onImportGrokLink?: (link: string, runnerId?: string) => Promise<BotSummary>;
+  onImportSpec?: (rawJson: string, includeChats?: boolean) => Promise<BotSummary>;
+  onImportShareCode?: (code: string, includeChats?: boolean) => Promise<BotSummary>;
+  onImportGrokLink?: (link: string) => Promise<BotSummary>;
   onOpenCursorConnect?: () => void;
 }
 
@@ -30,7 +28,6 @@ const AVATAR_CHOICES = ['🤖', '👑', '🛠️', '🔍', '📡', '⚡', '🧭'
 export function BotCreatorModal({
   open,
   templates,
-  machineInfo,
   controller,
   onClose,
   onRefreshTemplates,
@@ -43,7 +40,6 @@ export function BotCreatorModal({
   const [name, setName] = useState('');
   const [avatar, setAvatar] = useState('🤖');
   const [instructions, setInstructions] = useState('');
-  const [runnerTarget, setRunnerTarget] = useState<string>('');
   const [isPrimary, setIsPrimary] = useState(false);
   const [specJson, setSpecJson] = useState('');
   const [includeSpecChats, setIncludeSpecChats] = useState(true);
@@ -104,7 +100,6 @@ export function BotCreatorModal({
     try {
       await onCreate({
         template_id: tpl.template_id,
-        runner_id: runnerTarget || undefined,
       });
       onClose();
     } catch (e) {
@@ -127,7 +122,6 @@ export function BotCreatorModal({
         name: name.trim(),
         avatar,
         instructions: instructions.trim(),
-        runner_id: runnerTarget || undefined,
         is_primary: isPrimary,
       });
       setName('');
@@ -169,26 +163,7 @@ export function BotCreatorModal({
             </div>
           )}
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-              默认运行电脑（同一用户的多个同事共享云电脑 /workspace，代码任务通过 Worktree 隔离）
-            </label>
-            <select
-              value={runnerTarget}
-              onChange={(e) => setRunnerTarget(e.target.value)}
-              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs"
-            >
-              <option value="">
-                ☁️ 我的持久云电脑（默认推荐 · 关机不断连）
-              </option>
-              {(machineInfo?.local_runners ?? []).map((r) => (
-                <option key={r.runner_id} value={r.runner_id}>
-                  💻 本地工作区：{r.workspace_root?.replace(/^\\\\\?\\/, '') || r.runner_id}
-                </option>
-              ))}
-            </select>
-          </div>
-
+          {/* 主工作区固定为云端持久办公电脑（C2：bot.create 不接受本机设备作主电脑）；本机设备授权在「我的电脑」里管理。 */}
           {templates.length > 0 && (
             <div className="space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -333,7 +308,7 @@ export function BotCreatorModal({
                         setGrokPreview(prev);
                         return;
                       }
-                      await onImportGrokLink(grokLink.trim(), runnerTarget || undefined);
+                      await onImportGrokLink(grokLink.trim());
                       setGrokLink('');
                       setGrokPreview(null);
                       onClose();
@@ -437,11 +412,7 @@ export function BotCreatorModal({
                     setErr(null);
                     setBusy(true);
                     try {
-                      await onImportShareCode(
-                        shareCode.trim(),
-                        runnerTarget || undefined,
-                        includeShareChats,
-                      );
+                      await onImportShareCode(shareCode.trim(), includeShareChats);
                       setShareCode('');
                       setSharePreview(null);
                       onClose();
@@ -553,11 +524,7 @@ export function BotCreatorModal({
                     setErr(null);
                     setBusy(true);
                     try {
-                      await onImportSpec(
-                        specJson.trim(),
-                        includeSpecChats,
-                        runnerTarget || undefined,
-                      );
+                      await onImportSpec(specJson.trim(), includeSpecChats);
                       setSpecJson('');
                       onClose();
                     } catch (ie) {

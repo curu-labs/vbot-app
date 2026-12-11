@@ -365,7 +365,8 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
   // 纯自由文本的问题集由 composer 的 answer-strip 承接，这里不重复渲染。
   if (approval.type === 'user_question') {
     const questions = normalizeQuestionSource(approval);
-    if (questions.length === 0 || isComposerAnsweredQuestionSet(questions)) return null;
+    // 常驻会话的提问可能在回合结束后仍待答（C2 异步待办），一律用问题卡作答。
+    if (questions.length === 0 || (!host.residentSession && isComposerAnsweredQuestionSet(questions))) return null;
     return <QuestionCard approval={approval} />;
   }
 

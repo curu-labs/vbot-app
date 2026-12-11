@@ -9,6 +9,7 @@ import { useStore } from '../store/useStore';
 import { shallow } from '../store/createStore';
 import { useI18n } from '../i18n/I18nProvider';
 import { formatMessageTimestamp } from '../utils/timeFormat';
+import { useUIHost } from '../context/UIHostContext';
 
 export function autosizeTextarea(el: HTMLTextAreaElement): void {
   el.style.height = 'auto';
@@ -44,10 +45,13 @@ export function useUserMessageEdit(msg: ChatMessage, sessionId: string) {
     };
   }, shallow);
 
+  // 常驻会话（数字员工）不支持回退改写历史。
+  const { residentSession } = useUIHost();
   const isCurrentSession = currentSessionId === sessionId;
   const busy = isCurrentSession && (isLoading || isStopping);
   const hasPendingDiff = isCurrentSession && hasPendingChanges;
   const canEdit =
+    !residentSession &&
     isCurrentSession &&
     !busy &&
     !hasPendingDiff &&

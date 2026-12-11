@@ -2,12 +2,11 @@
  * 会话标题与工作区上下文；文件、变更、终端统一从这里打开。
  * 面板承载位置由 Desktop Shell 决定，标题栏不持有会话或终端状态。
  */
-import { ArrowRightLeft, ArrowUp, ChevronRight, Crown, Diff, Download, Ellipsis, Folder, GitFork, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
+import { ArrowUp, ChevronRight, Crown, Diff, Download, Ellipsis, Folder, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
 import { useMemo } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
 import { shallow } from '@vbot/ui/store/createStore';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
-import { postMessage } from '@vbot/ui/bridge';
 import { selectCurrentReviewDraftComments } from '@vbot/ui/utils/reviewDraftScope';
 import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
 import { cn } from '@vbot/ui/lib/utils';
@@ -17,9 +16,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@vbot/ui/components/dropdown-menu';
 import type { BotSummary } from '../botClient.ts';
@@ -39,7 +35,6 @@ export interface DesktopStageHeaderProps {
   botDetailOpen?: boolean;
   onToggleBotDetail?: () => void;
   onOpenTakeover?: () => void;
-  onHandoffToBot?: (toBotId: string) => void;
   pendingCount?: number;
   onOpenPendingInbox?: () => void;
   desktopMode?: boolean;
@@ -55,11 +50,9 @@ export function DesktopStageHeader({
   onToggleInspectorTab,
   onOpenCommandPalette,
   activeBot,
-  bots = [],
   botDetailOpen = false,
   onToggleBotDetail,
   onOpenTakeover,
-  onHandoffToBot,
   pendingCount = 0,
   onOpenPendingInbox,
   desktopMode = false,
@@ -72,7 +65,6 @@ export function DesktopStageHeader({
     pendingFileChanges,
     setMgmtOpen,
     setMgmtTab,
-    currentWorktree,
     currentSessionId,
     historySessions,
     desktopWorkspaceState,
@@ -84,7 +76,6 @@ export function DesktopStageHeader({
       pendingFileChanges: s.pendingFileChanges,
       setMgmtOpen: s.setMgmtOpen,
       setMgmtTab: s.setMgmtTab,
-      currentWorktree: s.currentWorktree,
       currentSessionId: s.currentSessionId,
       historySessions: s.historySessions,
       desktopWorkspaceState: s.desktopWorkspaceState,
@@ -307,24 +298,6 @@ export function DesktopStageHeader({
                 云桌面
               </DropdownMenuItem>
             )}
-            {activeBot && onHandoffToBot && bots.length > 1 && (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger title="将当前对话上下文一键转交给专职同事继续推进（Handoff Fork）">
-                  <ArrowRightLeft />
-                  移交同事
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-auto min-w-44 rounded-xl p-1">
-                  {bots
-                    .filter((b) => b.bot_id !== activeBot.bot_id)
-                    .map((b) => (
-                      <DropdownMenuItem key={b.bot_id} onClick={() => onHandoffToBot(b.bot_id)}>
-                        <span>{b.avatar || '🤖'}</span>
-                        <span className="truncate">{b.name}</span>
-                      </DropdownMenuItem>
-                    ))}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}
             {currentSessionId && onExportSessionMarkdown && (
               <DropdownMenuItem
                 data-testid="stage-export-markdown-btn"
@@ -336,22 +309,7 @@ export function DesktopStageHeader({
                 {zh ? '导出为 Markdown' : 'Export as Markdown'}
               </DropdownMenuItem>
             )}
-            {currentSessionId && (
-              <DropdownMenuItem
-                data-testid="stage-fork-thread-btn"
-                title={zh ? '按住 Shift 同时创建独立 Worktree' : 'Shift+Click to fork into an isolated worktree'}
-                onClick={(e) => {
-                  postMessage({
-                    type: 'forkThread',
-                    sourceSessionId: currentSessionId,
-                    createWorktree: Boolean(currentWorktree) || e.shiftKey,
-                  });
-                }}
-              >
-                <GitFork />
-                {zh ? '分叉当前线程' : 'Fork thread'}
-              </DropdownMenuItem>
-            )}
+            {/* 常驻会话没有分叉 / 移交（C2 §2.1 移除 session.fork、bot.handoff_fork）。 */}
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() => {

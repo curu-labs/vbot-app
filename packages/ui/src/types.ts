@@ -208,6 +208,7 @@ export interface QuestionOption {
     value?: string;
     description?: string;
     preview?: string;
+    recommended?: boolean;
 }
 
 export interface UserQuestion {
@@ -215,6 +216,12 @@ export interface UserQuestion {
     header?: string;
     options?: Array<string | QuestionOption>;
     multiSelect?: boolean;
+    /** Stable answer key (C2 `QuestionSpec.id`). */
+    id?: string;
+    /** Explicit answer widget (C2 `QuestionSpec.input_type`). */
+    inputType?: 'single_select' | 'multi_select' | 'text' | 'date' | 'datetime';
+    required?: boolean;
+    placeholder?: string;
 }
 
 export interface ConfirmationData {

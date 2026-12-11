@@ -1,7 +1,7 @@
 /**
  * Composer（#composer）：
  * textarea 自适应 / Enter 发送 / Shift+Enter 换行 / 发送↔停止切换 / queue chips /
- * foot 完整行：+附件、/slash、模型切换、ctx 用量环、权限模式循环（点击或 Shift+Tab）。
+ * foot 完整行：+附件、/slash、宿主控件、ctx 用量环。
  * @ mention 文件补全、provider 分组模型弹层、ctx 明细浮层属波二。
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -607,13 +607,13 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
       setShowMention(true);
       return;
     }
-    if (command === '__clear_conversation') {
+    if (command === '__clear_conversation' && !host.residentSession) {
       // 清空对话 = 发出普通 New Chat 意图；是否复用空白会话由宿主统一决定。
       setTextAndCursor('', false);
       postMessage({ type: 'newSession' });
       return;
     }
-    if (command === '__rewind') {
+    if (command === '__rewind' && !host.residentSession) {
       const state = useStore.getState();
       if (state.isLoading || state.isStopping || state.editSubmitting || state.pendingFileChanges.length > 0) {
         return;
@@ -944,7 +944,7 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
             onKeyDown={(e) => {
               const ne = e.nativeEvent as unknown as { isComposing?: boolean; keyCode?: number };
               const composing = ne.isComposing === true || ne.keyCode === 229;
-              if (e.key === 'Enter' && !e.shiftKey && !composing && text.trim().toLowerCase() === '/clear') {
+              if (e.key === 'Enter' && !e.shiftKey && !composing && !host.residentSession && text.trim().toLowerCase() === '/clear') {
                 e.preventDefault();
                 handleSlashSelect('__clear_conversation');
                 return;

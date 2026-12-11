@@ -2,6 +2,7 @@ import type { SliceCreator, UpdateSlice, ToolCall, Task, SubagentRunUpdate, Erro
 import type { ConfirmationType } from '@vbot/shared';
 import { mutateMessages, createSessionState, migratePreSessionState, queueTextUpdate, flushTextBuffer, cleanupAllTextBuffers, queueThoughtUpdate, flushThoughtBuffer, cleanupAllThoughtBuffers, debugSessionTrace } from './helpers';
 import type { AppState } from './types';
+import type { ChatMessage } from '../../types';
 import { admitEventGeneration, resetSessionGenerations } from '../sessionGenerations';
 import { stripEditorContext } from '../../utils/sanitizeTitle';
 
@@ -32,6 +33,7 @@ const lastStreamActivityUpdateBySession = new Map<string, number>();
  */
 const RUNNING_EVENT_TYPES = new Set([
     'text_delta',
+    'chat_message_delta',
     'thinking_delta',
     'tool_use',
     'tool_result',
@@ -44,6 +46,38 @@ const RUNNING_EVENT_TYPES = new Set([
     'execution_summary',
     'team_update',
 ]);
+
+/** An assistant placeholder nothing has been written to yet (Composer / delivery echo). */
+function isEmptyAssistantDraft(msg: ChatMessage | undefined): boolean {
+    return msg?.role === 'assistant' && !msg.isComplete && !msg.content
+        && !msg.contentBlocks?.length && !msg.toolCalls?.length && !msg.thought && !msg.error;
+}
+
+/**
+ * Index of the chat bubble `id`, creating it when absent. A trailing empty
+ * assistant placeholder is adopted for an assistant bubble so the Composer's
+ * "waiting" draft turns into the streamed reply instead of staying behind it.
+ */
+function ensureChatBubble(messages: ChatMessage[], id: string, role: 'user' | 'assistant'): number {
+    const existing = messages.findIndex((m) => m.id === id);
+    if (existing >= 0) return existing;
+    const lastIndex = messages.length - 1;
+    if (role === 'assistant' && isEmptyAssistantDraft(messages[lastIndex])) {
+        messages[lastIndex] = { ...messages[lastIndex], id };
+        return lastIndex;
+    }
+    if (role === 'user' && isEmptyAssistantDraft(messages[lastIndex])) {
+        // A user bubble lands before the waiting draft, which stays last.
+        messages.splice(lastIndex, 0, { id, role, content: '', isComplete: true });
+        return lastIndex;
+    }
+    messages.push({ id, role, content: '', isComplete: role === 'user' });
+    return messages.length - 1;
+}
+
+function hasToolCall(messages: readonly ChatMessage[], toolCallId: string): boolean {
+    return messages.some((m) => m.toolCalls?.some((tc) => tc.id === toolCallId));
+}
 
 function marksSessionRunning(event: { type: string; state?: string }): boolean {
     if (event.type === 'state_change') return event.state !== 'idle';
@@ -128,7 +162,8 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             flushThoughtBuffer(get(), targetSessionId);
         } else if (type === 'thinking_delta') {
             flushTextBuffer(get(), targetSessionId);
-        } else if (type === 'tool_use' || type === 'mcp_call' || type === 'session_restart' || type === 'stream_retracted') {
+        } else if (type === 'tool_use' || type === 'mcp_call' || type === 'session_restart' || type === 'stream_retracted'
+            || type === 'chat_message' || type === 'chat_message_delta' || type === 'chat_message_discard') {
             flushTextBuffer(get(), targetSessionId);
             flushThoughtBuffer(get(), targetSessionId);
         }
@@ -151,6 +186,50 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             case 'text_delta': {
                 const e = event as import('@vbot/shared').TextDeltaEvent;
                 queueTextUpdate(e.text, get(), targetSessionId);
+                break;
+            }
+            case 'chat_message_delta': {
+                const e = event as import('@vbot/shared').ChatMessageDeltaEvent;
+                if (!e.text) break;
+                set((prev) => mutateMessages(prev, targetSessionId, (messages) => {
+                    const index = ensureChatBubble(messages, e.messageId, 'assistant');
+                    const msg = messages[index];
+                    // A finalized bubble never reopens: a late delta is stale.
+                    if (msg.isComplete) return messages;
+                    // A snapshot (after reconnecting) replaces the draft, so
+                    // text already shown is not doubled.
+                    const content = e.replace ? e.text : msg.content + e.text;
+                    messages[index] = { ...msg, content, contentBlocks: undefined };
+                    return messages;
+                }));
+                break;
+            }
+            case 'chat_message_discard': {
+                const e = event as import('@vbot/shared').ChatMessageDiscardEvent;
+                set((prev) => mutateMessages(prev, targetSessionId, (messages) => {
+                    const index = messages.findIndex((m) => m.id === e.messageId);
+                    // Only an unfinished draft goes; a finalized message stays.
+                    if (index < 0 || messages[index].isComplete) return messages;
+                    messages.splice(index, 1);
+                    return messages;
+                }));
+                break;
+            }
+            case 'chat_message': {
+                const e = event as import('@vbot/shared').ChatMessageEvent;
+                const m = e.message;
+                set((prev) => mutateMessages(prev, targetSessionId, (messages) => {
+                    const index = ensureChatBubble(messages, m.id, m.role);
+                    messages[index] = {
+                        ...messages[index],
+                        role: m.role,
+                        content: m.role === 'user' ? (stripEditorContext(m.content) || m.content) : m.content,
+                        contentBlocks: undefined,
+                        isComplete: true,
+                        ...(m.timestamp ? { timestamp: m.timestamp } : {}),
+                    };
+                    return messages;
+                }));
                 break;
             }
             case 'stream_retracted': {
@@ -296,7 +375,9 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                     a.toolCallId === e.request.id && (!a.sessionId || a.sessionId === targetSessionId));
                 // 只处理确有挂起卡片的请求，避免为未知 id 凭空创建工具行
                 if (!queued) break;
-                get().updateToolCall(e.request.id, { status: 'running' }, targetSessionId);
+                if (hasToolCall(get().sessionStates.get(targetSessionId)?.messages ?? get().messages, e.request.id)) {
+                    get().updateToolCall(e.request.id, { status: 'running' }, targetSessionId);
+                }
                 get().dequeueApproval(e.request.id, targetSessionId);
                 break;
             }
@@ -309,11 +390,15 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 // 直接 break —— 那样会连带跳过下面的 enqueueApproval，导致工具调用行
                 // 已经渲染出来但审批队列里从未真正入队，UI 卡片永远不弹出、只能靠用户
                 // 手动中断。enqueueApproval 自身按 toolCallId 去重，重复调用是安全的。
-                get().updateToolCall(request.toolCallId, {
-                    status: 'awaiting_confirmation',
-                    confirmationType: request.confirmationType as ConfirmationType,
-                    confirmationData: request.details as ToolCall['confirmationData'],
-                }, targetSessionId);
+                // Only a tool row the chat already shows is marked: hosts whose chat
+                // hides tool calls (VBot C2) send the card without a row.
+                if (hasToolCall(get().sessionStates.get(targetSessionId)?.messages ?? get().messages, request.toolCallId)) {
+                    get().updateToolCall(request.toolCallId, {
+                        status: 'awaiting_confirmation',
+                        confirmationType: request.confirmationType as ConfirmationType,
+                        confirmationData: request.details as ToolCall['confirmationData'],
+                    }, targetSessionId);
+                }
 
                 let toolName: string = request.confirmationType;
                 let parentToolUseId: string | undefined;
@@ -593,12 +678,17 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             }
             case 'session_complete': {
                 const e = event as import('@vbot/shared').SessionCompleteEvent;
+                // A turn that ended without writing to its waiting draft (the
+                // employee chose not to reply) leaves no empty bubble behind.
+                const lastMessage = (get().sessionStates.get(targetSessionId)?.messages ?? []).at(-1);
+                const dropDraft = (e.reason === 'completed' || e.reason === 'cancelled') && isEmptyAssistantDraft(lastMessage);
                 get().handleSessionComplete(
                     e.reason as import('@vbot/shared').SessionCompleteReason,
                     e.message,
                     e.error ? { code: (e.error.code ?? 'UNKNOWN_ERROR') as ErrorUpdate['code'], message: e.error.message } : undefined,
                     targetSessionId,
                 );
+                if (dropDraft && lastMessage) get().removeMessage(lastMessage.id, targetSessionId);
                 break;
             }
             case 'context_compacted': {
