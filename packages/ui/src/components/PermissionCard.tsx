@@ -117,10 +117,11 @@ function optionsFor(a: PendingApproval, t: TFn, rootLabel: string): Option[] {
   }
   if (isToolApproval(a)) {
     // 对齐 bot-lite：拒绝 / 仅一次 / 总是允许此工具。
-    // 总是允许会持久修改该同事对该工具的权限，受污染回合（外部内容可能诱导调用）不提供。
+    // 总是允许只写入当前同事对该工具的权限，其他同事仍需审批。
+    // MCP 调用本身会让回合进入污染态，所以污染时也要给按钮，风险由黄色警告条提示。
     return [
       { act: 'yes', label: t('V2.PermCard.AllowOnce') },
-      ...(a.mcpCall && !a.tainted ? [{ act: 'always-tool' as const, label: t('V2.PermCard.AllowAlwaysTool') }] : []),
+      ...(a.mcpCall ? [{ act: 'always-tool' as const, label: t('V2.PermCard.AllowAlwaysTool') }] : []),
       { act: 'no', label: t('V2.PermCard.GrantDeny') },
     ];
   }
