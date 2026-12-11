@@ -2,7 +2,7 @@
  * Cloud Bot Host Bridge (`acquireVsCodeApi` implementation over WebSocket JSON-RPC 2.0)
  *
  * Connects `@vbot/ui` to `vbot-controld` (`/ws/client`, client contract C2
- * v2.0.1 — `vbot-controld/api/`) and translates its JSON-RPC into the webview
+ * v2.0.2 — `vbot-controld/api/`) and translates its JSON-RPC into the webview
  * HostToWebviewMessage / RuntimeEvent protocol the UI consumes.
  *
  * Each digital employee (bot) has exactly one resident session. The main chat

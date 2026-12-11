@@ -45,6 +45,10 @@ export function DesktopTakeoverModal({
   const [releaseNote, setReleaseNote] = useState('');
 
   const isController = Boolean(lease?.active && lease.conn_id === connIdRef.current);
+  // This window took the latest lease: it can hand back even after the lease
+  // lapsed while idle (C2 takeover.release).
+  const canHandBack = Boolean(lease && lease.conn_id === connIdRef.current);
+  const lapsed = canHandBack && !isController;
 
   const fetchStatus = useCallback(async () => {
     if (!bot) return;
@@ -83,11 +87,17 @@ export function DesktopTakeoverModal({
       setBusy(true);
       setErrMsg(null);
       try {
-        await controller.callCloudRpc<{ released: boolean; resolved_action_ids: string[] }>('takeover.release', {
+        const res = await controller.callCloudRpc<{ released: boolean; resolved_action_ids: string[] }>('takeover.release', {
           bot_id: bot.bot_id,
           conn_id: connIdRef.current,
           ...(releaseNote.trim() ? { note: releaseNote.trim() } : {}),
         });
+        if (!res?.released) {
+          // Another window took the desktop since: nothing was handed back.
+          setErrMsg('交还没有生效：这个窗口已不再持有接管（可能已在其他窗口接管）。请重新接管后再交还。');
+          void fetchStatus();
+          return;
+        }
         setReleaseNote('');
         setLease({
           bot_id: bot.bot_id,
@@ -104,7 +114,7 @@ export function DesktopTakeoverModal({
         setBusy(false);
       }
     },
-    [bot, controller, onClose, onReleased, releaseNote],
+    [bot, controller, fetchStatus, onClose, onReleased, releaseNote],
   );
 
   useEffect(() => {
@@ -189,6 +199,10 @@ export function DesktopTakeoverModal({
                     <>
                       <Hand className="size-3" /> 你正在亲自操作（AI 屏幕指令已暂停避让）
                     </>
+                  ) : lapsed ? (
+                    <>
+                      <Hand className="size-3" /> 接管因闲置已暂停，可交还或重新接管
+                    </>
                   ) : (
                     <>
                       <Eye className="size-3" /> 观看中（只读模式）
@@ -197,7 +211,7 @@ export function DesktopTakeoverModal({
                 </span>
               </div>
               <div className="text-2xs text-muted-foreground">
-                接管期间仅暂停该同事的浏览器屏幕指令（browser_*），终端与记忆整理不受影响；3 分钟无操作自动交还。
+                接管期间仅暂停该同事的浏览器屏幕指令（browser_*），终端与记忆整理不受影响；3 分钟无操作会暂停接管（不算交还），点「交还」后同事才会继续。
               </div>
             </div>
           </div>
@@ -211,7 +225,7 @@ export function DesktopTakeoverModal({
               noVNC 地址
             </button>
 
-            {isController && (
+            {canHandBack && (
               <input
                 type="text"
                 value={releaseNote}
@@ -221,7 +235,13 @@ export function DesktopTakeoverModal({
                 className="h-7 w-40 rounded-md border border-border bg-background px-2 text-xs"
               />
             )}
-            {isController ? (
+            {lapsed && (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => void acquireControl()}>
+                <Hand className="mr-1 size-3.5" />
+                重新接管
+              </Button>
+            )}
+            {canHandBack ? (
               <Button
                 size="sm"
                 variant="default"

@@ -1,5 +1,5 @@
 /**
- * VBot client API, contract C2 v2.0.1.
+ * VBot client API, contract C2 v2.0.2.
  *
  * The single source is `vbot-controld/api/` (README.md + golden_vectors.json);
  * these are its TypeScript wire shapes. `c2.test.ts` checks the shapes below
@@ -7,7 +7,7 @@
  * keep each shape and its interface in step.
  */
 
-export const C2_VERSION = '2.0.1';
+export const C2_VERSION = '2.0.2';
 
 // ── Errors (C2 §1.2) ─────────────────────────────────────────────────────────
 
@@ -204,6 +204,17 @@ export interface SessionStreamResult {
   entries: StreamEntryView[];
   tasks: BackgroundTaskView[];
   window_start_seq: number;
+}
+
+/** A desktop takeover lease (C2 §3.1b), the result of takeover.acquire. */
+export interface TakeoverLeaseView {
+  bot_id: string;
+  conn_id: string;
+  target_url?: string;
+  active: boolean;
+  taken_at_ms: number;
+  last_touch_ms: number;
+  lease_until_ms: number;
 }
 
 export type DeviceGrant = 'never' | 'ask' | 'edit' | 'all';
@@ -568,6 +579,11 @@ export const C2_SHAPES = {
     },
     'takeover.release': {
       params: { bot_id: 'req', conn_id: 'req', note: 'opt' } satisfies Shape<TakeoverReleaseParams>,
+    },
+    'takeover.acquire': {
+      result: {
+        bot_id: 'req', conn_id: 'req', target_url: 'opt', active: 'req', taken_at_ms: 'req', last_touch_ms: 'req', lease_until_ms: 'req',
+      } satisfies Shape<TakeoverLeaseView>,
     },
   },
   events: {

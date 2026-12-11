@@ -7,7 +7,7 @@ import {
   type CloudSandboxSummary,
 } from './cloudBotBridge.ts';
 import { getRustDesktopController } from './rustDesktopBridge.ts';
-import { C2ErrorCode, type ApprovalDecision, type PendingActionItem, type ReminderView } from './transport/c2.ts';
+import { C2ErrorCode, type ApprovalDecision, type PendingActionItem, type ReminderView, type TakeoverLeaseView } from './transport/c2.ts';
 import { rpcErrorCode } from './transport/socket.ts';
 
 export interface BotSummary {
@@ -196,14 +196,8 @@ export interface RemoteMcpToolItem {
   effective_mode: string;
 }
 
-export interface TakeoverLeaseInfo {
-  bot_id: string;
-  conn_id: string;
-  target_url?: string;
-  active: boolean;
-  taken_at_ms: number;
-  last_touch_ms: number;
-}
+/** A desktop takeover lease; takeover.acquire returns C2 TakeoverLeaseView. */
+export type TakeoverLeaseInfo = Omit<TakeoverLeaseView, 'lease_until_ms'> & { lease_until_ms?: number };
 
 export interface FeishuStatusInfo {
   app_id: string;
