@@ -1,5 +1,5 @@
 /**
- * VBot client API, contract C2 v2.0.0.
+ * VBot client API, contract C2 v2.0.1.
  *
  * The single source is `vbot-controld/api/` (README.md + golden_vectors.json);
  * these are its TypeScript wire shapes. `c2.test.ts` checks the shapes below
@@ -7,7 +7,7 @@
  * keep each shape and its interface in step.
  */
 
-export const C2_VERSION = '2.0.0';
+export const C2_VERSION = '2.0.1';
 
 // ── Errors (C2 §1.2) ─────────────────────────────────────────────────────────
 
@@ -180,12 +180,22 @@ export interface SessionHistoryResult {
   inflight?: Inflight;
 }
 
+export interface ContentBlockView {
+  type: 'text' | 'tool_use' | 'tool_result';
+  text?: string;
+  tool_call_id?: string;
+  tool_name?: string;
+  input?: unknown;
+  content?: string;
+  is_error?: boolean;
+}
+
 export interface StreamEntryView {
   seq: number;
   turn_id?: string;
-  role: string;
+  role: 'user' | 'assistant' | 'system';
   kind: 'inbox' | 'assistant' | 'tool_result' | 'system';
-  blocks: unknown[];
+  blocks: ContentBlockView[];
   thinking?: string;
   created_at_ms: number;
 }
@@ -532,6 +542,19 @@ export const C2_SHAPES = {
           streaming_message: ['opt', { message_id: 'req', text: 'req' }],
         } satisfies Shape<Inflight>],
       } satisfies Shape<SessionHistoryResult>,
+    },
+    'session.stream': {
+      result: {
+        entries: ['req', {
+          seq: 'req', turn_id: 'opt', role: 'req', kind: 'req',
+          blocks: ['req', {
+            type: 'req', text: 'opt', tool_call_id: 'opt', tool_name: 'opt', input: 'opt', content: 'opt', is_error: 'opt',
+          } satisfies Shape<ContentBlockView>],
+          thinking: 'opt', created_at_ms: 'req',
+        } satisfies Shape<StreamEntryView>],
+        tasks: ['req', backgroundTaskView],
+        window_start_seq: 'req',
+      } satisfies Shape<SessionStreamResult>,
     },
     'device.set_grant': {
       params: { runner_id: 'req', grant: 'req', name: 'opt' } satisfies Shape<DeviceSetGrantParams>,

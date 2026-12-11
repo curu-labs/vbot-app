@@ -24,6 +24,7 @@ const rpcByExample: Record<string, { method: keyof typeof C2_SHAPES.rpc; part: '
   turn_submit_request: { method: 'turn.submit', part: 'params' },
   turn_submit_response: { method: 'turn.submit', part: 'result' },
   session_history_response: { method: 'session.history', part: 'result' },
+  session_stream_response: { method: 'session.stream', part: 'result' },
   device_set_grant_request: { method: 'device.set_grant', part: 'params' },
   device_set_grant_response: { method: 'device.set_grant', part: 'result' },
   approval_respond_request: { method: 'approval.respond', part: 'params' },
