@@ -14,6 +14,7 @@ import { ToolLine } from '../tool/ToolLine';
 import { ErrorLine, ResultLine } from '../../components/ResultLine';
 import { ThinkingIndicator } from '../../components/thinking-indicator';
 import { Message, MessageContent } from '../../components/message';
+import { Bubble, BubbleContent } from '../../components/bubble';
 import { PlanArchivedLine, legacyBlocks } from '../../utils/assistantBlocks';
 import {
   LIVE_TAIL_COUNT,
@@ -327,19 +328,24 @@ function AssistantMessageImpl({
   return (
     <Message
       data-slot="assistant-message"
-      className="pt-1 pb-3 [&>[data-slot=message-content]>[data-slot=markdown]:not(:last-child)]:mb-3"
+      className="pt-1 pb-3"
     >
       <MessageContent className="gap-0 wrap-anywhere">
-        {isWaiting && (
-          <ThinkingIndicator words={[t('Agent.Thinking'), t('Agent.ProcessSummaryThoughtOnly')]} />
-        )}
-        {workflowItems.map(renderWorkflowItem)}
-        {onlyHiddenThinking && (
-          <div data-slot="thinking-hidden" className="mb-2 text-xs text-muted-foreground">
-            {t('Agent.ThinkingHiddenOnly')}
-          </div>
-        )}
-        {msg.error && <ErrorLine error={msg.error} />}
+        {/* 与用户气泡对称：靠左、outline 描边（用户为 muted 填充）；max-w-full 让代码块/表格可用满宽，内部滚动 */}
+        <Bubble variant="outline" align="start" className="max-w-full">
+          <BubbleContent className="rounded-2xl px-3.5 py-2.5 wrap-anywhere [&>[data-slot=markdown]:not(:last-child)]:mb-3">
+            {isWaiting && (
+              <ThinkingIndicator words={[t('Agent.Thinking'), t('Agent.ProcessSummaryThoughtOnly')]} />
+            )}
+            {workflowItems.map(renderWorkflowItem)}
+            {onlyHiddenThinking && (
+              <div data-slot="thinking-hidden" className="mb-2 text-xs text-muted-foreground">
+                {t('Agent.ThinkingHiddenOnly')}
+              </div>
+            )}
+            {msg.error && <ErrorLine error={msg.error} />}
+          </BubbleContent>
+        </Bubble>
         {regenerateUserMessage && <RegenerateMessageButton userMessage={regenerateUserMessage} />}
       </MessageContent>
     </Message>
