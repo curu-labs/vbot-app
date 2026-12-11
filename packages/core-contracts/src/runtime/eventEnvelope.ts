@@ -145,7 +145,9 @@ const EVENT_VALIDATORS = {
       && oneOf(message.role, ['user', 'assistant'])
       && hasString(message, 'content');
   },
-  chat_message_delta: (event) => hasString(event, 'messageId') && hasString(event, 'text'),
+  chat_message_delta: (event) => hasString(event, 'messageId') && hasString(event, 'text')
+    && (event.replace === undefined || typeof event.replace === 'boolean'),
+  chat_message_discard: (event) => hasString(event, 'messageId'),
   subagent_run: (event) => {
     const run = event.run;
     return isRecord(run)

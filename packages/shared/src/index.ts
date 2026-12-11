@@ -26,7 +26,7 @@ export type {
     TextDeltaEvent, StreamRetractedEvent, ThinkingDeltaEvent, ToolUseEvent, ToolResultEvent, TokenUsageEvent,
     PermissionRequestEvent, PermissionResolvedEvent, ConfirmationRequestEvent, AppConnectRequest, StateChangeEvent, ErrorEvent,
     SessionBoundEvent, SessionCompleteEvent, FileChangeEvent, McpCallEvent,
-    TaskListEvent, SubagentRunEvent, ChatMessageEvent, ChatMessageDeltaEvent, QuestionInputType, SessionSwitchEvent, SessionRestartEvent,
+    TaskListEvent, SubagentRunEvent, ChatMessageEvent, ChatMessageDeltaEvent, ChatMessageDiscardEvent, QuestionInputType, SessionSwitchEvent, SessionRestartEvent,
     BackgroundShellTaskEvent, StopHookEvent, QueueItemView, QueueChangedEvent, QueuedMessageDeliveredEvent, QueuedSlashDueEvent,
     ExecutionSummaryEvent, TeamUpdateEvent, SettingsChangedEvent,
     ContextDetailEvent, CostDetailEvent, SlashCommandsEvent, SkillItemsEvent, IdleWarningEvent,

@@ -425,6 +425,37 @@ export function questionAnswers(raw: string, questions: readonly QuestionSpec[])
   return { [questions[0]?.id ?? 'answer']: raw };
 }
 
+// ── Streamed drafts ─────────────────────────────────────────────────────────
+
+/**
+ * Drafts of one session shown from `message_delta` that their `message` has
+ * not closed yet. A draft still open when its turn ends never gets its message
+ * (the send failed) and is dropped (C2 §4).
+ */
+export class OpenDrafts {
+  private ids = new Set<string>();
+
+  opened(messageId: string): void {
+    this.ids.add(messageId);
+  }
+
+  closed(messageId: string): void {
+    this.ids.delete(messageId);
+  }
+
+  /** The turn ended: returns the drafts to drop. */
+  turnEnded(): string[] {
+    const out = [...this.ids];
+    this.ids.clear();
+    return out;
+  }
+
+  /** History was reloaded: only its in-flight draft (if any) is open. */
+  reset(messageIds: readonly string[] = []): void {
+    this.ids = new Set(messageIds);
+  }
+}
+
 // ── Status line ─────────────────────────────────────────────────────────────
 
 /** One-line status of the employee, or null when idle. */
@@ -445,12 +476,16 @@ export function activityText(activity: Pick<ActivityPayload, 'phase' | 'step'> |
   }
 }
 
-/** Error banner text of a failed turn. */
+/**
+ * Error banner text of a failed turn. `retry_after_ms` is the server's backoff
+ * before it resumes the turn by itself.
+ */
 export function turnFailedText(p: Pick<TurnFailedPayload, 'error' | 'retry_after_ms'>): string {
   const base = p.error?.trim() || '这一步执行失败了';
   if (typeof p.retry_after_ms === 'number' && p.retry_after_ms > 0) {
     const seconds = Math.ceil(p.retry_after_ms / 1000);
-    return `${base}（约 ${seconds} 秒后可重试）`;
+    const wait = seconds < 60 ? `${seconds} 秒` : `${Math.round(seconds / 60)} 分钟`;
+    return `${base}（约 ${wait}后自动重试）`;
   }
   return base;
 }

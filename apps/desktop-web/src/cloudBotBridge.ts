@@ -58,6 +58,7 @@ import {
 } from './transport/c2.ts';
 import { buildClientWsUrl, clientWsProtocols, RpcError } from './transport/socket.ts';
 import {
+  OpenDrafts,
   SessionInbox,
   activityText,
   approvalDecision,
@@ -472,6 +473,7 @@ export class CloudBotBridgeController {
   /** Chat state per session. */
   private inboxBySession = new Map<string, SessionInbox>();
   private knownMessageIdsBySession = new Map<string, Set<string>>();
+  private draftsBySession = new Map<string, OpenDrafts>();
   private actionsBySession = new Map<string, Map<string, ActionRef>>();
   private activityBySession: Record<string, string | null> = {};
   private takeoversBySession: Record<string, readonly TakeoverCard[]> = {};
@@ -1141,6 +1143,22 @@ export class CloudBotBridgeController {
     return inbox;
   }
 
+  private drafts(sessionId: string): OpenDrafts {
+    let drafts = this.draftsBySession.get(sessionId);
+    if (!drafts) {
+      drafts = new OpenDrafts();
+      this.draftsBySession.set(sessionId, drafts);
+    }
+    return drafts;
+  }
+
+  /** Drops the drafts a finished turn never closed with their message. */
+  private discardOpenDrafts(sessionId: string, ts: number): void {
+    for (const messageId of this.drafts(sessionId).turnEnded()) {
+      this.sendRuntimeEvent({ type: 'chat_message_discard', sessionId, timestamp: ts, messageId });
+    }
+  }
+
   private knownIds(sessionId: string): Set<string> {
     let ids = this.knownMessageIdsBySession.get(sessionId);
     if (!ids) {
@@ -1301,13 +1319,16 @@ export class CloudBotBridgeController {
       activityText(hist.inflight?.activity) ?? (running ? activityText({ phase: 'working' }) : null),
     );
     const draft = hist.inflight?.streaming_message;
+    this.drafts(sessionId).reset(draft?.message_id && draft.text ? [draft.message_id] : []);
     if (draft?.message_id && draft.text) {
+      // The whole draft so far: it replaces what this client already showed.
       this.sendRuntimeEvent({
         type: 'chat_message_delta',
         sessionId,
         timestamp: ts,
         messageId: draft.message_id,
         text: draft.text,
+        replace: true,
       });
     }
 
@@ -2045,6 +2066,7 @@ export class CloudBotBridgeController {
       case 'message_delta': {
         const d: MessageDeltaPayload = p('message_delta');
         if (!d.message_id || !d.delta) break;
+        this.drafts(sessionId).opened(d.message_id);
         this.sendRuntimeEvent({
           type: 'chat_message_delta',
           sessionId,
@@ -2061,6 +2083,7 @@ export class CloudBotBridgeController {
         const known = this.knownIds(sessionId);
         if (m.direction === 'out') {
           known.add(m.id);
+          this.drafts(sessionId).closed(m.id);
           this.sendRuntimeEvent({ type: 'chat_message', sessionId, timestamp: ts, message: bubbleFromMessage(m) });
           break;
         }
@@ -2106,18 +2129,21 @@ export class CloudBotBridgeController {
         if (usage.inputTokens > 0 || usage.outputTokens > 0) {
           this.sendRuntimeEvent({ type: 'token_usage', sessionId, timestamp: ts, usage });
         }
+        this.discardOpenDrafts(sessionId, ts);
         this.sendRuntimeEvent({ type: 'session_complete', sessionId, timestamp: ts, reason: 'completed', usage });
         this.setActivity(sessionId, null);
         break;
       }
 
       case 'turn_cancelled':
+        this.discardOpenDrafts(sessionId, ts);
         this.sendRuntimeEvent({ type: 'session_complete', sessionId, timestamp: ts, reason: 'cancelled' });
         this.setActivity(sessionId, null);
         break;
 
       case 'turn_failed': {
         const failed: TurnFailedPayload = p('turn_failed');
+        this.discardOpenDrafts(sessionId, ts);
         const message = turnFailedText(failed);
         const code = failed.retry_after_ms ? 'RATE_LIMITED' : 'MODEL_ERROR';
         this.sendRuntimeEvent({

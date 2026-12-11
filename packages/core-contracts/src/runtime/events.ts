@@ -304,11 +304,22 @@ export interface ChatMessageEvent extends BaseEvent {
   };
 }
 
-/** Streamed text of the assistant bubble `messageId`, created on first delta. */
+/**
+ * Streamed text of the assistant bubble `messageId`, created on first delta.
+ * `replace` sets the whole draft (a snapshot after reconnecting) instead of
+ * appending to it.
+ */
 export interface ChatMessageDeltaEvent extends BaseEvent {
   type: 'chat_message_delta';
   messageId: string;
   text: string;
+  replace?: boolean;
+}
+
+/** Drops the unfinished draft bubble `messageId`: its message never came. */
+export interface ChatMessageDiscardEvent extends BaseEvent {
+  type: 'chat_message_discard';
+  messageId: string;
 }
 
 /** A Brief/SendUserMessage delivery — surfaced as assistant text in the UI. */
@@ -635,6 +646,7 @@ export type RuntimeEvent =
   | UserMessageEvent
   | ChatMessageEvent
   | ChatMessageDeltaEvent
+  | ChatMessageDiscardEvent
   | SubagentRunEvent
   | BackgroundShellTaskEvent
   | QueuedMessageDeliveredEvent

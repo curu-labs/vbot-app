@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  OpenDrafts,
   SessionInbox,
   activityText,
   approvalDecision,
@@ -196,6 +197,20 @@ test('status line and failure banner', () => {
   assert.equal(activityText({ phase: 'working' }), '正在工作…');
   assert.equal(activityText({ phase: 'idle', step: 'x' }), null);
   assert.equal(activityText(null), null);
-  assert.equal(turnFailedText({ error: '超出预算', retry_after_ms: 1500 }), '超出预算（约 2 秒后可重试）');
+  assert.equal(turnFailedText({ error: '超出预算', retry_after_ms: 1500 }), '超出预算（约 2 秒后自动重试）');
+  assert.equal(turnFailedText({ error: '模型不可用', retry_after_ms: 120_000 }), '模型不可用（约 2 分钟后自动重试）');
   assert.equal(turnFailedText({ error: '' }), '这一步执行失败了');
+});
+
+test('drafts the turn did not close are dropped when it ends', () => {
+  const drafts = new OpenDrafts();
+  drafts.opened('m_ok');
+  drafts.opened('m_ok');
+  drafts.opened('m_lost');
+  drafts.closed('m_ok');
+  assert.deepEqual(drafts.turnEnded(), ['m_lost']);
+  assert.deepEqual(drafts.turnEnded(), []);
+  drafts.opened('m_before_reconnect');
+  drafts.reset(['m_inflight']);
+  assert.deepEqual(drafts.turnEnded(), ['m_inflight']);
 });

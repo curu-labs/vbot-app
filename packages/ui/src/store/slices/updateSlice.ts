@@ -163,7 +163,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
         } else if (type === 'thinking_delta') {
             flushTextBuffer(get(), targetSessionId);
         } else if (type === 'tool_use' || type === 'mcp_call' || type === 'session_restart' || type === 'stream_retracted'
-            || type === 'chat_message' || type === 'chat_message_delta') {
+            || type === 'chat_message' || type === 'chat_message_delta' || type === 'chat_message_discard') {
             flushTextBuffer(get(), targetSessionId);
             flushThoughtBuffer(get(), targetSessionId);
         }
@@ -196,7 +196,21 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                     const msg = messages[index];
                     // A finalized bubble never reopens: a late delta is stale.
                     if (msg.isComplete) return messages;
-                    messages[index] = { ...msg, content: msg.content + e.text, contentBlocks: undefined };
+                    // A snapshot (after reconnecting) replaces the draft, so
+                    // text already shown is not doubled.
+                    const content = e.replace ? e.text : msg.content + e.text;
+                    messages[index] = { ...msg, content, contentBlocks: undefined };
+                    return messages;
+                }));
+                break;
+            }
+            case 'chat_message_discard': {
+                const e = event as import('@vbot/shared').ChatMessageDiscardEvent;
+                set((prev) => mutateMessages(prev, targetSessionId, (messages) => {
+                    const index = messages.findIndex((m) => m.id === e.messageId);
+                    // Only an unfinished draft goes; a finalized message stays.
+                    if (index < 0 || messages[index].isComplete) return messages;
+                    messages.splice(index, 1);
                     return messages;
                 }));
                 break;
