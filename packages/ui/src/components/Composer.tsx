@@ -70,7 +70,7 @@ const EMPTY_MENTION_ENTRIES: WorkspaceEntry[] = [];
 /** 工作区根路径与 ~/ 缩写统一走 pathUtils（宿主注入全局，延迟读取）。 */
 
 /** footExtra：宿主在底栏斜杠命令按钮右侧注入的控件，例如桌面端的执行环境切换。 */
-export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
+export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNode; sendBlockedReason?: string } = {}) {
   const { t } = useI18n();
   const host = useUIHost();
   const [attachHint, setAttachHint] = useState<string | null>(null);
@@ -481,6 +481,11 @@ export function Composer({ footExtra }: { footExtra?: ReactNode } = {}) {
       return;
     }
     if (!content && attachments.length === 0) return;
+    // 宿主声明暂时不能发送（如尚未配置模型）：保留草稿，只给提示。
+    if (sendBlockedReason) {
+      showAttachHint(sendBlockedReason);
+      return;
+    }
     if (attachments.some(isImageAttachment) && effectiveSupportsVision === false) {
       showAttachHint(t('Composer.ImageModelUnsupported', [effectiveModel ?? modelLabel]));
       return;

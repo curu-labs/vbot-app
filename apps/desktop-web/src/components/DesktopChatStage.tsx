@@ -8,7 +8,7 @@
  * 3. 当右侧 Changes 审查抽屉已展开时，自动隐藏输入框上方重复的 PendingChangesBar。
  */
 import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, Lock, Monitor, ShieldAlert, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { Activity, Lock, Monitor, ShieldAlert, SlidersHorizontal, X } from 'lucide-react';
 import {
   EmptyState,
   DesktopGettingStarted,
@@ -49,7 +49,8 @@ export interface DesktopChatStageProps {
   onOpenPendingInbox?: () => void;
   desktopMode?: boolean;
   onOpenPlatformSettings?: () => void;
-  onStartOnboarding?: (botId: string) => Promise<void>;
+  /** 用户自己的模型是否已配置；null 表示还没读到，不拦截。 */
+  llmReady?: boolean | null;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
   /** 输入框底栏的宿主控件。 */
   composerFootExtra?: ReactNode;
@@ -77,7 +78,7 @@ export function DesktopChatStage({
   onOpenPendingInbox,
   desktopMode = false,
   onOpenPlatformSettings,
-  onStartOnboarding,
+  llmReady,
   onExportSessionMarkdown,
   composerFootExtra,
   activityText,
@@ -85,7 +86,6 @@ export function DesktopChatStage({
   onOpenTakeoverCard,
 }: DesktopChatStageProps) {
   const [secretPasteWarn, setSecretPasteWarn] = useState(false);
-  const [onboardingBusy, setOnboardingBusy] = useState(false);
   const {
     messages,
     subagentRuns,
@@ -169,40 +169,8 @@ export function DesktopChatStage({
                   <p className="m-0 text-xs leading-relaxed text-muted-foreground">
                     {activeBot.turn_status === 'running'
                       ? '正在为你准备首次引导开场，请稍候…'
-                      : '新同事已就位。点击下方按钮开始首次角色引导，或直接在输入框交代具体任务。'}
+                      : '新同事已就位，直接在输入框交代具体任务即可。'}
                   </p>
-                  {activeBot.turn_status !== 'running' && (
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      {onStartOnboarding && (
-                        <button
-                          type="button"
-                          disabled={onboardingBusy}
-                          onClick={async () => {
-                            setOnboardingBusy(true);
-                            try {
-                              await onStartOnboarding(activeBot.bot_id);
-                            } finally {
-                              setOnboardingBusy(false);
-                            }
-                          }}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-92 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <Sparkles className="size-3.5" />
-                          <span>{onboardingBusy ? '启动引导中…' : '开始角色引导'}</span>
-                        </button>
-                      )}
-                      {onOpenPlatformSettings && (
-                        <button
-                          type="button"
-                          onClick={onOpenPlatformSettings}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-secondary-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          <SlidersHorizontal className="size-3.5" />
-                          <span>模型设置</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
                 </div>
               ) : (
                 <DesktopGettingStarted />
@@ -305,6 +273,27 @@ export function DesktopChatStage({
 
           {error && !error.recoverable && <ErrorLine error={error} />}
 
+          {llmReady === false && (
+            <div
+              data-slot="llm-not-ready-banner"
+              className="mx-3 mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300"
+            >
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="size-4 shrink-0" />
+                <span>还没有配置可用的模型。请先配置模型，再开始对话。</span>
+              </div>
+              {onOpenPlatformSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenPlatformSettings}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 text-2xs font-medium hover:bg-amber-500/30"
+                >
+                  <SlidersHorizontal className="size-3" /> 去配置模型
+                </button>
+              )}
+            </div>
+          )}
+
           {visibleApproval ? (
             <PermissionCard
               key={approvalIdentityKey(visibleApproval)}
@@ -315,7 +304,10 @@ export function DesktopChatStage({
           {/* 当右侧 Changes 抽屉未打开时才展示底部待审折叠条，避免双处重复 */}
           {activeInspectorTab !== 'changes' && <PendingChangesBar />}
           <CompactSuggestion />
-          <Composer footExtra={composerFootExtra} />
+          <Composer
+            footExtra={composerFootExtra}
+            sendBlockedReason={llmReady === false ? '请先配置模型，再发送消息。' : undefined}
+          />
         </div>
       </div>
     </div>
