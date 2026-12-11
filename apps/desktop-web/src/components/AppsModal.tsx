@@ -31,17 +31,26 @@ type View = { page: 'catalog' } | { page: 'connected' } | { page: 'app'; slug: s
 
 const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** 应用图标：目录没有图标资源，用首字母；失效的叠一个红点。 */
-function AppMark({ name, size = 'md', alert }: { name: string; size?: 'md' | 'lg'; alert?: boolean }) {
+/** 应用图标：有内嵌 SVG 就显示图片（浅色底，深色 logo 在深色主题下也看得见），没有或加载失败回退首字母；失效的叠一个红点。 */
+function AppMark({ name, icon, size = 'md', alert }: { name: string; icon?: string; size?: 'md' | 'lg'; alert?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  // icon 换了（例如 hub 更新了 logo）要重新尝试加载。
+  useEffect(() => setFailed(false), [icon]);
+  const showImage = !!icon && !failed;
   return (
     <span
       aria-hidden
       className={cn(
-        'relative inline-flex shrink-0 items-center justify-center rounded-lg bg-secondary font-semibold text-secondary-foreground',
+        'relative inline-flex shrink-0 items-center justify-center rounded-lg font-semibold',
+        showImage ? 'bg-white p-1.5 ring-1 ring-border' : 'bg-secondary text-secondary-foreground',
         size === 'lg' ? 'size-12 text-lg' : 'size-9 text-sm',
       )}
     >
-      {Array.from(name)[0]?.toUpperCase()}
+      {showImage ? (
+        <img src={icon} alt="" draggable={false} className="size-full object-contain" onError={() => setFailed(true)} />
+      ) : (
+        Array.from(name)[0]?.toUpperCase()
+      )}
       {alert && <i className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-destructive ring-2 ring-popover" />}
     </span>
   );
@@ -118,6 +127,12 @@ export function AppsModal({ open, controller, bot, onClose, onChanged }: AppsMod
     const catalogIds = new Set(catalog.map((c) => c.connected?.connection_id).filter(Boolean));
     return connections.filter((c) => !catalogIds.has(c.connection_id));
   }, [catalog, connections]);
+  // 「已连接」列表项自己没有图标，按 slug 去目录里取。
+  const iconBySlug = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const a of catalog) if (a.icon) m.set(a.slug.toLowerCase(), a.icon);
+    return m;
+  }, [catalog]);
   const connectedCount = connections.length;
 
   const go = (next: View) => {
@@ -223,7 +238,7 @@ export function AppsModal({ open, controller, bot, onClose, onChanged }: AppsMod
           onClick={() => go({ page: 'app', slug: app.slug, from: 'catalog' })}
           className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <AppMark name={app.title} alert={bad} />
+          <AppMark name={app.title} icon={app.icon} alert={bad} />
           <span className="min-w-0">
             <span className="block truncate text-sm font-medium">{app.title}</span>
             <span className={cn('block truncate text-xs', bad ? 'text-destructive' : 'text-muted-foreground')} title={rowStatus(app)}>
@@ -258,7 +273,7 @@ export function AppsModal({ open, controller, bot, onClose, onChanged }: AppsMod
     return (
       <li key={c.connection_id} className="space-y-2 rounded-xl border border-border bg-card p-2.5">
         <div className="flex items-center gap-3">
-          <AppMark name={c.name} alert={!ok} />
+          <AppMark name={c.name} icon={iconBySlug.get(c.slug.toLowerCase())} alert={!ok} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium">{c.name}</div>
             <div className={cn('truncate text-xs', ok ? 'text-muted-foreground' : 'text-destructive')}>
@@ -322,7 +337,7 @@ export function AppsModal({ open, controller, bot, onClose, onChanged }: AppsMod
       body = (
         <div className="space-y-5">
           <div className="flex items-start gap-3">
-            <AppMark name={app.title} size="lg" />
+            <AppMark name={app.title} icon={app.icon} size="lg" />
             <p className="m-0 text-sm leading-relaxed text-muted-foreground">{app.description || '尚未填写简介。'}</p>
           </div>
 
