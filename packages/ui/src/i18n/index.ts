@@ -1,22 +1,13 @@
 import enUS from './locales/en-US';
 import zhCN from './locales/zh-CN';
+import type { SupportedLanguage } from './resolveLanguage';
 
-const resources = {
+export { resolveLanguage } from './resolveLanguage';
+export type { SupportedLanguage, UiLanguage } from './resolveLanguage';
+
+const resources: Record<SupportedLanguage, unknown> = {
   'en-US': enUS,
   'zh-CN': zhCN,
-} as const;
-
-export type SupportedLanguage = keyof typeof resources;
-export type UiLanguage = 'auto' | SupportedLanguage;
-
-// VS Code display language -> supported language mapping
-const languageMap: Record<string, SupportedLanguage> = {
-  en: 'en-US',
-  'en-us': 'en-US',
-  'en-gb': 'en-US',
-  'zh-cn': 'zh-CN',
-  'zh-hans': 'zh-CN',
-  zh: 'zh-CN',
 };
 
 function getByPath(obj: unknown, path: string): unknown {
@@ -38,12 +29,6 @@ function format(str: string, args: unknown[] | Record<string, unknown>): string 
   return str.replace(/{(\w+)}/g, (match, key) => {
     return typeof args[key] !== 'undefined' ? String(args[key]) : match;
   });
-}
-
-export function resolveLanguage(vscodeDisplayLanguage: string | undefined, uiLanguage: UiLanguage): SupportedLanguage {
-  if (uiLanguage !== 'auto') return uiLanguage;
-  const normalized = (vscodeDisplayLanguage || '').toLowerCase();
-  return languageMap[normalized] ?? 'en-US';
 }
 
 export default class I18n {

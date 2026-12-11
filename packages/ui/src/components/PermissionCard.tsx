@@ -1,20 +1,15 @@
 /**
  * 权限卡（[data-slot="permission-card"]）：头部带（图标 + 标题 + 路径/工具名）→ 内嵌壳
- * （命令/diff/出站请求 → 用途说明 → 问题句 → 编号选项 → 脚注）。
- * 键盘对齐 CLI：数字键直选，Enter = 第 1 项，Esc = No。
- * Bash 对齐 CLI 两级信任：第一层选时长（本会话 / 始终），第二层选范围
- * （完整命令 / 基础命令 / 整个工具 / 自定义），第二层 Esc 返回第一层。
+ * （命令/diff/出站请求 → 用途说明 → 按钮行 → 脚注）。所有审批类型共用同一套按钮：
+ * 拒绝 / 仅这一次 /（可记住时）始终允许。文案跟随 UI 语言。
+ * 键盘：Enter = 仅这一次，Esc = 拒绝；“始终允许”不绑定任何快捷键。
  * 数据源 store.pendingApprovals[0]；应答走 confirmTool（与旧 UI 同一动作）。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { computeBashTrustScopeChoices } from '@vbot/shared';
-import type { BashTrustDuration, BashTrustScope } from '@vbot/shared';
 import type { AppConnectRequest, PendingApproval } from '../types';
 import { rpc } from '../bridge';
 import { useStore } from '../store/useStore';
 import { useI18n } from '../i18n/I18nProvider';
-import I18n from '../i18n';
 import { useUIHost } from '../context/UIHostContext';
 import { cn } from '../lib/utils';
 import { Button } from './button';
@@ -22,27 +17,17 @@ import { parseDiffRowsWithLineNumbers } from '../utils/diffHunks';
 import { PlanCard } from './PlanCard';
 import { QuestionCard } from './QuestionCard';
 import { isComposerAnsweredQuestionSet, normalizeQuestionSource } from '../utils/questionUtils';
+import { canRemember, DEVICE_REASON_RE } from '../utils/approvalRemember';
 import type { ChatMessage } from '../types';
 import { FilePen, Globe, Plug, SquareTerminal, Trash2, TriangleAlert, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 interface Option {
-  act: 'yes' | 'session' | 'cwd' | 'trust-session' | 'trust-persist' | 'always-tool' | 'no';
-  label: ReactNode;
-}
-
-/** 第二层范围选项 */
-interface ScopeOption {
-  scope: BashTrustScope;
+  act: 'yes' | 'always' | 'no';
   label: string;
-  description: string;
 }
 
 type TFn = (key: string, ...args: unknown[]) => string;
-
-const abbrevHome = (p: string, homeDir: string): string => {
-  return homeDir && p.startsWith(homeDir) ? `~${p.slice(homeDir.length)}` : p;
-};
 
 /** 工作区内路径转为相对路径；工作区外原样返回。 */
 function toWorkspaceRelative(p: string, root: string): string {
@@ -67,6 +52,7 @@ function shouldShowSummary(a: PendingApproval): boolean {
   if (a.mcpCall) return false;
   // 污染态固定原因由警示条表达
   if (a.tainted && s.startsWith(TAINTED_REASON_PREFIX)) return false;
+  if (DEVICE_REASON_RE.test(s)) return false;
   if (a.outboundRequest && s === a.outboundRequest.query) return false;
   return true;
 }
@@ -93,95 +79,24 @@ function isOutboundApproval(a: PendingApproval): boolean {
   return !!a.outboundRequest || /^web(fetch|search)$/i.test(a.toolName);
 }
 
-/**
- * 工具审批卡（MCP 与其余危险操作；联网另有专属样式）：按钮式、固定中文，不带 CLI 的编号列表。
- */
-function isToolApproval(a: PendingApproval): boolean {
-  return a.type === 'mcp' || (a.type === 'dangerous' && !isOutboundApproval(a));
-}
-
 /** agent-core 的污染态固定原因：已由 tainted 警示条表达，摘要里不再重复。 */
 const TAINTED_REASON_PREFIX = 'Turn ingested external untrusted content';
 
-function optionsFor(a: PendingApproval, t: TFn, rootLabel: string): Option[] {
+function optionsFor(a: PendingApproval, t: TFn): Option[] {
   // app_connect 只能通过连接面板放行（连接成功后服务端自动放行），这里只给“暂不连接”
-  if (a.appConnect) {
-    return [{ act: 'no', label: t('V2.PermCard.AppConnectLater') }];
-  }
-  // app_grant：只有批准 / 拒绝；授权他人使用凭据，不提供“本会话全部允许”或目录免询问
+  if (a.appConnect) return [{ act: 'no', label: t('V2.PermCard.AppConnectLater') }];
+  // app_grant：授权他人使用凭据，只有批准 / 拒绝
   if (a.toolName === 'app_grant') {
     return [
       { act: 'yes', label: t('V2.PermCard.GrantApprove') },
-      { act: 'no', label: t('V2.PermCard.GrantDeny') },
-    ];
-  }
-  if (isToolApproval(a)) {
-    // 对齐 bot-lite：拒绝 / 仅一次 / 总是允许此工具。
-    // 总是允许只写入当前同事对该工具的权限，其他同事仍需审批。
-    // MCP 调用本身会让回合进入污染态，所以污染时也要给按钮，风险由黄色警告条提示。
-    return [
-      { act: 'yes', label: t('V2.PermCard.AllowOnce') },
-      ...(a.mcpCall ? [{ act: 'always-tool' as const, label: t('V2.PermCard.AllowAlwaysTool') }] : []),
-      { act: 'no', label: t('V2.PermCard.GrantDeny') },
-    ];
-  }
-  if (a.outboundRequest) {
-    return [
-      { act: 'yes', label: t('V2.PermCard.Yes') },
-      { act: 'no', label: t('V2.PermCard.No') },
-    ];
-  }
-  if (a.type === 'bash') {
-    // 对齐 CLI canOfferTrust：宿主未下发 bashTrust（ask 规则命中、命令未过安全检查等）时只给一次性应答。
-    if (!a.bashTrust) {
-      return [
-        { act: 'yes', label: t('V2.PermCard.Yes') },
-        { act: 'no', label: t('V2.PermCard.No') },
-      ];
-    }
-    return [
-      { act: 'yes', label: t('V2.PermCard.Yes') },
-      { act: 'trust-session', label: t('V2.PermCard.TrustSession') },
-      { act: 'trust-persist', label: t('V2.PermCard.TrustPersist') },
-      { act: 'no', label: t('V2.PermCard.No') },
-    ];
-  }
-  if (a.type === 'plan') {
-    return [
-      { act: 'yes', label: t('PermissionCard.PlanAccept') },
-      { act: 'no', label: t('PermissionCard.PlanKeepPlanning') },
+      { act: 'no', label: t('V2.PermCard.Deny') },
     ];
   }
   return [
-    { act: 'yes', label: t('V2.PermCard.Yes') },
-    { act: 'session', label: t('V2.PermCard.AllowSession') },
-    // 工作区编辑授权不适用于联网请求（WebFetch 走到此兜底分支时不提供）
-    ...(rootLabel && !isOutboundApproval(a)
-      ? [{ act: 'cwd' as const, label: <>{t('V2.PermCard.CwdEditLabel', rootLabel)}</> }]
-      : []),
-    { act: 'no', label: t('V2.PermCard.No') },
+    { act: 'yes', label: t('V2.PermCard.AllowOnce') },
+    ...(canRemember(a) ? [{ act: 'always' as const, label: t('V2.PermCard.AllowAlways') }] : []),
+    { act: 'no', label: t('V2.PermCard.Deny') },
   ];
-}
-
-/** 第二层：用与 CLI 相同的范围矩阵生成选项，文案按 UI 语言本地化。 */
-function scopeOptionsFor(a: PendingApproval, duration: BashTrustDuration, t: TFn): ScopeOption[] {
-  if (!a.bashTrust) return [];
-  const labels: Record<BashTrustScope, string> = {
-    'full-command': t('V2.PermCard.ScopeFullCommand'),
-    'base-command': t('V2.PermCard.ScopeBaseCommand'),
-    'entire-tool': t('V2.PermCard.ScopeEntireTool'),
-    custom: t('V2.PermCard.ScopeCustom'),
-  };
-  return computeBashTrustScopeChoices({
-    duration,
-    exactRuleContent: a.bashTrust.exactRuleContent,
-    families: a.bashTrust.families,
-    prefixRule: a.bashTrust.prefixRule,
-  }).map((c) => ({
-    scope: c.scope,
-    label: labels[c.scope],
-    description: c.scope === 'entire-tool' ? t('V2.PermCard.ScopeEntireToolDesc') : c.scope === 'custom' ? '' : c.description,
-  }));
 }
 
 const TITLE_KEY: Record<string, string> = {
@@ -285,16 +200,6 @@ export function approvalIdentityKey(a: PendingApproval): string {
   return JSON.stringify([a.sessionId, a.generation ?? null, a.id, a.confirmationId ?? null]);
 }
 
-/**
- * 选项行：沿用原有样式——悬停时 ❯ 与序号变主色、行底变 accent，无常驻高亮。
- * 仅补 Tab 聚焦内描边（鼠标操作不可见）。
- */
-const PERM_OPT_CLASS =
-  'group/opt flex cursor-pointer items-baseline gap-[7px] rounded-xl border-0 bg-transparent px-1.5 py-[3px] text-left font-sans text-sm leading-normal text-secondary-foreground outline-hidden transition-colors hover:bg-accent hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&_b]:font-semibold [&_b]:text-inherit animate-rise-in';
-
-const PERM_OPT_PTR_CLASS = 'w-2.5 shrink-0 text-transparent group-hover/opt:text-primary group-focus-visible/opt:text-primary group-focus-within/opt:text-primary';
-
-const PERM_OPT_IDX_CLASS = 'shrink-0 font-mono text-xs text-muted-foreground group-hover/opt:text-primary group-focus-visible/opt:text-primary group-focus-within/opt:text-primary';
 
 /**
  * app_connect 连接面板：凭据经宿主 RPC 直接保存（apps.catalog.connect），不经过工具参数和事件日志；
@@ -398,50 +303,22 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
   const intent = useStore((s) => (
     approval.type === 'bash' ? findShellIntent(s.messages, approval.toolCallId) : ''
   ));
-  const { t: uiT } = useI18n();
-  // 应用连接 / 授权 / 工具审批卡的摘要来自服务端（中文或固定英文），卡片文案固定中文，避免中英混排
-  const isFixedZhCard = !!approval.appConnect || approval.toolName === 'app_grant' || isToolApproval(approval);
-  const t: TFn = isFixedZhCard ? (key, ...args) => I18n.tIn('zh-CN', key, ...args) : uiT;
+  const { t } = useI18n();
   const host = useUIHost();
   const rawRoot = desktopWorkspaceState?.workspaceRoot || host.workspaceRoot;
-  const rootLabel = rawRoot ? abbrevHome(rawRoot, host.homeDir) : '';
-  const options = optionsFor(approval, t, rootLabel);
+  const options = optionsFor(approval, t);
   const cardRef = useRef<HTMLDivElement>(null);
-  // 第二层：null 表示仍在选时长
-  const [trustDuration, setTrustDuration] = useState<BashTrustDuration | null>(null);
-  const [customRule, setCustomRule] = useState(approval.bashTrust?.prefixRule ?? '');
-  const scopeOptions = trustDuration ? scopeOptionsFor(approval, trustDuration, t) : [];
 
   const answer = (act: Option['act']) => {
-    if (act === 'trust-session' || act === 'trust-persist') {
-      // 第一层只定时长，不提交；进入范围选择
-      setTrustDuration(act === 'trust-session' ? 'session' : 'persist');
-      return;
-    }
-    // remember 决定保存位置，permissionScope 仅限定规则范围；目录授权仍写入用户全局。
-    const options = act === 'cwd'
-      ? { remember: 'global' as const, permissionScope: 'directory' as const }
-      : act === 'session'
-        ? { remember: 'session' as const }
-        : act === 'always-tool'
-          ? { alwaysAllowTool: true }
-          : undefined;
+    // “始终允许”：MCP 由宿主按 mcpCall 落库；其余由服务端按规则键记住（allow_session）
+    const options = act === 'always'
+      ? approval.mcpCall ? { alwaysAllowTool: true } : { remember: 'session' as const }
+      : undefined;
     confirmTool(approval.toolCallId, act !== 'no', options, approval.sessionId);
   };
 
-  const answerScope = (scope: BashTrustScope) => {
-    if (!trustDuration) return;
-    confirmTool(approval.toolCallId, true, {
-      trust: {
-        duration: trustDuration,
-        scope,
-        ...(scope === 'custom' ? { customRule: customRule.trim() } : {}),
-      },
-    }, approval.sessionId);
-  };
-
   useEffect(() => {
-    // Plan / 问题卡有各自的键盘语义，通用处理器不能同时生效，否则数字键或
+    // Plan / 问题卡有各自的键盘语义，通用处理器不能同时生效，否则
     // Enter 会在富卡上误触发 approve。
     if (approval.type === 'plan' || approval.type === 'user_question') return;
     const onKey = (e: KeyboardEvent) => {
@@ -453,9 +330,8 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         || e.metaKey
         || e.altKey
       ) return;
-      // 聚焦在本卡选项按钮上时仍按脚注提示处理 Esc：第二层返回第一层，第一层拒绝；
-      // 不处理则会冒泡为整轮 cancel。Enter/数字键仍按交互元素过滤，避免误提交。
-      // 自定义输入框自行处理 Esc。
+      // 聚焦在本卡按钮上时仍按脚注提示处理 Esc（拒绝）；不处理则会冒泡为整轮 cancel。
+      // Enter 仍按交互元素过滤，避免按钮上的 Enter 被当成“仅这一次”。
       if (
         e.key === 'Escape'
         && e.target instanceof Element
@@ -463,27 +339,17 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         && cardRef.current?.contains(e.target)
       ) {
         e.preventDefault(); e.stopPropagation();
-        if (trustDuration) setTrustDuration(null);
-        else answer('no');
+        answer('no');
         return;
       }
       if (isInteractiveTarget(e.target)) return;
-      // app_connect：Enter / 数字键不能误触“暂不连接”，只保留 Esc
+      // app_connect：Enter 不能误触“暂不连接”，只保留 Esc
       if (approval.appConnect) {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); answer('no'); }
         return;
       }
-
-      const n = parseInt(e.key, 10);
-      if (trustDuration) {
-        // 第二层：数字直选范围，Enter 选第一项，Esc 返回第一层
-        if (n >= 1 && n <= scopeOptions.length) { e.preventDefault(); answerScope(scopeOptions[n - 1].scope); }
-        else if (e.key === 'Enter') { e.preventDefault(); answerScope(scopeOptions[0].scope); }
-        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setTrustDuration(null); }
-        return;
-      }
-      if (n >= 1 && n <= options.length) { e.preventDefault(); answer(options[n - 1].act); }
-      else if (e.key === 'Enter') { e.preventDefault(); answer(options[0].act); }
+      // Enter 只对应“仅这一次”（options[0]）；“始终允许”不绑定任何快捷键
+      if (e.key === 'Enter') { e.preventDefault(); answer(options[0].act); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); answer('no'); }
     };
     document.addEventListener('keydown', onKey, true);
@@ -508,7 +374,6 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
   const isOutbound = isOutboundApproval(approval);
   const appConnect = approval.appConnect;
   const isGrant = approval.toolName === 'app_grant';
-  const isButtonCard = isGrant || isToolApproval(approval);
   const Icon = appConnect || isGrant ? Plug : isOutbound ? Globe : TITLE_ICON[approval.type] ?? Wrench;
   // 红色只跟随服务端风险等级：rm -rf 等类型为 bash、riskLevel=high
   const isDanger = approval.riskLevel === 'high';
@@ -618,7 +483,7 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
             )}
           </div>
         )}
-        {approval.tainted && isToolApproval(approval) && (
+        {approval.tainted && !appConnect && (
           <div
             data-slot="perm-taint"
             role="note"
@@ -655,114 +520,29 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         {appConnect && <AppConnectPanel app={appConnect} t={t} />}
 
         <div data-slot="perm-body">
-          {isButtonCard ? (
-            // 按钮式审批（对齐 bot-lite 待办收件箱）：拒绝在左、批准在右；DOM 顺序仍是批准优先，Tab 先落在批准上
-            <div data-slot="perm-actions" className="flex flex-row-reverse flex-wrap gap-1.5 px-1 pt-1">
-              {options.map((o, i) => (
-                <Button
-                  key={o.act}
-                  type="button"
-                  size="sm"
-                  data-slot="perm-opt"
-                  data-act={o.act}
-                  variant={i === 0 ? 'default' : 'outline'}
-                  onClick={() => answer(o.act)}
-                >
-                  {o.label}
-                </Button>
-              ))}
+          {/* 拒绝在左、批准在右；DOM 顺序仍是“仅这一次”优先，Tab 先落在它上面 */}
+          <div data-slot="perm-actions" className="flex flex-row-reverse flex-wrap gap-1.5 px-1 pt-1">
+            {options.map((o, i) => (
+              <Button
+                key={o.act}
+                type="button"
+                size="sm"
+                data-slot="perm-opt"
+                data-act={o.act}
+                variant={i === 0 && o.act !== 'no' ? 'default' : 'outline'}
+                onClick={() => answer(o.act)}
+              >
+                {o.label}
+              </Button>
+            ))}
+          </div>
+          {/* “始终允许”的范围写在卡里，用户点之前就知道会记住什么 */}
+          {(appConnect || canRemember(approval)) && (
+            <div data-slot="perm-note" className="px-2 pt-1.5 text-2xs leading-snug text-pretty text-muted-foreground">
+              {appConnect
+                ? t('V2.PermCard.AppConnectNote')
+                : t(approval.mcpCall ? 'V2.PermCard.AlwaysScopeMcp' : 'V2.PermCard.AlwaysScopeEdit')}
             </div>
-          ) : trustDuration ? (
-            <>
-              <div data-slot="perm-question" className="px-2 pb-1 text-sm font-medium text-foreground">
-                {t(trustDuration === 'session' ? 'V2.PermCard.TrustSessionTitle' : 'V2.PermCard.TrustPersistTitle')}
-              </div>
-              <div data-slot="perm-opts" className="flex flex-col gap-px">
-                {scopeOptions.map((o, i) => (
-                  o.scope === 'custom' ? (
-                    <div
-                      key={o.scope}
-                      data-slot="perm-opt"
-                      data-scope={o.scope}
-                      className={cn(PERM_OPT_CLASS, 'cursor-default')}
-                      style={{ ['--row-i' as string]: Math.min(i, 12) }}
-                    >
-                      <span data-slot="perm-opt-ptr" className={PERM_OPT_PTR_CLASS}>❯</span>
-                      <span data-slot="perm-opt-idx" className={PERM_OPT_IDX_CLASS}>{i + 1}.</span>
-                      <span className="shrink-0">{o.label}</span>
-                      <input
-                        data-slot="perm-custom-input"
-                        className="h-6 min-w-0 flex-1 rounded-lg border border-border bg-transparent px-2 font-mono text-sm text-foreground outline-hidden focus:border-ring"
-                        value={customRule}
-                        placeholder={t('V2.PermCard.ScopeCustomPlaceholder')}
-                        onChange={(e) => setCustomRule(e.target.value)}
-                        onKeyDown={(e) => {
-                          // 与外层快捷键同一保护：已消费事件、输入法组字、系统组合键都不提交
-                          if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
-                          if (e.key === 'Enter') {
-                            if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-                            e.preventDefault(); answerScope('custom');
-                          }
-                          else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setTrustDuration(null); }
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <button
-                      key={o.scope}
-                      type="button"
-                      data-slot="perm-opt"
-                      data-scope={o.scope}
-                      data-default={i === 0 ? 'true' : undefined}
-                      className={PERM_OPT_CLASS}
-                      style={{ ['--row-i' as string]: Math.min(i, 12) }}
-                      onClick={() => answerScope(o.scope)}
-                    >
-                      <span data-slot="perm-opt-ptr" className={PERM_OPT_PTR_CLASS}>❯</span>
-                      <span data-slot="perm-opt-idx" className={PERM_OPT_IDX_CLASS}>{i + 1}.</span>
-                      <span className="shrink-0">{o.label}</span>
-                      {o.description && (
-                        <span data-slot="perm-opt-desc" className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={o.description}>
-                          {o.description}
-                        </span>
-                      )}
-                    </button>
-                  )
-                ))}
-              </div>
-              <div data-slot="perm-note" className="px-2 pt-1.5 text-2xs leading-snug text-pretty text-muted-foreground">
-                {t('V2.PermCard.ScopeNote')}
-              </div>
-            </>
-          ) : (
-            <>
-              {!appConnect && (
-                <div data-slot="perm-question" className="px-2 pb-1 text-sm font-medium text-foreground">
-                  {t('V2.PermCard.ProceedQuestion')}
-                </div>
-              )}
-              <div data-slot="perm-opts" className="flex flex-col gap-px">
-                {options.map((o, i) => (
-                  <button
-                    key={o.act}
-                    type="button"
-                    data-slot="perm-opt"
-                    data-act={o.act}
-                    data-default={i === 0 ? 'true' : undefined}
-                    className={PERM_OPT_CLASS}
-                    style={{ ['--row-i' as string]: Math.min(i, 12) }}
-                    onClick={() => answer(o.act)}
-                  >
-                    <span data-slot="perm-opt-ptr" className={PERM_OPT_PTR_CLASS}>❯</span>
-                    <span data-slot="perm-opt-idx" className={PERM_OPT_IDX_CLASS}>{i + 1}.</span>
-                    <span className="min-w-0">{o.label}</span>
-                  </button>
-                ))}
-              </div>
-              <div data-slot="perm-note" className="px-2 pt-1.5 text-2xs leading-snug text-pretty text-muted-foreground">
-                {t(appConnect ? 'V2.PermCard.AppConnectNote' : 'V2.PermCard.KeyHint')}
-              </div>
-            </>
           )}
         </div>
       </div>

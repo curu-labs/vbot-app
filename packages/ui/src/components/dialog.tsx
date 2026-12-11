@@ -6,7 +6,8 @@ import { Button } from "./button"
 import { XIcon } from "lucide-react"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  // 默认点击遮罩/外部不关闭弹窗（Esc 与关闭按钮仍可关闭）；需要时调用方可显式传 false
+  return <DialogPrimitive.Root data-slot="dialog" disablePointerDismissal {...props} />
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
