@@ -302,8 +302,8 @@ export function useHostMessages(): void {
           break;
         case 'slashCommandHandled':
           // 宿主在本地执行了 slash 命令（无模型回合）：复位 Composer 的 loading/压缩态。
-          // 排队 slash：先撤掉乐观占位（成功时 context_compacted 已整体替换列表，失败时
-          // 没有替换，占位会残留）；队列还有后续消息时保持 loading，等下一轮接管。
+          // 排队 slash：先撤掉乐观占位（成功时 context_compacted 已撤掉空占位，失败时
+          // 没有，占位会残留）；队列还有后续消息时保持 loading，等下一轮接管。
           if (message.queueItemId) state.removeMessage(`slash-pending-${message.queueItemId}`);
           if (!message.keepLoading) state.setLoading(false);
           state.setCompacting(false);

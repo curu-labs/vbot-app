@@ -17,7 +17,8 @@ import type { PendingApproval } from '../types';
 import { useStore } from '../store/useStore';
 import { useI18n } from '../i18n/I18nProvider';
 import { cn } from '../lib/utils';
-import { normalizeQuestionSource, type NormalizedQuestion } from '../utils/questionUtils';
+import { isIsoDate, normalizeQuestionSource, type NormalizedQuestion } from '../utils/questionUtils';
+import { DatePicker } from './DatePicker';
 import {
   ArrowUp,
   Check,
@@ -62,7 +63,9 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
   const valueFor = useCallback((i: number): string => {
     const question = questions[i];
     if (!question) return '';
-    const custom = (customText[i] ?? '').trim();
+    const raw = (customText[i] ?? '').trim();
+    // 日期题的自定义值只认合法的 YYYY-MM-DD，其余视为未填，避免把半截输入回传给 Agent。
+    const custom = question.inputType === 'date' && !isIsoDate(raw) ? '' : raw;
     if (question.options.length === 0) return custom;
     const labels = (picked[i] ?? []).filter((value) => value !== OTHER);
     const parts = custom ? [...labels, custom] : labels;
@@ -129,7 +132,9 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
       return;
     }
     setPicked((prev) => ({ ...prev, [index]: [option.value] }));
-    const custom = (customText[index] ?? '').trim();
+    // 日期题单选：选预设选项与选具体日期互斥，选了选项就清掉之前点的日期。
+    if (current.inputType) setCustomText((prev) => ({ ...prev, [index]: '' }));
+    const custom = current.inputType ? '' : (customText[index] ?? '').trim();
     commit(index, custom ? `${option.value}, ${custom}` : option.value);
   }, [commit, current, customText, index]);
 
@@ -137,6 +142,8 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const typing = isTypingTarget(e.target);
+      // 日期弹层打开时，Esc / Enter / 方向键归日历自己（Esc 只关弹层），卡片不抢。
+      if (document.querySelector('[data-slot="popover-content"]')) return;
 
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -173,10 +180,12 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
         setIndex((prev) => Math.max(prev - 1, 0));
         return;
       }
+      // 日期题没有「其他」行，数字键只对应预设选项。
       if (!current) return;
       const n = parseInt(e.key, 10);
       // n === options.length + 1 是「其他」（自定义输入）。
-      if (n >= 1 && n <= current.options.length + 1) {
+      const choiceCount = current.options.length + (current.inputType ? 0 : 1);
+      if (n >= 1 && n <= choiceCount) {
         e.preventDefault();
         selectOption(n - 1);
       }
@@ -187,9 +196,11 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
 
   if (questions.length === 0) return null;
 
-  const hint = hideSubmitTab
-    ? t('V2.PermCard.QuestionHintSingle')
-    : t('V2.PermCard.QuestionHintMulti');
+  const hint = current?.inputType === 'date'
+    ? t('V2.PermCard.QuestionHintDate')
+    : hideSubmitTab
+      ? t('V2.PermCard.QuestionHintSingle')
+      : t('V2.PermCard.QuestionHintMulti');
 
   return (
     <div
@@ -313,11 +324,23 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                 className="shrink-0 rounded-md border border-border px-1.5 text-2xs text-muted-foreground"
               >
                 <span data-slot="question-mode">
-                  {current.multiSelect ? t('Agent.QuestionMultiSelect') : t('Agent.QuestionSingleSelect')}
+                  {current.inputType === 'date'
+                    ? t('Agent.QuestionDate')
+                    : current.multiSelect ? t('Agent.QuestionMultiSelect') : t('Agent.QuestionSingleSelect')}
                 </span>
               </span>
             </div>
 
+            {current.inputType === 'date' && current.options.length === 0 && (
+              <DatePicker
+                className="mt-1"
+                aria-label={current.question}
+                value={customText[index] ?? ''}
+                onChange={(value) => setCustomText((prev) => ({ ...prev, [index]: value }))}
+              />
+            )}
+
+            {(current.inputType !== 'date' || current.options.length > 0) && (<>
             <div
               data-slot="question-opts"
               className="flex flex-col gap-px"
@@ -373,7 +396,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                   </button>
                 );
               })}
-              {(() => {
+              {current.inputType !== 'date' && (() => {
                 const otherSelected = Boolean(customOpen[index]);
                 const OtherIcon = current.multiSelect
                   ? otherSelected ? SquareCheck : Square
@@ -419,7 +442,21 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
               })()}
             </div>
 
-            {(customOpen[index] || current.options.length === 0) && (
+            {/* 带选项的日期题：日期选择器取代「其他」，选了日期就取消已点的预设选项。 */}
+            {current.inputType === 'date' && (
+              <DatePicker
+                className="mt-1"
+                placeholder={t('Agent.QuestionPickOtherDate')}
+                aria-label={current.question}
+                value={customText[index] ?? ''}
+                onChange={(value) => {
+                  setCustomText((prev) => ({ ...prev, [index]: value }));
+                  setPicked((prev) => ({ ...prev, [index]: [] }));
+                }}
+              />
+            )}
+
+            {current.inputType !== 'date' && (customOpen[index] || current.options.length === 0) && (
               <textarea
                 ref={customRef}
                 data-slot="question-textarea"
@@ -437,6 +474,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                 }}
               />
             )}
+            </>)}
           </div>
         )}
 
