@@ -16,6 +16,7 @@
   "scripts": {
     "build": "pnpm -C apps/desktop-web build",
     "typecheck": "pnpm -C apps/desktop-web typecheck",
+    "test": "pnpm -C apps/desktop-web test",
     "dev:web": "pnpm -C apps/desktop-web dev",
     "build:app": "node scripts/tauri-desktop.mjs build",
     "dev:app": "node scripts/tauri-desktop.mjs dev",
