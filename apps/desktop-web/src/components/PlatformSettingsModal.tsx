@@ -119,6 +119,7 @@ export function PlatformSettingsModal({
         void controller.syncUserLLMConfig({
           defaultModel: nextDefaultModel,
           enabled: nextEnabled,
+          hasApiKey: Boolean(cfg.has_api_key || cfg.key_mask),
         });
         if (cfg.has_api_key || cfg.key_mask) {
           try {
@@ -278,6 +279,7 @@ export function PlatformSettingsModal({
       void controller.syncUserLLMConfig({
         defaultModel: saved.default_model || '',
         enabled: Boolean(saved.enabled),
+        hasApiKey: Boolean(saved.has_api_key || saved.key_mask),
         ...(probedModels.length > 0 ? { models: probedModels } : {}),
       });
       onClose();

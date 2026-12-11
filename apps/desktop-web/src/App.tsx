@@ -79,7 +79,6 @@ function App() {
     deleteBot,
     respondApproval,
     wakeMachine,
-    startBotOnboarding,
   } = useBotWorkspace();
   const isDesktopHost = Boolean(cloudSnap.config.desktopMode);
 
@@ -394,7 +393,7 @@ function App() {
                   setPlatformSettingsTab('byok');
                   setPlatformSettingsOpen(true);
                 }}
-                onStartOnboarding={startBotOnboarding}
+                llmReady={cloudSnap.llmReady}
                 onExportSessionMarkdown={exportSessionMarkdown}
                 activityText={activeBot ? cloudSnap.activityBySession[activeBot.session_id] ?? null : null}
                 takeovers={activeBot ? cloudSnap.takeoversBySession[activeBot.session_id] : undefined}
