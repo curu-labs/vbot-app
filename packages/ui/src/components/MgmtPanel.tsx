@@ -1613,7 +1613,6 @@ export function MgmtPanel({ visible, activeTab, onClose }: MgmtPanelProps) {
           id="mgmt-overlay"
           data-slot="mgmt-desktop-overlay"
           className="absolute inset-0 z-44 bg-black/32 backdrop-blur-[2px]"
-          onClick={onClose}
         />
       )}
 

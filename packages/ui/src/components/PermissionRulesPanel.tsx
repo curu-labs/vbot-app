@@ -305,7 +305,6 @@ export function PermissionRulesPanel({
         <div
           data-slot="permission-rules-overlay"
           className="absolute inset-0 bg-black/55"
-          onClick={onClose}
         />
       )}
 
