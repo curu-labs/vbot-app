@@ -17,6 +17,7 @@ import { cn } from '../../lib/utils';
 import { shallow } from '../../store/createStore';
 import { useStore } from '../../store/useStore';
 import { stripEditorContext } from '../../utils/sanitizeTitle';
+import { useUIHost } from '../../context/UIHostContext';
 import {
   ArrowDown,
   ArrowUp,
@@ -41,6 +42,8 @@ const ACTION_BTN_CLS =
 
 export function ComposerQueueList() {
   const { t } = useI18n();
+  // 常驻会话（数字员工）没有「立即插话」：每步开头会一次认领全部到期消息。
+  const { residentSession } = useUIHost();
   const {
     queuedMessages,
     isLoading,
@@ -259,6 +262,7 @@ export function ComposerQueueList() {
                 )}
 
                 {!isEditing &&
+                  !residentSession &&
                   item.editable &&
                   isLoading &&
                   !singleLineText.startsWith('/') &&

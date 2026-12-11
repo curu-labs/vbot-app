@@ -38,6 +38,12 @@ export interface UIHostCapabilities {
   onRunInTerminal: (code: string, execute?: boolean) => void;
   /** 触发桌面端工作台快捷动作 */
   onQuickAction: (action: DesktopQuickAction) => void;
+  /**
+   * The chat is the single resident session of a digital employee (VBot C2):
+   * there is no new chat, rewind / edit-and-rerun, regenerate or queue steering.
+   * Defaults to true on the desktop host.
+   */
+  residentSession: boolean;
 }
 
 function defaultRunInTerminal(code: string, execute = false): void {
@@ -69,6 +75,7 @@ export function resolveDefaultUIHostCapabilities(
     canRunShellInTerminal: overrides?.canRunShellInTerminal ?? hostType === 'desktop',
     onRunInTerminal: overrides?.onRunInTerminal ?? defaultRunInTerminal,
     onQuickAction: overrides?.onQuickAction ?? defaultQuickAction,
+    residentSession: overrides?.residentSession ?? hostType === 'desktop',
   };
 }
 
@@ -88,6 +95,7 @@ export function UIHostProvider({
   canRunShellInTerminal,
   onRunInTerminal,
   onQuickAction,
+  residentSession,
 }: UIHostProviderProps) {
   const value = useMemo(
     () =>
@@ -100,6 +108,7 @@ export function UIHostProvider({
         canRunShellInTerminal,
         onRunInTerminal,
         onQuickAction,
+        residentSession,
       }),
     [
       hostType,
@@ -110,6 +119,7 @@ export function UIHostProvider({
       canRunShellInTerminal,
       onRunInTerminal,
       onQuickAction,
+      residentSession,
     ],
   );
 

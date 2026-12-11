@@ -17,6 +17,12 @@ interface DesktopTakeoverModalProps {
 
 const VNC_URL_STORAGE_KEY = 'vbot.desktopVncUrl.v1';
 
+/**
+ * Remote desktop of an employee's cloud computer. A takeover the employee asked
+ * for (pending action kind "takeover") is completed only by `takeover.release`,
+ * which returns the control and resolves those actions (`resolved_action_ids`).
+ */
+
 export function DesktopTakeoverModal({
   open,
   bot,
@@ -36,6 +42,7 @@ export function DesktopTakeoverModal({
     return localStorage.getItem(VNC_URL_STORAGE_KEY) ?? '';
   });
   const [editingVnc, setEditingVnc] = useState(false);
+  const [releaseNote, setReleaseNote] = useState('');
 
   const isController = Boolean(lease?.active && lease.conn_id === connIdRef.current);
 
@@ -76,10 +83,12 @@ export function DesktopTakeoverModal({
       setBusy(true);
       setErrMsg(null);
       try {
-        await controller.callCloudRpc('takeover.release', {
+        await controller.callCloudRpc<{ released: boolean; resolved_action_ids: string[] }>('takeover.release', {
           bot_id: bot.bot_id,
           conn_id: connIdRef.current,
+          ...(releaseNote.trim() ? { note: releaseNote.trim() } : {}),
         });
+        setReleaseNote('');
         setLease({
           bot_id: bot.bot_id,
           conn_id: '',
@@ -95,7 +104,7 @@ export function DesktopTakeoverModal({
         setBusy(false);
       }
     },
-    [bot, controller, onClose, onReleased],
+    [bot, controller, onClose, onReleased, releaseNote],
   );
 
   useEffect(() => {
@@ -107,19 +116,35 @@ export function DesktopTakeoverModal({
     const timer = setInterval(() => {
       void fetchStatus();
     }, 3000);
-    return () => clearInterval(timer);
-  }, [open, bot, autoAcquire, acquireControl, fetchStatus]);
+    // desktop_taken / desktop_released / takeover_resolved change the lease at once.
+    const off = controller.onSessionEvent((evt) => {
+      if (evt.kind !== 'desktop_taken' && evt.kind !== 'desktop_released' && evt.kind !== 'takeover_resolved') return;
+      if (evt.payload?.bot_id === bot.bot_id) void fetchStatus();
+    });
+    return () => {
+      clearInterval(timer);
+      off();
+    };
+  }, [open, bot, autoAcquire, acquireControl, controller, fetchStatus]);
 
   const handleUserInteraction = useCallback(() => {
     if (!isController || !bot) return;
     const now = Date.now();
     if (now - lastTouchRef.current < 15_000) return;
     lastTouchRef.current = now;
-    void controller.callCloudRpc('takeover.touch', {
-      bot_id: bot.bot_id,
-      conn_id: connIdRef.current,
-    });
-  }, [bot, controller, isController]);
+    void controller
+      .callCloudRpc<{ ok: boolean; lease_until_ms: number }>('takeover.touch', {
+        bot_id: bot.bot_id,
+        conn_id: connIdRef.current,
+      })
+      .then((res) => {
+        if (res?.ok) return;
+        // The lease ended (expired or taken elsewhere): back to watching.
+        setErrMsg('接管已超时或已在其他入口交还，请重新接管。');
+        void fetchStatus();
+      })
+      .catch(() => undefined);
+  }, [bot, controller, fetchStatus, isController]);
 
   if (!open || !bot) return null;
 
@@ -186,6 +211,16 @@ export function DesktopTakeoverModal({
               noVNC 地址
             </button>
 
+            {isController && (
+              <input
+                type="text"
+                value={releaseNote}
+                onChange={(e) => setReleaseNote(e.target.value)}
+                placeholder="交还说明（可选）"
+                aria-label="交还说明"
+                className="h-7 w-40 rounded-md border border-border bg-background px-2 text-xs"
+              />
+            )}
             {isController ? (
               <Button
                 size="sm"

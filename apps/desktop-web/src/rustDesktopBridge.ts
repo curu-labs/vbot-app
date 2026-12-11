@@ -458,7 +458,6 @@ export class RustDesktopHostController {
     });
     this.localBot = st;
     this.notify();
-    setTimeout(() => void this.cloud.refreshRunners(), 350);
   }
 
   async refreshLocalWorkspaceState(): Promise<void> {
@@ -561,7 +560,6 @@ export class RustDesktopHostController {
             }>('/api/desktop/select-workspace', {});
             if (res.selected && res.workspaceState) {
               this.workspaceGeneration += 1;
-              this.cloud.resetActiveSession();
               if (res.status) {
                 this.cloud.selectRunner(res.status.runner_id);
                 this.localBot = res.status;
@@ -583,7 +581,6 @@ export class RustDesktopHostController {
             workspaceState: DesktopWorkspaceState;
           }>('/api/desktop/switch-workspace', { workspace_root: path });
           this.workspaceGeneration += 1;
-          this.cloud.resetActiveSession();
           this.cloud.selectRunner(res.status.runner_id);
           this.localBot = res.status;
           this.notify();
@@ -610,7 +607,6 @@ export class RustDesktopHostController {
               workspaceState: DesktopWorkspaceState;
             }>('/api/desktop/switch-workspace', { workspace_root: projectPath });
             this.workspaceGeneration += 1;
-            this.cloud.resetActiveSession();
             this.cloud.selectRunner(res.status.runner_id);
             this.localBot = res.status;
             this.notify();
@@ -796,44 +792,13 @@ export class RustDesktopHostController {
           return;
         }
 
-        case 'createWorktreeSession': {
-          const expectedRunnerId = this.cloud.getSnapshot().config.selectedRunnerId;
-          const generation = this.workspaceGeneration;
-          const isCurrent = () => generation === this.workspaceGeneration
-            && expectedRunnerId === this.cloud.getSnapshot().config.selectedRunnerId
-            && (!this.localBot || this.localBot.runner_id === expectedRunnerId);
-          try {
-            const created = await this.cloud.callCloudRpc<{ session_id: string }>('session.create', {
-              runner_id: expectedRunnerId,
-              model: '',
-            });
-            if (!isCurrent()) return;
-            const wt = await this.callLocalJson<{
-              path: string;
-              branch: string;
-              workspaceState: DesktopWorkspaceState;
-            }>('/api/desktop/worktree/create', {
-              name: msg.name,
-              session_id: created.session_id,
-              expected_runner_id: expectedRunnerId,
-            });
-            if (!isCurrent()) return;
-            this.sendHostMessage({ type: 'desktopWorkspaceState', data: wt.workspaceState });
-            this.sendHostMessage({
-              type: 'worktreeSessionCreated',
-              data: { path: wt.path, branch: wt.branch, sessionId: created.session_id },
-            });
-            await this.cloud.refreshSessions();
-            if (!isCurrent()) return;
-            await this.cloud.openSession(created.session_id);
-          } catch (error) {
-            // A late result belongs to the workspace that initiated this action.
-            // In particular, never end the new workspace's turn with a global error.
-            if (!isCurrent() || (error instanceof LocalDesktopApiError && error.status === 409)) return;
-            throw error;
-          }
+        case 'createWorktreeSession':
+          // C2 removed session.create: each employee has exactly one resident session.
+          this.sendHostMessage({
+            type: 'error',
+            data: { message: '每位同事只有一个常驻会话，不支持为工作树新建会话。' },
+          });
           return;
-        }
 
         case 'cleanupWorktree': {
           if (!this.isTargetingLocalDesktopRunner()) return;

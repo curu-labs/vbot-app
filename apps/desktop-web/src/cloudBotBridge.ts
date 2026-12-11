@@ -1,36 +1,77 @@
 /**
  * Cloud Bot Host Bridge (`acquireVsCodeApi` implementation over WebSocket JSON-RPC 2.0)
  *
- * Connects `@vbot/ui` directly to Go `services/agent-core` (`agent-cored` `/ws/client`),
- * enabling both the Web Bot (browser SPA) and the Rust Desktop Bot Shell (`vcoder-desktop`)
- * to share 100% of `@vbot/ui` components, Zustand state slices, and diff/approval UX
- * without duplicating message routers.
+ * Connects `@vbot/ui` to `vbot-controld` (`/ws/client`, client contract C2
+ * v2.0.0 — `vbot-controld/api/`) and translates its JSON-RPC into the webview
+ * HostToWebviewMessage / RuntimeEvent protocol the UI consumes.
+ *
+ * Each digital employee (bot) has exactly one resident session. The main chat
+ * shows only the messages the employee and the user exchange (`message_delta` /
+ * `message`), a one-line `activity` status and the pending actions (approvals,
+ * questions, desktop takeovers); tool calls and thinking are stream detail and
+ * are not shown here.
  */
 import {
   encodeHostMessageForWire,
-  getDiffLineStats,
   stampHostMessage,
-  type ChangeLedgerEntry,
-  type ConfirmationType,
   type DesktopWorkspaceState,
   type EcosystemData,
   type FileViewerData,
-  type HistoryChatMessage,
-  type HistoryContentBlock,
   type HistorySession,
-  type HistoryToolCall,
   type HostBridgeApi,
   type HostToWebviewMessage,
-  type PermissionMode,
   type ProviderCatalogData,
-  type AppConnectRequest,
   type RuntimeEvent,
   type Session,
-  type UserQuestion,
   type WorkspaceEntriesQuery,
   type WorkspaceEntry,
 } from '@vbot/shared';
 import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/shared/rpc';
+import {
+  C2ErrorCode,
+  isStreamDetailKind,
+  type ActionPreview,
+  type ActivityPayload,
+  type ApprovalResolvedPayload,
+  type BackgroundTaskView,
+  type C2EventPayloads,
+  type InboxUpdatedPayload,
+  type MessageDeltaPayload,
+  type MessagePayload,
+  type MessagesCancelledPayload,
+  type NotesUpdatedPayload,
+  type PendingActionView,
+  type QuestionAnsweredPayload,
+  type QuestionRequestedPayload,
+  type QuestionSpec,
+  type ReminderView,
+  type SessionEventFrame,
+  type SessionHistoryResult,
+  type SessionView,
+  type TakeoverRequestedPayload,
+  type TakeoverResolvedPayload,
+  type TaskFinishedPayload,
+  type TaskStartedPayload,
+  type TurnCompletedPayload,
+  type TurnFailedPayload,
+  type TurnSubmitResult,
+} from './transport/c2.ts';
+import { buildClientWsUrl, clientWsProtocols, RpcError } from './transport/socket.ts';
+import {
+  SessionInbox,
+  activityText,
+  approvalDecision,
+  bubbleFromMessage,
+  confirmationFor,
+  historyToChatMessages,
+  isMainChatMessage,
+  questionAnswers,
+  takeoverFromEvent,
+  takeoverFromPending,
+  turnFailedText,
+  type ConfirmChoice,
+  type TakeoverCard,
+} from './chat/c2Chat.ts';
 
 /**
  * Derives `WorkspaceEntry[]` (folders + files) from a runner's flat relative file list,
@@ -38,26 +79,6 @@ import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/
  * - Empty query without `recursive: true` returns only root-level entries (folders first, sorted).
  * - Non-empty query or `recursive: true` returns matching folders followed by matching files.
  */
-/**
- * Reads the server's `app_connect` approval preview (carried in
- * `outbound_request`) into the card's request; anything else yields undefined.
- */
-export function parseAppConnectPreview(raw: unknown): AppConnectRequest | undefined {
-  if (typeof raw !== 'object' || raw === null) return undefined;
-  const r = raw as Record<string, unknown>;
-  const str = (v: unknown) => (typeof v === 'string' ? v : '');
-  if (r.kind !== 'app_connect' || !str(r.slug)) return undefined;
-  return {
-    slug: str(r.slug),
-    title: str(r.title) || str(r.slug),
-    authType: str(r.auth_type) || 'token',
-    ...(str(r.description) ? { description: str(r.description) } : {}),
-    ...(str(r.token_hint) ? { tokenHint: str(r.token_hint) } : {}),
-    ...(str(r.endpoint_url) ? { endpointUrl: str(r.endpoint_url) } : {}),
-    ...(r.needs_user_client === true ? { needsUserClient: true } : {}),
-  };
-}
-
 export function buildWorkspaceEntriesFromFiles(
   filePaths: readonly string[],
   rootPath: string,
@@ -124,11 +145,11 @@ export function buildWorkspaceEntriesFromFiles(
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
 export interface CloudBotConfig {
-  /** Base HTTP(S) or WS(S) URL of `agent-cored`, e.g. `http://127.0.0.1:8787` */
+  /** Base HTTP(S) or WS(S) URL of `vbot-controld`, e.g. `http://127.0.0.1:8787` */
   serverUrl: string;
-  /** Enterprise user JWT or `org:user` dev token */
+  /** Enterprise user JWT (the server is fail-closed: `org:user` dev tokens are rejected). */
   authToken: string;
-  /** Target execution Runner ID (`desktop-...` or `vm-...`) */
+  /** Runner whose workspace the file pane shows; follows the open session's cloud computer. */
   selectedRunnerId: string;
   /** Default LLM model ID */
   defaultModel: string;
@@ -140,6 +161,7 @@ export interface CloudBotConfig {
   localDesktopApiToken?: string;
 }
 
+/** A runner as `machine.status` lists it (`local_runners`). */
 export interface CloudRunnerSummary {
   runner_id: string;
   mode: 'desktop' | 'desktop_local' | 'vm' | 'cloud_vm';
@@ -151,120 +173,8 @@ export interface CloudRunnerSummary {
   last_seen_ms: number;
 }
 
-export interface CloudSessionSummary {
-  session_id: string;
-  title: string;
-  runner_id: string;
-  model: string;
-  permission_mode: string;
-  turn_status: string;
-  created_at_ms: number;
-  updated_at_ms: number;
-}
-
-interface CloudContentBlock {
-  type: 'text' | 'tool_use' | 'tool_result';
-  text?: string;
-  tool_call_id?: string;
-  tool_name?: string;
-  input?: Record<string, unknown>;
-  content?: string;
-  is_error?: boolean;
-}
-
-interface CloudStreamedThinkingPart {
-  block_index: number;
-  text_offset: number;
-  text: string;
-}
-
-interface CloudTranscriptEntry {
-  id: string;
-  session_id: string;
-  turn_id?: string;
-  event_seq?: number;
-  parent_id?: string;
-  role: 'user' | 'assistant' | 'system';
-  subtype?: string;
-  blocks: CloudContentBlock[];
-  streamed_thinking?: CloudStreamedThinkingPart[];
-  created_at_ms: number;
-}
-
-interface CloudTodoItem {
-  content: string;
-  activeForm?: string;
-  status: 'pending' | 'in_progress' | 'completed';
-}
-
-interface CloudPendingGate {
-  gate_id: string;
-  gate_kind: string;
-  turn_id: string;
-  tool_call_id: string;
-  tool_name: string;
-  reason?: string;
-  arguments?: Record<string, unknown>;
-  outbound_request?: Record<string, unknown>;
-  completed_results?: CloudContentBlock[];
-  remaining_calls?: Array<{
-    id: string;
-    name: string;
-    arguments?: Record<string, unknown>;
-  }>;
-}
-
-interface CloudQueuedMessage {
-  id: string;
-  prompt: string;
-  priority: string;
-}
-
-interface CloudChangeLedgerItem {
-  path: string;
-  change_type: 'created' | 'modified' | 'deleted';
-  added: number;
-  removed: number;
-  timestamp_ms: number;
-  updated_at_ms: number;
-}
-
-interface CloudChangeCheckpoint {
-  turn_id: string;
-  files: Record<string, { entry?: CloudChangeLedgerItem; diff?: string }>;
-}
-
-interface CloudChangesSnapshot {
-  ledger?: CloudChangeLedgerItem[];
-  diffs?: Record<string, string>;
-  checkpoints?: CloudChangeCheckpoint[];
-}
-
-interface CloudSessionHistoryResponse {
-  session?: {
-    runner_id?: string;
-    model?: string;
-    permission_mode?: PermissionMode;
-    active_turn_id?: string;
-    turn_status?: string;
-  };
-  entries?: CloudTranscriptEntry[];
-  todos?: CloudTodoItem[];
-  last_seq?: number;
-  pending_gate?: CloudPendingGate | null;
-  queue?: CloudQueuedMessage[];
-  changes?: CloudChangesSnapshot;
-  inflight_events?: CloudSessionEvent[];
-}
-
-interface CloudSessionEvent {
-  session_id: string;
-  turn_id: string;
-  seq: number;
-  timestamp_ms: number;
-  kind: string;
-  payload: Record<string, unknown>;
-}
+/** The resident session of a bot (C2 `SessionView`). */
+export type CloudSessionSummary = SessionView;
 
 interface JsonRpcResponse {
   jsonrpc: '2.0';
@@ -285,6 +195,7 @@ export interface SocketLike {
   close(): void;
 }
 
+/** The persistent cloud computer as `machine.status` reports it (`machine`). */
 export interface CloudSandboxSummary {
   sandbox_id: string;
   org_id: string;
@@ -312,20 +223,35 @@ export interface CloudAuthState {
   email: string | null;
 }
 
+/** Session state the drawer and the stream view read (from history and events). */
+export interface SessionSideData {
+  notes: string;
+  notesVersion: number;
+  reminders: ReminderView[];
+  tasks: BackgroundTaskView[];
+}
+
 export interface CloudBotSnapshot {
   connectionStatus: ConnectionStatus;
   lastError: string | null;
   config: CloudBotConfig;
   auth: CloudAuthState;
-  runners: CloudRunnerSummary[];
-  sandboxes: CloudSandboxSummary[];
   sessions: CloudSessionSummary[];
   activeSessionId: string | null;
+  /** One-line status of each session's employee (null when idle). */
+  activityBySession: Readonly<Record<string, string | null>>;
+  /** Desktop takeovers each session's employee waits on. */
+  takeoversBySession: Readonly<Record<string, readonly TakeoverCard[]>>;
+  sessionDataBySession: Readonly<Record<string, SessionSideData>>;
 }
+
+/** A `session.event` frame as delivered to `onSessionEvent` listeners. */
+export type SessionEventListener = (event: SessionEventFrame<string, Record<string, unknown>>) => void;
 
 export interface CloudBotBridgeOptions {
   initialConfig?: Partial<CloudBotConfig>;
-  createSocket?: (wsUrl: string) => SocketLike;
+  /** Opens the client socket; `protocols` carry the C2 subprotocol and the JWT. */
+  createSocket?: (wsUrl: string, protocols: string[]) => SocketLike;
   emitToUi?: (wireMessage: unknown) => void;
   fetchImpl?: typeof fetch;
   autoConnect?: boolean;
@@ -339,7 +265,8 @@ const STORAGE_KEY = 'vcoder.cloudBot.config.v1';
 const WS_OPEN = 1;
 /**
  * The platform gateway's models as of agent-core v0.3. The server's `llm.models`
- * replaces these on connect; they only cover a server too old to answer it.
+ * replaces these on connect; they only cover a server that does not answer it.
+ * They serve the default-model setting of the platform settings (`user.llm.save`).
  */
 const FALLBACK_DEFAULT_MODEL = 'claude-haiku-5.5';
 const FALLBACK_PLATFORM_MODELS: readonly PlatformModel[] = [
@@ -347,13 +274,6 @@ const FALLBACK_PLATFORM_MODELS: readonly PlatformModel[] = [
   { id: 'claude-sonnet-5.5', tier: 'standard' },
   { id: 'claude-opus-5.5', tier: 'heavy' },
 ];
-
-/** Size of one streamed text or thinking delta, by its event seq. */
-interface StreamedDelta {
-  seq: number;
-  text: number;
-  thought: number;
-}
 
 /** One model of the platform gateway's catalogue (`llm.models`). */
 interface PlatformModel {
@@ -364,6 +284,18 @@ interface PlatformModel {
   context_window?: number;
   max_output_tokens?: number;
 }
+
+/** A pending approval / question card, by the tool call id the UI keys it on. */
+interface ActionRef {
+  actionId: string;
+  kind: 'approval' | 'question';
+  toolCallId: string;
+  questions: QuestionSpec[];
+  preview?: ActionPreview;
+}
+
+const NO_RESIDENT_SESSION_ERROR = '还没有打开同事的会话：请先在左侧选择一位同事再发送。';
+const RESIDENT_SESSION_ONLY = '每位同事只有一个常驻会话，不支持新建、删除或分叉对话。';
 
 declare global {
   interface Window {
@@ -387,11 +319,12 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
       ? window.__VCODER_BOT_CONFIG__
       : {};
 
+  // Credentials never come from the query string (C2 §1.1); only the SSO
+  // redirect fragment below carries a token, and it is stripped at once.
   const queryCfg: Partial<CloudBotConfig> = {};
   if (typeof window !== 'undefined' && window.location?.search) {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get('server')) queryCfg.serverUrl = sp.get('server')!;
-    if (sp.get('token')) queryCfg.authToken = sp.get('token')!;
     if (sp.get('runner')) queryCfg.selectedRunnerId = sp.get('runner')!;
     if (sp.get('model')) queryCfg.defaultModel = sp.get('model')!;
   }
@@ -438,7 +371,6 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
       firstNonEmpty(
         hashToken,
         overrides?.authToken,
-        queryCfg.authToken,
         injected.authToken,
         persisted.authToken,
       ) ?? '',
@@ -491,267 +423,12 @@ export function buildServerHttpOrigin(serverUrl: string): string {
   return trimmed;
 }
 
-export function buildClientWsUrl(serverUrl: string, authToken: string): string {
-  const trimmed = serverUrl.trim().replace(/\/+$/, '');
-  let wsBase: string;
-  if (trimmed.startsWith('ws://') || trimmed.startsWith('wss://')) {
-    wsBase = trimmed.endsWith('/ws/client') ? trimmed : `${trimmed}/ws/client`;
-  } else if (trimmed.startsWith('https://')) {
-    wsBase = `wss://${trimmed.slice('https://'.length)}/ws/client`;
-  } else if (trimmed.startsWith('http://')) {
-    wsBase = `ws://${trimmed.slice('http://'.length)}/ws/client`;
-  } else {
-    wsBase = `ws://${trimmed}/ws/client`;
-  }
-  if (!authToken.trim()) return wsBase;
-  const sep = wsBase.includes('?') ? '&' : '?';
-  return `${wsBase}${sep}token=${encodeURIComponent(authToken.trim())}`;
+function isConflict(err: unknown): boolean {
+  return err instanceof RpcError && err.code === C2ErrorCode.Conflict;
 }
 
-export function convertCloudEntriesToHistoryMessages(
-  entries: CloudTranscriptEntry[],
-  options?: { turnStatus?: string; pendingGate?: CloudPendingGate | null },
-): HistoryChatMessage[] {
-  const resultMap = new Map<string, { content: string; isError: boolean }>();
-  for (const entry of entries) {
-    if (entry.role !== 'user') continue;
-    for (const block of entry.blocks ?? []) {
-      if (block.type === 'tool_result' && block.tool_call_id) {
-        resultMap.set(block.tool_call_id, {
-          content: block.content ?? '',
-          isError: Boolean(block.is_error),
-        });
-      }
-    }
-  }
-  for (const block of options?.pendingGate?.completed_results ?? []) {
-    if (block.type === 'tool_result' && block.tool_call_id) {
-      resultMap.set(block.tool_call_id, {
-        content: block.content ?? '',
-        isError: Boolean(block.is_error),
-      });
-    }
-  }
-
-  const isTurnActive =
-    options?.turnStatus === 'running' ||
-    options?.turnStatus === 'awaiting_approval' ||
-    options?.turnStatus === 'awaiting_question';
-  let lastAssistantIdx = -1;
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i].role === 'assistant') {
-      lastAssistantIdx = i;
-      break;
-    }
-  }
-
-  const out: HistoryChatMessage[] = [];
-  for (const [entryIdx, entry] of entries.entries()) {
-    if (entry.subtype === 'compact_boundary') {
-      const summary = entry.blocks?.find((b) => b.type === 'text')?.text ?? '';
-      out.push({
-        id: entry.id,
-        role: 'system',
-        content: summary,
-        timestamp: new Date(entry.created_at_ms || Date.now()).toISOString(),
-        systemEvent: { type: 'context_compacted' },
-      });
-      continue;
-    }
-
-    if (entry.role === 'user') {
-      if (entry.subtype === 'bootstrap') continue;
-      const textParts = (entry.blocks ?? [])
-        .filter((b) => b.type === 'text' && typeof b.text === 'string')
-        .map((b) => b.text!)
-        .join('\n')
-        .trim();
-      // Pure tool_result carrier rows are merged onto their preceding assistant toolCalls
-      if (!textParts) continue;
-      out.push({
-        id: entry.id,
-        role: 'user',
-        content: textParts,
-        timestamp: new Date(entry.created_at_ms || Date.now()).toISOString(),
-      });
-      continue;
-    }
-
-    if (entry.role === 'assistant') {
-      const blocks = entry.blocks ?? [];
-      const contentBlocks: HistoryContentBlock[] = [];
-      const toolCalls: HistoryToolCall[] = [];
-      let textAcc = '';
-      let thoughtAcc = '';
-
-      const pushContentBlock = (next: HistoryContentBlock) => {
-        const last = contentBlocks.at(-1);
-        if (next.type === 'text' && last?.type === 'text') {
-          last.content += next.content;
-          return;
-        }
-        if (next.type === 'tools' && last?.type === 'tools') {
-          last.toolCallIds.push(...next.toolCallIds);
-          return;
-        }
-        contentBlocks.push(next);
-      };
-
-      const pushThinking = (thinkingText: string) => {
-        if (!thinkingText) return;
-        thoughtAcc += thinkingText;
-        pushContentBlock({ type: 'thought', content: thinkingText, isComplete: true });
-      };
-
-      const thinkingByBlock = new Map<number, Array<{ textOffset: number; text: string }>>();
-      for (const part of entry.streamed_thinking ?? []) {
-        if (
-          typeof part.block_index !== 'number' ||
-          typeof part.text_offset !== 'number' ||
-          !Number.isInteger(part.block_index) ||
-          !Number.isInteger(part.text_offset) ||
-          part.block_index < 0 ||
-          part.block_index > blocks.length ||
-          part.text_offset < 0 ||
-          typeof part.text !== 'string' ||
-          !part.text
-        ) {
-          continue;
-        }
-        const list = thinkingByBlock.get(part.block_index) ?? [];
-        list.push({ textOffset: part.text_offset, text: part.text });
-        thinkingByBlock.set(part.block_index, list);
-      }
-
-      for (const [index, block] of blocks.entries()) {
-        const displayParts = thinkingByBlock.get(index) ?? [];
-        if (block.type === 'text') {
-          const text = block.text ?? '';
-          if (text) {
-            textAcc += (textAcc ? '\n' : '') + text;
-          }
-          let offset = 0;
-          for (const part of displayParts) {
-            if (part.textOffset < offset || part.textOffset > text.length) continue;
-            if (part.textOffset > offset) {
-              pushContentBlock({ type: 'text', content: text.slice(offset, part.textOffset) });
-            }
-            pushThinking(part.text);
-            offset = part.textOffset;
-          }
-          if (offset < text.length) {
-            pushContentBlock({ type: 'text', content: text.slice(offset) });
-          }
-          continue;
-        }
-
-        for (const part of displayParts) {
-          if (part.textOffset === 0) {
-            pushThinking(part.text);
-          }
-        }
-        if (block.type === 'tool_use' && block.tool_call_id) {
-          const matched = resultMap.get(block.tool_call_id);
-          if (!matched && isTurnActive && entryIdx === lastAssistantIdx) {
-            // Unresolved tool calls in the active turn are re-emitted as live
-            // `tool_use` / `confirmation_request` runtime events after snapshot load.
-            continue;
-          }
-          toolCalls.push({
-            id: block.tool_call_id,
-            name: block.tool_name ?? 'Tool',
-            input: block.input ?? {},
-            result: matched?.content,
-            error: matched?.isError ? matched.content : undefined,
-            status: matched?.isError ? 'failed' : 'completed',
-          });
-          pushContentBlock({ type: 'tools', toolCallIds: [block.tool_call_id] });
-        }
-      }
-
-      for (const part of thinkingByBlock.get(blocks.length) ?? []) {
-        if (part.textOffset === 0) {
-          pushThinking(part.text);
-        }
-      }
-
-      if (!textAcc && !thoughtAcc && toolCalls.length === 0) {
-        continue;
-      }
-
-      out.push({
-        id: entry.id,
-        role: 'assistant',
-        content: textAcc,
-        thought: thoughtAcc || undefined,
-        toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
-        contentBlocks: contentBlocks.length > 0 ? contentBlocks : undefined,
-        timestamp: new Date(entry.created_at_ms || Date.now()).toISOString(),
-      });
-    }
-  }
-  return out;
-}
-
-function inferConfirmationType(toolName: string): ConfirmationType {
-  switch (toolName) {
-    case 'Bash':
-    case 'bash.exec':
-    case 'local__bash':
-      return 'bash';
-    case 'Write':
-    case 'Edit':
-    case 'fs.write':
-    case 'fs.edit':
-    case 'local__write':
-    case 'local__edit':
-      return 'file_write';
-    case 'ExitPlanMode':
-    case 'plan.exit':
-      return 'plan';
-    case 'AskUserQuestion':
-    case 'ask_user': // bot-lite 的提问工具
-    case 'user.ask':
-      return 'user_question';
-    default:
-      return toolName.startsWith('mcp__') ? 'mcp' : 'dangerous';
-  }
-}
-
-/** bot-lite ask_user 入参（questions[] 或顶层 question/options，multi）转成 UserQuestion[]。 */
-function askUserQuestions(args: Record<string, unknown>): UserQuestion[] {
-  const toOne = (raw: unknown): UserQuestion | null => {
-    const r = (raw ?? {}) as { question?: unknown; options?: unknown; multi?: unknown; multiSelect?: unknown };
-    if (typeof r.question !== 'string' || !r.question.trim()) return null;
-    return {
-      question: r.question,
-      options: Array.isArray(r.options) ? (r.options as string[]) : [],
-      multiSelect: r.multiSelect === true || r.multi === true,
-    } as UserQuestion;
-  };
-  const list = Array.isArray(args.questions) && args.questions.length > 0 ? args.questions : [args];
-  return list.map(toOne).filter((q): q is UserQuestion => q !== null);
-}
-
-function extractDiffTargetPath(unifiedDiff: string, fallbackPath?: string): string {
-  const plusMatch = unifiedDiff.match(/^\+\+\+\s+(?:b\/)?(.+)$/m);
-  if (plusMatch && plusMatch[1] && plusMatch[1].trim() !== '/dev/null') {
-    return plusMatch[1].trim();
-  }
-  const minusMatch = unifiedDiff.match(/^---\s+(?:a\/)?(.+)$/m);
-  if (minusMatch && minusMatch[1] && minusMatch[1].trim() !== '/dev/null') {
-    return minusMatch[1].trim();
-  }
-  return fallbackPath ? fallbackPath.replace(/^(?:\.\/)+/, '') : 'workspace-change';
-}
-
-function scopedToolKey(sessionId: string, toolCallId: string): string {
-  return `${sessionId}\u0000${toolCallId}`;
-}
-
-interface ChangeCheckpoint {
-  turnId: string;
-  files: Map<string, { entry?: ChangeLedgerEntry; diff?: string }>;
+function emptySideData(): SessionSideData {
+  return { notes: '', notesVersion: 0, reminders: [], tasks: [] };
 }
 
 export class CloudBotBridgeController {
@@ -759,13 +436,10 @@ export class CloudBotBridgeController {
   private socket: SocketLike | null = null;
   private connectionStatus: ConnectionStatus = 'disconnected';
   private lastError: string | null = null;
-  private runners: CloudRunnerSummary[] = [];
-  private sandboxes: CloudSandboxSummary[] = [];
   private sessions: CloudSessionSummary[] = [];
   private activeSessionId: string | null = null;
   private sessionSelectionGeneration = 0;
   private connectionGeneration = 0;
-  private permissionMode: PermissionMode = 'default';
   private persistedUiState: unknown = undefined;
   private auth: CloudAuthState = {
     ssoEnabled: false,
@@ -783,46 +457,41 @@ export class CloudBotBridgeController {
   private rpcSeq = 0;
   private pendingRpc = new Map<
     string,
-    { resolve: (val: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+    {
+      method: string;
+      resolve: (val: unknown) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
   private subscribedSeqBySession = new Map<string, number>();
   private subscribedSessions = new Set<string>();
   private gappedSessions = new Set<string>();
-  private pendingHistoryBuffers = new Map<
-    string,
-    { generation: number; events: CloudSessionEvent[] }
-  >();
-  private approvalGateByToolCall = new Map<string, string>();
-  private questionGateByToolCall = new Map<string, string>();
-  private streamOutputByToolCall = new Map<string, string>();
-  private toolInputByCallId = new Map<string, Record<string, unknown>>();
-  private latestDiffBySession = new Map<string, Map<string, string>>();
-  private changeLedgerBySession = new Map<string, Map<string, ChangeLedgerEntry>>();
-  private changeCheckpointsBySession = new Map<string, ChangeCheckpoint[]>();
-  private entriesBySession = new Map<string, CloudTranscriptEntry[]>();
+  private pendingHistoryBuffers = new Map<string, { generation: number; events: SessionEventFrame[] }>();
+
+  /** Chat state per session. */
+  private inboxBySession = new Map<string, SessionInbox>();
   private knownMessageIdsBySession = new Map<string, Set<string>>();
-  private localSubmittedPromptsBySession = new Map<string, string[]>();
-  private queueItemsBySession = new Map<string, Array<{ id: string; text: string; priority: 'now' | 'next' }>>();
+  private actionsBySession = new Map<string, Map<string, ActionRef>>();
+  private activityBySession: Record<string, string | null> = {};
+  private takeoversBySession: Record<string, readonly TakeoverCard[]> = {};
+  private sessionDataBySession: Record<string, SessionSideData> = {};
+  private botBySession = new Map<string, { botId: string; name: string }>();
   private queueRevision = 0;
+
   private userDefaultModel = '';
   private userByokEnabled = false;
   private discoveredModels: string[] = [];
   private platformModels: readonly PlatformModel[] = FALLBACK_PLATFORM_MODELS;
   private platformDefaultModel = FALLBACK_DEFAULT_MODEL;
-  private sessionModelBySession = new Map<string, string>();
-  private pendingNewSessionModel = '';
-  /**
-   * Sizes of the running turn's streamed deltas by event seq, so a model_retry
-   * can retract what the failed attempt streamed (from its discard_from_seq).
-   */
-  private streamedDeltasBySession = new Map<string, StreamedDelta[]>();
 
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private disposed = false;
   private listeners = new Set<() => void>();
+  private sessionEventListeners = new Set<SessionEventListener>();
 
-  private readonly createSocket: (wsUrl: string) => SocketLike;
+  private readonly createSocket: (wsUrl: string, protocols: string[]) => SocketLike;
   private readonly emitToUi: (wireMessage: unknown) => void;
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly suppressWorkspaceState: boolean;
@@ -834,7 +503,7 @@ export class CloudBotBridgeController {
     this.persistConfig = options.persistConfig !== false;
     this.createSocket =
       options.createSocket ??
-      ((wsUrl: string) => new WebSocket(wsUrl) as unknown as SocketLike);
+      ((wsUrl: string, protocols: string[]) => new WebSocket(wsUrl, protocols) as unknown as SocketLike);
     this.emitToUi =
       options.emitToUi ??
       ((wireMessage: unknown) => {
@@ -858,6 +527,14 @@ export class CloudBotBridgeController {
     };
   }
 
+  /** Every `session.event` of a subscribed session (drawers refresh their data from it). */
+  onSessionEvent(listener: SessionEventListener): () => void {
+    this.sessionEventListeners.add(listener);
+    return () => {
+      this.sessionEventListeners.delete(listener);
+    };
+  }
+
   getSnapshot(): CloudBotSnapshot {
     if (!this.cachedSnapshot) {
       this.cachedSnapshot = {
@@ -865,10 +542,11 @@ export class CloudBotBridgeController {
         lastError: this.lastError,
         config: this.config,
         auth: this.auth,
-        runners: this.runners,
-        sandboxes: this.sandboxes,
         sessions: this.sessions,
         activeSessionId: this.activeSessionId,
+        activityBySession: this.activityBySession,
+        takeoversBySession: this.takeoversBySession,
+        sessionDataBySession: this.sessionDataBySession,
       };
     }
     return this.cachedSnapshot;
@@ -945,7 +623,6 @@ export class CloudBotBridgeController {
       authRequired: false, sandboxPoolReady: false,
       orgId: null, userId: null, displayName: null, email: null,
     };
-    this.permissionMode = 'default';
     this.connectionStatus = 'disconnected';
     this.lastError = null;
     this.reconnectAttempts = 0;
@@ -965,16 +642,27 @@ export class CloudBotBridgeController {
     } catch { /* unavailable browser storage */ }
   }
 
+  /**
+   * Points the file pane at a runner's workspace. The chat stays on the open
+   * resident session: the session belongs to its employee, not to a runner.
+   */
   selectRunner(runnerId: string): void {
-    if (this.activeSessionId) {
-      const boundRunner =
-        this.sessions.find((s) => s.session_id === this.activeSessionId)?.runner_id ??
-        this.config.selectedRunnerId;
-      if (boundRunner !== runnerId) {
-        this.resetActiveSession();
-      }
-    }
     this.updateConfig({ selectedRunnerId: runnerId });
+  }
+
+  /** Bot names and ids of the resident sessions (sessions carry no title in C2). */
+  setBotDirectory(bots: ReadonlyArray<{ bot_id: string; session_id: string; name: string }>): void {
+    let changed = bots.length !== this.botBySession.size;
+    for (const b of bots) {
+      if (!b.session_id) continue;
+      const prev = this.botBySession.get(b.session_id);
+      if (!prev || prev.name !== b.name || prev.botId !== b.bot_id) changed = true;
+    }
+    if (!changed) return;
+    this.botBySession = new Map(
+      bots.filter((b) => b.session_id).map((b) => [b.session_id, { botId: b.bot_id, name: b.name }]),
+    );
+    this.emitSessionLists();
   }
 
   async fetchServerAuthConfig(): Promise<void> {
@@ -1055,35 +743,26 @@ export class CloudBotBridgeController {
       displayName: null,
       email: null,
     };
-    this.runners = [];
     this.sessions = [];
-    this.sandboxes = [];
     this.subscribedSeqBySession.clear();
     this.subscribedSessions.clear();
     this.gappedSessions.clear();
     this.pendingHistoryBuffers.clear();
-    this.approvalGateByToolCall.clear();
-    this.questionGateByToolCall.clear();
-    this.streamOutputByToolCall.clear();
-    this.toolInputByCallId.clear();
-    this.latestDiffBySession.clear();
-    this.changeLedgerBySession.clear();
-    this.changeCheckpointsBySession.clear();
-    this.entriesBySession.clear();
+    this.inboxBySession.clear();
     this.knownMessageIdsBySession.clear();
-    this.localSubmittedPromptsBySession.clear();
-    this.queueItemsBySession.clear();
+    this.actionsBySession.clear();
+    this.activityBySession = {};
+    this.takeoversBySession = {};
+    this.sessionDataBySession = {};
+    this.botBySession.clear();
     this.userDefaultModel = '';
     this.userByokEnabled = false;
     this.discoveredModels = [];
-    this.sessionModelBySession.clear();
-    this.pendingNewSessionModel = '';
-    this.streamedDeltasBySession.clear();
     this.sendHostMessage({ type: 'sessions', data: [] });
     this.sendHostMessage({ type: 'historySessions', data: [] });
   }
 
-  async refreshIdentityAndSandboxes(): Promise<void> {
+  async refreshIdentity(): Promise<void> {
     if (!this.socket || this.socket.readyState !== WS_OPEN) return;
     const generation = this.connectionGeneration;
     try {
@@ -1105,43 +784,7 @@ export class CloudBotBridgeController {
       };
       this.notifyListeners();
     } catch {
-      // ignore if older server
-    }
-
-    if (generation !== this.connectionGeneration || this.disposed) return;
-    try {
-      const sbRes = await this.callCloudRpc<{ sandboxes?: CloudSandboxSummary[] }>(
-        'sandbox.list',
-        {},
-      );
-      if (generation !== this.connectionGeneration || this.disposed) return;
-      this.sandboxes = Array.isArray(sbRes?.sandboxes) ? sbRes.sandboxes : [];
-      this.notifyListeners();
-    } catch {
-      // ignore
-    }
-  }
-
-  async provisionCloudSandbox(
-    options: { repoUrl?: string; gitBranch?: string; forceNew?: boolean } = {},
-  ): Promise<CloudSandboxSummary> {
-    const inst = await this.callCloudRpc<CloudSandboxSummary>('sandbox.provision', {
-      repo_url: options.repoUrl?.trim() || undefined,
-      git_branch: options.gitBranch?.trim() || undefined,
-      force_new: Boolean(options.forceNew),
-    });
-    await this.refreshIdentityAndSandboxes();
-    await this.refreshRunners();
-    this.selectRunner(inst.sandbox_id);
-    return inst;
-  }
-
-  async releaseCloudSandbox(sandboxId: string): Promise<void> {
-    await this.callCloudRpc('sandbox.release', { sandbox_id: sandboxId });
-    await this.refreshIdentityAndSandboxes();
-    await this.refreshRunners();
-    if (this.config.selectedRunnerId === sandboxId) {
-      this.updateConfig({ selectedRunnerId: this.runners[0]?.runner_id ?? '' });
+      // transient; the next connect retries
     }
   }
 
@@ -1181,10 +824,11 @@ export class CloudBotBridgeController {
     this.connectionStatus = this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
     this.notifyListeners();
 
-    const wsUrl = buildClientWsUrl(this.config.serverUrl, this.config.authToken);
+    // The JWT travels in Sec-WebSocket-Protocol, never in the URL (C2 §1.1).
+    const wsUrl = buildClientWsUrl(this.config.serverUrl);
     let ws: SocketLike;
     try {
-      ws = this.createSocket(wsUrl);
+      ws = this.createSocket(wsUrl, clientWsProtocols(this.config.authToken));
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
       this.scheduleReconnect();
@@ -1203,11 +847,12 @@ export class CloudBotBridgeController {
       this.notifyListeners();
 
       void this.syncUserLLMConfig();
-      void this.refreshIdentityAndSandboxes();
-      void this.refreshRunners();
+      void this.refreshIdentity();
       void this.refreshSessions();
       if (this.activeSessionId) {
-        void this.ensureSubscribed(this.activeSessionId);
+        // Reopen through history: events missed while disconnected may include
+        // transient message deltas that no replay brings back.
+        void this.openSession(this.activeSessionId).catch(() => undefined);
       }
     };
 
@@ -1229,25 +874,43 @@ export class CloudBotBridgeController {
         this.gappedSessions.add(sid);
       }
       this.rejectAllPendingRpc(new Error('WebSocket connection closed'));
-      if (opened || !this.fetchImpl || !this.config.authToken.trim()) {
+      if (opened || !this.config.authToken.trim()) {
         this.scheduleReconnect();
         return;
       }
-      // 浏览器 WebSocket 拿不到 401，握手失败后用 HTTP 探测：令牌被拒就别再用它无限重试。
+      // 浏览器 WebSocket 拿不到握手的 401：用 HTTP RPC 探测令牌是否被拒，被拒就别再无限重试。
       const generation = this.connectionGeneration;
-      void this.fetchImpl(wsUrl.replace(/^ws/i, 'http'))
-        .then((res) => res.status === 401, () => false)
-        .then((rejected) => {
-          if (generation !== this.connectionGeneration || this.disposed || this.socket) return;
-          if (!rejected) {
-            this.scheduleReconnect();
-            return;
-          }
-          this.connectionStatus = 'disconnected';
-          this.lastError = '登录已失效，请重新登录。';
-          this.notifyListeners();
-        });
+      void this.probeTokenRejected().then((rejected) => {
+        if (generation !== this.connectionGeneration || this.disposed || this.socket) return;
+        if (!rejected) {
+          this.scheduleReconnect();
+          return;
+        }
+        this.connectionStatus = 'disconnected';
+        this.lastError = '登录已失效，请重新登录。';
+        this.notifyListeners();
+      });
     };
+  }
+
+  /** `POST /rpc auth.whoami` with the token as a Bearer header: true when the server rejects it. */
+  private async probeTokenRejected(): Promise<boolean> {
+    if (!this.fetchImpl) return false;
+    try {
+      const res = await this.fetchImpl(`${buildServerHttpOrigin(this.config.serverUrl)}/rpc`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.config.authToken.trim()}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 'auth_probe', method: 'auth.whoami', params: {} }),
+      });
+      if (res.status === 401) return true;
+      const body = (await res.json().catch(() => null)) as JsonRpcResponse | null;
+      return body?.error?.code === C2ErrorCode.Unauthorized;
+    } catch {
+      return false;
+    }
   }
 
   dispose(): void {
@@ -1281,13 +944,17 @@ export class CloudBotBridgeController {
     this.pendingRpc.clear();
   }
 
+  /**
+   * Calls a C2 method. A JSON-RPC error rejects with `RpcError`, keeping its
+   * code (e.g. -32009 conflict, -32029 quota) for callers to branch on.
+   */
   async callCloudRpc<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
     timeoutMs = 20_000,
   ): Promise<T> {
     if (!this.socket || this.socket.readyState !== WS_OPEN) {
-      throw new Error('尚未连接到 agent-cored 云端控制面');
+      throw new Error('尚未连接到云端控制面');
     }
     const generation = this.connectionGeneration;
     this.rpcSeq += 1;
@@ -1305,6 +972,7 @@ export class CloudBotBridgeController {
         reject(new Error(`RPC ${method} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       this.pendingRpc.set(id, {
+        method,
         resolve: (v) => resolve(v as T),
         reject,
         timer,
@@ -1330,7 +998,7 @@ export class CloudBotBridgeController {
       clearTimeout(pending.timer);
       this.pendingRpc.delete(key);
       if (frame.error) {
-        pending.reject(new Error(`[${frame.error.code}] ${frame.error.message}`));
+        pending.reject(new RpcError(pending.method, frame.error.code, frame.error.message));
       } else {
         pending.resolve(frame.result);
       }
@@ -1338,18 +1006,20 @@ export class CloudBotBridgeController {
     }
 
     if (frame.method === 'session.event' && frame.params) {
-      const evt = frame.params as CloudSessionEvent;
+      const evt = frame.params as SessionEventFrame;
       const pendingBuf = this.pendingHistoryBuffers.get(evt.session_id);
       if (pendingBuf) {
         pendingBuf.events.push(evt);
         return;
       }
       const prevSeq = this.subscribedSeqBySession.get(evt.session_id) ?? 0;
-      // Replay may include the last acknowledged event; applying it twice would
-      // duplicate text and inflate the change ledger's cumulative line counts.
-      if (evt.seq <= prevSeq) return;
-      this.subscribedSeqBySession.set(evt.session_id, evt.seq);
-      this.translateCloudSessionEvent(evt);
+      // Transient kinds (message_delta, activity) may come without a seq of their own.
+      if (typeof evt.seq === 'number' && evt.seq > 0) {
+        // Replay may include the last acknowledged event; never apply it twice.
+        if (evt.seq <= prevSeq) return;
+        this.subscribedSeqBySession.set(evt.session_id, evt.seq);
+      }
+      this.translateSessionEvent(evt);
     }
   }
 
@@ -1362,118 +1032,72 @@ export class CloudBotBridgeController {
     this.sendHostMessage({ type: 'runtimeEvent', data: event });
   }
 
-  async refreshRunners(): Promise<CloudRunnerSummary[]> {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return this.runners;
-    const generation = this.connectionGeneration;
-    try {
-      const res = await this.callCloudRpc<{ runners?: CloudRunnerSummary[] }>('runner.list', {});
-      if (generation !== this.connectionGeneration || this.disposed) return this.runners;
-      this.runners = Array.isArray(res?.runners) ? res.runners : [];
-      if (
-        !this.config.selectedRunnerId &&
-        this.runners.length > 0
-      ) {
-        // Prefer local desktop runner when running inside Desktop Shell, else first online runner
-        const preferred =
-          (this.config.desktopMode
-            ? this.runners.find((r) => r.mode === 'desktop' || r.mode === 'desktop_local')
-            : undefined) ?? this.runners[0];
-        this.config = { ...this.config, selectedRunnerId: preferred.runner_id };
-      }
-      this.notifyListeners();
-      void this.refreshWorkspaceContext();
-    } catch {
-      // ignore transient errors
-    }
-    return this.runners;
-  }
-
   async refreshSessions(): Promise<CloudSessionSummary[]> {
     if (!this.socket || this.socket.readyState !== WS_OPEN) return this.sessions;
     const generation = this.connectionGeneration;
     try {
-      const res = await this.callCloudRpc<{ sessions?: CloudSessionSummary[] }>('session.list', {
-        limit: 100,
-      });
+      const res = await this.callCloudRpc<{ sessions?: SessionView[] }>('session.list', { limit: 100 });
       if (generation !== this.connectionGeneration || this.disposed) return this.sessions;
       this.sessions = Array.isArray(res?.sessions) ? res.sessions : [];
-      for (const s of this.sessions) {
-        const trimmed = typeof s.model === 'string' ? s.model.trim() : '';
-        if (trimmed) {
-          this.sessionModelBySession.set(s.session_id, trimmed);
-        } else {
-          this.sessionModelBySession.delete(s.session_id);
-        }
-      }
       this.notifyListeners();
-      if (this.activeSessionId) {
-        this.emitModelState(this.activeSessionId);
-      }
-
-      const uiSessions: Session[] = this.sessions.map((s) => ({
-        id: s.session_id,
-        title: s.title || 'New Chat',
-        createdAt: new Date(s.created_at_ms).toISOString(),
-        updatedAt: new Date(s.updated_at_ms || s.created_at_ms).toISOString(),
-      }));
-      const histSessions: HistorySession[] = this.sessions.map((s) => ({
-        id: s.session_id,
-        title: s.title || 'New Chat',
-        createdAt: new Date(s.created_at_ms).toISOString(),
-        updatedAt: new Date(s.updated_at_ms || s.created_at_ms).toISOString(),
-        projectKey: s.runner_id || 'cloud',
-      }));
-
-      this.sendHostMessage({ type: 'sessions', data: uiSessions });
-      if (!this.activeSessionId && uiSessions.length > 0) {
-        this.sendHostMessage({ type: 'currentSession', data: { sessionId: null } });
-      }
-      this.sendHostMessage({ type: 'historySessions', data: histSessions });
+      this.emitSessionLists();
     } catch {
       // ignore
     }
     return this.sessions;
   }
 
+  /** Session lists for the UI, titled by their bot. */
+  private emitSessionLists(): void {
+    const titled = this.sessions.map((s) => ({
+      id: s.session_id,
+      title: this.botBySession.get(s.session_id)?.name || '数字员工',
+      createdAt: new Date(s.created_at_ms).toISOString(),
+      updatedAt: new Date(s.updated_at_ms || s.created_at_ms).toISOString(),
+    }));
+    const uiSessions: Session[] = titled;
+    const histSessions: HistorySession[] = titled.map((s, i) => ({
+      ...s,
+      projectKey: this.sessions[i].runner_id || 'cloud',
+    }));
+    this.sendHostMessage({ type: 'sessions', data: uiSessions });
+    if (!this.activeSessionId && uiSessions.length > 0) {
+      this.sendHostMessage({ type: 'currentSession', data: { sessionId: null } });
+    }
+    this.sendHostMessage({ type: 'historySessions', data: histSessions });
+  }
+
   private async refreshWorkspaceContext(): Promise<void> {
     if (this.suppressWorkspaceState) return;
-    const runner = this.runners.find((r) => r.runner_id === this.config.selectedRunnerId);
-    const root = runner?.workspace_root || (this.config.selectedRunnerId ? `runner://${this.config.selectedRunnerId}` : 'cloud://unassigned');
-    const name = root.split(/[\\/]/).filter(Boolean).pop() || 'VCoder Cloud';
-
+    const runnerId = this.config.selectedRunnerId;
+    let root = runnerId ? `runner://${runnerId}` : 'cloud://unassigned';
     let gitBranch: string | null = null;
-    if (runner && this.socket?.readyState === WS_OPEN) {
+    if (runnerId && this.socket?.readyState === WS_OPEN) {
       try {
         const snap = await this.callCloudRpc<{
           workspace_root?: string;
           git_branch?: string;
           files?: string[];
-        }>('workspace.files', { runner_id: runner.runner_id, max_files: 250 });
+        }>('workspace.files', { runner_id: runnerId, max_files: 250 });
         gitBranch = snap.git_branch ?? null;
+        if (snap.workspace_root) root = snap.workspace_root;
         if (Array.isArray(snap.files)) {
           this.sendHostMessage({
             type: 'workspaceEntries',
-            data: buildWorkspaceEntriesFromFiles(snap.files, snap.workspace_root || root, {
-              recursive: true,
-            }),
+            data: buildWorkspaceEntriesFromFiles(snap.files, root, { recursive: true }),
           });
         }
       } catch {
-        // runner may be busy or offline
+        // the cloud computer may be asleep
       }
     }
 
     const wsState: DesktopWorkspaceState = {
       workspaceRoot: root,
-      workspaceName: name,
+      workspaceName: root.split(/[\\/]/).filter(Boolean).pop() || 'VBot Cloud',
       gitBranch,
       isGitRepo: Boolean(gitBranch),
-      recentProjects: this.runners.map((r) => ({
-        path: r.workspace_root || r.runner_id,
-        name: `${r.runner_id} (${r.mode === 'desktop' || r.mode === 'desktop_local' ? 'Local Bot' : 'Cloud VM'})`,
-        gitBranch: null,
-        lastOpenedAt: r.last_seen_ms,
-      })),
+      recentProjects: [],
       worktrees: [],
       gitChanges: [],
     };
@@ -1484,15 +1108,18 @@ export class CloudBotBridgeController {
     if (!sessionId || this.subscribedSessions.has(sessionId)) return;
     if (!this.socket || this.socket.readyState !== WS_OPEN) return;
     const generation = this.connectionGeneration;
-    const afterSeq = this.subscribedSeqBySession.get(sessionId) ?? 0;
+    const afterSeq = this.subscribedSeqBySession.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
     const subRes = await this.callCloudRpc<{ last_seq?: number }>('session.subscribe', {
       session_id: sessionId,
       after_seq: afterSeq,
     });
     if (generation !== this.connectionGeneration || this.disposed) return;
     this.subscribedSessions.add(sessionId);
-    if (typeof subRes?.last_seq === 'number' && subRes.last_seq > afterSeq) {
-      this.subscribedSeqBySession.set(sessionId, Math.max(this.subscribedSeqBySession.get(sessionId) ?? 0, subRes.last_seq));
+    if (typeof subRes?.last_seq === 'number') {
+      this.subscribedSeqBySession.set(
+        sessionId,
+        Math.max(this.subscribedSeqBySession.get(sessionId) ?? 0, subRes.last_seq),
+      );
     }
   }
 
@@ -1503,126 +1130,202 @@ export class CloudBotBridgeController {
     this.sendHostMessage({ type: 'currentSession', data: { sessionId: null } });
   }
 
-  private hydrateChangesSnapshot(sessionId: string, changes: CloudChangesSnapshot): void {
-    const ledger = new Map<string, ChangeLedgerEntry>();
-    for (const item of changes.ledger ?? []) {
-      ledger.set(item.path, {
-        sessionId,
-        path: item.path,
-        changeType: item.change_type,
-        status: 'applied',
-        added: item.added,
-        removed: item.removed,
-        timestamp: item.timestamp_ms,
-        updatedAt: item.updated_at_ms,
-        canRevert: false,
-      });
-    }
-    this.changeLedgerBySession.set(sessionId, ledger);
+  // ── Per-session chat state ─────────────────────────────────────────────────
 
-    const diffs = new Map<string, string>();
-    if (changes.diffs && typeof changes.diffs === 'object') {
-      for (const [path, diff] of Object.entries(changes.diffs)) {
-        if (typeof diff === 'string') {
-          diffs.set(path, diff);
-        }
-      }
+  private inbox(sessionId: string): SessionInbox {
+    let inbox = this.inboxBySession.get(sessionId);
+    if (!inbox) {
+      inbox = new SessionInbox();
+      this.inboxBySession.set(sessionId, inbox);
     }
-    this.latestDiffBySession.set(sessionId, diffs);
-
-    const checkpoints: ChangeCheckpoint[] = [];
-    for (const cp of changes.checkpoints ?? []) {
-      const files = new Map<string, { entry?: ChangeLedgerEntry; diff?: string }>();
-      for (const [path, state] of Object.entries(cp.files ?? {})) {
-        files.set(path, {
-          entry: state.entry
-            ? {
-                sessionId,
-                path: state.entry.path,
-                changeType: state.entry.change_type,
-                status: 'applied',
-                added: state.entry.added,
-                removed: state.entry.removed,
-                timestamp: state.entry.timestamp_ms,
-                updatedAt: state.entry.updated_at_ms,
-                canRevert: false,
-              }
-            : undefined,
-          diff: state.diff,
-        });
-      }
-      checkpoints.push({ turnId: cp.turn_id, files });
-    }
-    this.changeCheckpointsBySession.set(sessionId, checkpoints);
-    this.emitChangeLedger(sessionId);
+    return inbox;
   }
 
-  private clearSessionGates(sessionId: string, keepToolCallId?: string): void {
-    const prefix = `${sessionId}\u0000`;
-    for (const key of Array.from(this.approvalGateByToolCall.keys())) {
-      if (!key.startsWith(prefix)) continue;
-      const callId = key.slice(prefix.length);
-      this.approvalGateByToolCall.delete(key);
-      if (callId && callId !== keepToolCallId) {
-        this.sendRuntimeEvent({
-          type: 'permission_resolved',
-          sessionId,
-          timestamp: Date.now(),
-          request: { id: callId },
-        });
-      }
+  private knownIds(sessionId: string): Set<string> {
+    let ids = this.knownMessageIdsBySession.get(sessionId);
+    if (!ids) {
+      ids = new Set();
+      this.knownMessageIdsBySession.set(sessionId, ids);
     }
-    for (const key of Array.from(this.questionGateByToolCall.keys())) {
-      if (!key.startsWith(prefix)) continue;
-      const callId = key.slice(prefix.length);
-      this.questionGateByToolCall.delete(key);
-      if (callId && callId !== keepToolCallId) {
-        this.sendRuntimeEvent({
-          type: 'permission_resolved',
-          sessionId,
-          timestamp: Date.now(),
-          request: { id: callId },
-        });
-      }
-    }
+    return ids;
   }
 
-  private emitPendingGate(sessionId: string, gate: CloudPendingGate, ts: number): void {
-    const tKey = scopedToolKey(sessionId, gate.tool_call_id);
-    if (gate.gate_kind === 'question') {
-      if (this.questionGateByToolCall.get(tKey) === gate.gate_id) return;
-      this.translateCloudSessionEvent({
-        session_id: sessionId,
-        turn_id: gate.turn_id,
-        seq: 0,
-        timestamp_ms: ts,
-        kind: 'question_requested',
-        payload: {
-          question_id: gate.gate_id,
-          tool_call_id: gate.tool_call_id,
-          arguments: gate.arguments ?? {},
-        },
-      });
-      return;
+  private actions(sessionId: string): Map<string, ActionRef> {
+    let refs = this.actionsBySession.get(sessionId);
+    if (!refs) {
+      refs = new Map();
+      this.actionsBySession.set(sessionId, refs);
     }
-    if (this.approvalGateByToolCall.get(tKey) === gate.gate_id) return;
-    this.translateCloudSessionEvent({
-      session_id: sessionId,
-      turn_id: gate.turn_id,
-      seq: 0,
-      timestamp_ms: ts,
-      kind: 'approval_requested',
-      payload: {
-        approval_id: gate.gate_id,
-        tool_call_id: gate.tool_call_id,
-        tool_name: gate.tool_name,
-        reason: gate.reason || `Approve ${gate.tool_name}`,
-        arguments: gate.arguments ?? {},
-        ...(gate.outbound_request ? { outbound_request: gate.outbound_request } : {}),
+    return refs;
+  }
+
+  private findAction(sessionId: string, toolCallId: string, actionId?: string): ActionRef | undefined {
+    const refs = this.actionsBySession.get(sessionId);
+    if (actionId) {
+      for (const ref of refs?.values() ?? []) if (ref.actionId === actionId) return ref;
+      for (const all of this.actionsBySession.values()) {
+        for (const ref of all.values()) if (ref.actionId === actionId) return ref;
+      }
+    }
+    return refs?.get(toolCallId);
+  }
+
+  private setActivity(sessionId: string, text: string | null): void {
+    if ((this.activityBySession[sessionId] ?? null) === text) return;
+    this.activityBySession = { ...this.activityBySession, [sessionId]: text };
+    this.notifyListeners();
+  }
+
+  private setTakeovers(sessionId: string, cards: readonly TakeoverCard[]): void {
+    this.takeoversBySession = { ...this.takeoversBySession, [sessionId]: cards };
+    this.notifyListeners();
+  }
+
+  private patchSideData(sessionId: string, patch: Partial<SessionSideData>): void {
+    const prev = this.sessionDataBySession[sessionId] ?? emptySideData();
+    this.sessionDataBySession = { ...this.sessionDataBySession, [sessionId]: { ...prev, ...patch } };
+    this.notifyListeners();
+  }
+
+  /** Shows the card of a pending approval or question. */
+  private showAction(sessionId: string, action: PendingActionView & { questions?: QuestionSpec[] }, ts: number): void {
+    if (action.kind === 'takeover') return;
+    const questions = action.questions ?? action.preview?.questions ?? [];
+    this.actions(sessionId).set(action.tool_call_id, {
+      actionId: action.action_id,
+      kind: action.kind,
+      toolCallId: action.tool_call_id,
+      questions,
+      ...(action.preview ? { preview: action.preview } : {}),
+    });
+    const card = confirmationFor(action);
+    this.sendRuntimeEvent({
+      type: 'confirmation_request',
+      sessionId,
+      timestamp: ts,
+      request: {
+        id: action.action_id,
+        confirmationId: action.action_id,
+        confirmationType: card.confirmationType,
+        toolCallId: action.tool_call_id,
+        summary: card.summary,
+        details: card.details,
       },
     });
   }
 
+  /** Withdraws the card of a resolved approval or question. */
+  private hideAction(sessionId: string, toolCallId: string, actionId?: string): void {
+    const ref = this.findAction(sessionId, toolCallId, actionId);
+    const callId = ref?.toolCallId ?? toolCallId;
+    this.actionsBySession.get(sessionId)?.delete(callId);
+    if (!callId) return;
+    this.sendRuntimeEvent({
+      type: 'permission_resolved',
+      sessionId,
+      timestamp: Date.now(),
+      request: { id: callId },
+    });
+  }
+
+  private clearActions(sessionId: string): void {
+    for (const ref of Array.from(this.actionsBySession.get(sessionId)?.values() ?? [])) {
+      this.hideAction(sessionId, ref.toolCallId);
+    }
+  }
+
+  private emitQueueSnapshot(sessionId: string): void {
+    this.queueRevision += 1;
+    this.sendRuntimeEvent({
+      type: 'queue_changed',
+      sessionId,
+      timestamp: Date.now(),
+      revision: this.queueRevision,
+      items: this.inbox(sessionId).rows().map((row) => ({
+        id: row.id,
+        text: row.text,
+        mode: 'prompt',
+        priority: 'next',
+        editable: true,
+      })),
+    });
+  }
+
+  private emitSessionEvent(evt: SessionEventFrame): void {
+    for (const fn of this.sessionEventListeners) {
+      try {
+        fn(evt as SessionEventFrame<string, Record<string, unknown>>);
+      } catch {
+        // a listener's failure must not break the event stream
+      }
+    }
+  }
+
+  /** Applies a `session.history` snapshot to the chat of `sessionId`. */
+  private applyHistory(sessionId: string, hist: SessionHistoryResult): void {
+    const ts = Date.now();
+    if (hist.session?.runner_id && hist.session.runner_id !== this.config.selectedRunnerId) {
+      this.config = { ...this.config, selectedRunnerId: hist.session.runner_id };
+      this.notifyListeners();
+      void this.refreshWorkspaceContext();
+    }
+
+    const messages = Array.isArray(hist.messages) ? hist.messages : [];
+    this.knownMessageIdsBySession.set(sessionId, new Set(messages.map((m) => m.id)));
+    const inbox = this.inbox(sessionId);
+    inbox.restore(Array.isArray(hist.queue) ? hist.queue : []);
+
+    this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
+    this.sendHostMessage({
+      type: 'historyMessages',
+      sessionId,
+      data: historyToChatMessages(messages),
+      replaceLive: true,
+    });
+    this.emitModelState(sessionId);
+    this.emitQueueSnapshot(sessionId);
+
+    this.patchSideData(sessionId, {
+      notes: hist.notes ?? '',
+      notesVersion: hist.notes_version ?? 0,
+      reminders: Array.isArray(hist.reminders) ? hist.reminders : [],
+      tasks: Array.isArray(hist.tasks) ? hist.tasks : [],
+    });
+
+    const running = hist.session?.turn_status === 'running' || Boolean(hist.inflight);
+    if (running) {
+      this.sendRuntimeEvent({ type: 'state_change', sessionId, timestamp: ts, state: 'thinking' });
+    }
+    this.setActivity(
+      sessionId,
+      activityText(hist.inflight?.activity) ?? (running ? activityText({ phase: 'working' }) : null),
+    );
+    const draft = hist.inflight?.streaming_message;
+    if (draft?.message_id && draft.text) {
+      this.sendRuntimeEvent({
+        type: 'chat_message_delta',
+        sessionId,
+        timestamp: ts,
+        messageId: draft.message_id,
+        text: draft.text,
+      });
+    }
+
+    this.clearActions(sessionId);
+    const pending = Array.isArray(hist.pending_actions) ? hist.pending_actions : [];
+    const botId = hist.session?.bot_id ?? this.botBySession.get(sessionId)?.botId ?? '';
+    this.setTakeovers(
+      sessionId,
+      pending.filter((a) => a.kind === 'takeover').map((a) => takeoverFromPending(a, botId)),
+    );
+    for (const action of pending) this.showAction(sessionId, action, action.created_at_ms || ts);
+
+    if (typeof hist.last_seq === 'number') {
+      this.subscribedSeqBySession.set(sessionId, hist.last_seq);
+    }
+  }
+
+  /** Opens a bot's resident session: history snapshot, then live events. */
   async openSession(sessionId: string): Promise<void> {
     const connectionGeneration = this.connectionGeneration;
     const selectionGeneration = ++this.sessionSelectionGeneration;
@@ -1630,8 +1333,9 @@ export class CloudBotBridgeController {
     this.notifyListeners();
 
     const baseSeq = this.subscribedSeqBySession.get(sessionId) ?? 0;
-    const hasCleanLivePrefix = baseSeq > 0 && !this.gappedSessions.has(sessionId);
-    const bufferEntry = { generation: selectionGeneration, events: [] as CloudSessionEvent[] };
+    const hasCleanLivePrefix =
+      baseSeq > 0 && this.subscribedSessions.has(sessionId) && !this.gappedSessions.has(sessionId);
+    const bufferEntry = { generation: selectionGeneration, events: [] as SessionEventFrame[] };
     this.pendingHistoryBuffers.set(sessionId, bufferEntry);
 
     const drainBufferedEvents = () => {
@@ -1639,18 +1343,19 @@ export class CloudBotBridgeController {
       if (this.pendingHistoryBuffers.get(sessionId) === bufferEntry) {
         this.pendingHistoryBuffers.delete(sessionId);
       }
-      if (bufferEntry.events.length === 0) return;
-      const sorted = [...bufferEntry.events].sort((a, b) => a.seq - b.seq);
+      const sorted = [...bufferEntry.events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
       for (const evt of sorted) {
-        const prevSeq = this.subscribedSeqBySession.get(sessionId) ?? 0;
-        if (evt.seq <= prevSeq) continue;
-        this.subscribedSeqBySession.set(sessionId, evt.seq);
-        this.translateCloudSessionEvent(evt);
+        if (typeof evt.seq === 'number' && evt.seq > 0) {
+          const prevSeq = this.subscribedSeqBySession.get(sessionId) ?? 0;
+          if (evt.seq <= prevSeq) continue;
+          this.subscribedSeqBySession.set(sessionId, evt.seq);
+        }
+        this.translateSessionEvent(evt);
       }
     };
 
     try {
-      const hist = await this.callCloudRpc<CloudSessionHistoryResponse>('session.history', {
+      const hist = await this.callCloudRpc<SessionHistoryResult>('session.history', {
         session_id: sessionId,
       });
       if (selectionGeneration !== this.sessionSelectionGeneration) {
@@ -1658,156 +1363,20 @@ export class CloudBotBridgeController {
         return;
       }
 
-      if (hist.session?.runner_id) {
-        this.config = { ...this.config, selectedRunnerId: hist.session.runner_id };
-        this.notifyListeners();
-      }
-      if (hist.session?.permission_mode) {
-        this.permissionMode = hist.session.permission_mode;
-      }
-      const histModel = typeof hist.session?.model === 'string' ? hist.session.model.trim() : '';
-      if (histModel) {
-        this.sessionModelBySession.set(sessionId, histModel);
-      } else {
-        this.sessionModelBySession.delete(sessionId);
-      }
-
-      const entries = hist.entries ?? [];
-      this.entriesBySession.set(sessionId, entries);
-      const knownIds = this.knownMessageIdsBySession.get(sessionId) ?? new Set<string>();
-      for (const entry of entries) {
-        if (entry.id) knownIds.add(entry.id);
-      }
-      this.knownMessageIdsBySession.set(sessionId, knownIds);
-
-      const hasSnapshotCursor = typeof hist.last_seq === 'number';
-      const snapSeq = hasSnapshotCursor ? hist.last_seq! : undefined;
-
-      if (hasSnapshotCursor && hasCleanLivePrefix && baseSeq >= snapSeq!) {
-        // Local live stream already processed every event up to `baseSeq >= snapSeq`
-        // without any disconnect gap. Re-applying `historyMessages` or `inflight_events`
-        // would duplicate streamed text or overwrite a completed turn back to running.
-        if (hist.changes && !this.changeLedgerBySession.has(sessionId)) {
-          this.hydrateChangesSnapshot(sessionId, hist.changes);
-        } else {
-          this.emitChangeLedger(sessionId);
-        }
-        if (Array.isArray(hist.queue) && !this.queueItemsBySession.has(sessionId)) {
-          const restoredQueue = hist.queue.map((item) => ({
-            id: item.id,
-            text: item.prompt,
-            priority: (item.priority === 'now' ? 'now' : 'next') as 'now' | 'next',
-          }));
-          restoredQueue.sort((a, b) => Number(a.priority !== 'now') - Number(b.priority !== 'now'));
-          this.queueItemsBySession.set(sessionId, restoredQueue);
-        }
+      if (hasCleanLivePrefix && typeof hist.last_seq === 'number' && baseSeq >= hist.last_seq) {
+        // The live stream already applied everything up to the snapshot: re-applying
+        // it would drop the streaming draft the deltas built.
         this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
-        this.sendHostMessage({
-          type: 'settingsChanged',
-          sessionId,
-          data: { permissionMode: this.permissionMode },
-        });
         this.emitModelState(sessionId);
-        if (this.queueItemsBySession.has(sessionId)) {
-          this.emitQueueSnapshot(sessionId);
-        }
-        drainBufferedEvents();
+        this.emitQueueSnapshot(sessionId);
       } else {
         this.gappedSessions.delete(sessionId);
-
-        if (hist.changes) {
-          this.hydrateChangesSnapshot(sessionId, hist.changes);
-        } else {
-          this.emitChangeLedger(sessionId);
-        }
-
-        if (Array.isArray(hist.queue)) {
-          const restoredQueue = hist.queue.map((item) => ({
-            id: item.id,
-            text: item.prompt,
-            priority: (item.priority === 'now' ? 'now' : 'next') as 'now' | 'next',
-          }));
-          restoredQueue.sort((a, b) => Number(a.priority !== 'now') - Number(b.priority !== 'now'));
-          this.queueItemsBySession.set(sessionId, restoredQueue);
-        }
-
-        const activeGate = hist.pending_gate ?? null;
-        this.clearSessionGates(sessionId, activeGate?.tool_call_id);
-
-        const turnStatus = hist.session?.turn_status;
-        const messages = convertCloudEntriesToHistoryMessages(entries, {
-          turnStatus,
-          pendingGate: activeGate,
-        });
-        this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
-        this.sendHostMessage({
-          type: 'historyMessages',
-          sessionId,
-          data: messages,
-          permissionMode: hist.session?.permission_mode ?? 'default',
-          ...(hasSnapshotCursor ? { replaceLive: true } : {}),
-        });
-        this.emitModelState(sessionId);
-        if (Array.isArray(hist.queue)) {
-          this.emitQueueSnapshot(sessionId);
-        }
-
-        if (Array.isArray(hist.todos)) {
-          this.sendRuntimeEvent({
-            type: 'task_list',
-            sessionId,
-            timestamp: Date.now(),
-            tasks: hist.todos.map((t, idx) => ({
-              id: `todo_${idx}`,
-              title: t.content,
-              status: t.status,
-            })),
-          });
-        }
-
-        const isTurnActive =
-          turnStatus === 'running' ||
-          turnStatus === 'awaiting_approval' ||
-          turnStatus === 'awaiting_question';
-        if (isTurnActive) {
-          this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
-          this.sendRuntimeEvent({
-            type: 'state_change',
-            sessionId,
-            timestamp: Date.now(),
-            state: 'thinking',
-          });
-          const seenInflightSeqs = new Set<number>();
-          for (const evt of hist.inflight_events ?? []) {
-            if (snapSeq !== undefined && evt.seq > snapSeq) continue;
-            if (evt.seq > 0) {
-              if (seenInflightSeqs.has(evt.seq)) continue;
-              seenInflightSeqs.add(evt.seq);
-            }
-            this.translateCloudSessionEvent(evt);
-          }
-          if (activeGate) {
-            this.emitPendingGate(sessionId, activeGate, Date.now());
-          }
-        }
-
-        if (hasSnapshotCursor) {
-          this.subscribedSeqBySession.set(sessionId, snapSeq!);
-        } else if (!this.subscribedSeqBySession.has(sessionId)) {
-          this.subscribedSeqBySession.set(sessionId, 0);
-        }
-
-        if (!isTurnActive && bufferEntry.events.length > 0) {
-          this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
-        }
-        drainBufferedEvents();
+        this.applyHistory(sessionId, hist);
       }
-
-      const afterSeq = hasSnapshotCursor
-        ? (this.subscribedSeqBySession.get(sessionId) ?? snapSeq!)
-        : Number.MAX_SAFE_INTEGER;
+      drainBufferedEvents();
 
       if (!this.subscribedSessions.has(sessionId)) {
+        const afterSeq = this.subscribedSeqBySession.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
         const subRes = await this.callCloudRpc<{ last_seq?: number }>('session.subscribe', {
           session_id: sessionId,
           after_seq: afterSeq,
@@ -1834,13 +1403,13 @@ export class CloudBotBridgeController {
     return this.platformModels.map((m) => m.id);
   }
 
-  /** Models a session or bot can pick: the user's own gateway's, else the platform's. */
+  /** Models the user's own gateway serves, else the platform's. */
   getSelectableModels(): string[] {
     const own = this.userByokEnabled ? this.discoveredModels : [];
     return own.length > 0 ? [...own] : this.getPlatformModels();
   }
 
-  /** The model the platform runs a session on when neither it nor the user names one. */
+  /** The model the platform runs on when the user names none. */
   getPlatformDefaultModel(): string {
     return this.platformDefaultModel;
   }
@@ -1851,29 +1420,6 @@ export class CloudBotBridgeController {
       this.config.defaultModel.trim() ||
       this.platformDefaultModel
     );
-  }
-
-  getEffectiveSessionModel(sessionId: string | null = this.activeSessionId): string {
-    if (sessionId) {
-      const explicit = this.sessionModelBySession.get(sessionId);
-      if (explicit && explicit.trim() !== '') {
-        return explicit.trim();
-      }
-      return this.getEffectiveDefaultModel();
-    }
-    return this.pendingNewSessionModel.trim() || this.getEffectiveDefaultModel();
-  }
-
-  notifySessionModelChanged(sessionId: string, model?: string | null): void {
-    const trimmed = typeof model === 'string' ? model.trim() : '';
-    if (trimmed) {
-      this.sessionModelBySession.set(sessionId, trimmed);
-    } else {
-      this.sessionModelBySession.delete(sessionId);
-    }
-    if (!this.activeSessionId || this.activeSessionId === sessionId) {
-      this.emitModelState(this.activeSessionId);
-    }
   }
 
   async syncUserLLMConfig(hint?: {
@@ -1939,7 +1485,10 @@ export class CloudBotBridgeController {
     }
   }
 
-  /** Loads the platform gateway's catalogue; keeps the fallback if the server has none. */
+  /**
+   * Loads the platform gateway's catalogue for the default-model setting; keeps
+   * the fallback when the server does not answer `llm.models`.
+   */
   private async syncPlatformModels(generation: number): Promise<void> {
     try {
       const res = await this.callCloudRpc<{ default_model?: string; models?: PlatformModel[] }>(
@@ -1958,41 +1507,30 @@ export class CloudBotBridgeController {
         this.platformDefaultModel = dm;
       }
     } catch {
-      // older servers without llm.models keep the fallback catalogue
+      // servers without llm.models keep the fallback catalogue
     }
   }
 
+  /** The chat runs on the model the control plane routes to; the UI shows the default. */
   private emitModelState(sessionId: string | null = this.activeSessionId): void {
-    const activeModel = this.getEffectiveSessionModel(sessionId);
     this.sendHostMessage({
       type: 'settingsChanged',
       ...(sessionId ? { sessionId } : {}),
-      data: { model: activeModel },
+      data: { model: this.getEffectiveDefaultModel() },
     });
     this.sendHostMessage({
       type: 'providerCatalog',
-      data: this.buildProviderCatalog(sessionId),
+      data: this.buildProviderCatalog(),
     });
   }
 
-  private buildProviderCatalog(
-    sessionId: string | null = this.activeSessionId,
-  ): ProviderCatalogData {
+  private buildProviderCatalog(): ProviderCatalogData {
     const defaultModel = this.getEffectiveDefaultModel();
-    const activeModel = this.getEffectiveSessionModel(sessionId);
-    const baseModels = this.getSelectableModels();
     const models: string[] = [];
-    const pushUnique = (id: string) => {
-      const trimmed = id.trim();
-      if (trimmed && !models.includes(trimmed)) {
-        models.push(trimmed);
-      }
-    };
-    for (const m of baseModels) {
-      pushUnique(m);
+    for (const m of [...this.getSelectableModels(), defaultModel]) {
+      const trimmed = m.trim();
+      if (trimmed && !models.includes(trimmed)) models.push(trimmed);
     }
-    pushUnique(defaultModel);
-    pushUnique(activeModel);
 
     const modelCapabilities: NonNullable<
       ProviderCatalogData['providers'][number]['modelCapabilities']
@@ -2022,19 +1560,20 @@ export class CloudBotBridgeController {
       };
     }
 
+    const light = this.platformModels.find((m) => m.tier === 'light')?.id;
     return {
       activeProvider: 'vbot-cloud',
-      activeModel,
+      activeModel: defaultModel,
       planProvider: 'vbot-cloud',
-      planModel: activeModel,
+      planModel: defaultModel,
       providers: [
         {
           id: 'vbot-cloud',
           name: this.userByokEnabled ? 'Custom LLM Gateway (BYOK)' : 'VBot Cloud Gateway',
           models,
           defaultModel,
-          smallFastModel: this.smallFastModel(models, defaultModel),
-          planModel: activeModel,
+          smallFastModel: light && models.includes(light) ? light : defaultModel,
+          planModel: defaultModel,
           supportsVision: true,
           ...(Object.keys(modelCapabilities).length > 0 ? { modelCapabilities } : {}),
           credentialEnvName: 'VBOT_API_KEY',
@@ -2042,12 +1581,6 @@ export class CloudBotBridgeController {
         },
       ],
     };
-  }
-
-  /** The platform's light-tier model when it is on offer, else the default. */
-  private smallFastModel(models: readonly string[], defaultModel: string): string {
-    const light = this.platformModels.find((m) => m.tier === 'light')?.id;
-    return light && models.includes(light) ? light : defaultModel;
   }
 
   private async handleRpcRequestFromWebview(req: RpcRequestEnvelope): Promise<void> {
@@ -2079,7 +1612,6 @@ export class CloudBotBridgeController {
             return;
           }
           const queryParams = (req.params ?? {}) as WorkspaceEntriesQuery;
-          const runner = this.runners.find((r) => r.runner_id === this.config.selectedRunnerId);
           const snap = await this.callCloudRpc<{ workspace_root?: string; files?: string[] }>(
             'workspace.files',
             {
@@ -2088,8 +1620,7 @@ export class CloudBotBridgeController {
             },
           );
           const files = Array.isArray(snap?.files) ? snap.files : [];
-          const root = snap?.workspace_root || runner?.workspace_root || '';
-          replyOk(buildWorkspaceEntriesFromFiles(files, root, queryParams));
+          replyOk(buildWorkspaceEntriesFromFiles(files, snap?.workspace_root || '', queryParams));
           return;
         }
         case 'pickAttachments':
@@ -2097,7 +1628,7 @@ export class CloudBotBridgeController {
           return;
         case 'connectApp': {
           // The credential goes straight to apps.catalog.connect, never into tool
-          // arguments; connecting resolves the waiting app_connect gate.
+          // arguments; connecting resolves the waiting app_connect action.
           const p = (req.params ?? {}) as { slug?: string; token?: string; endpointUrl?: string };
           if (!p.slug) {
             replyErr('invalid_params', 'slug is required');
@@ -2136,163 +1667,64 @@ export class CloudBotBridgeController {
             fileSize: 0,
           });
           return;
-        case 'rewindPreview': {
-          const p = (req.params ?? {}) as { sessionId?: string; targetMessageId?: string };
-          const sid = p.sessionId || this.activeSessionId || '';
-          let entries = this.entriesBySession.get(sid);
-          let runnerId = this.sessions.find((s) => s.session_id === sid)?.runner_id ?? this.config.selectedRunnerId;
-          if (sid && this.socket?.readyState === WS_OPEN) {
-            try {
-              const hist = await this.callCloudRpc<CloudSessionHistoryResponse>('session.history', {
-                session_id: sid,
-              });
-              entries = hist.entries ?? [];
-              this.entriesBySession.set(sid, entries);
-              if (hist.session?.runner_id !== undefined) runnerId = hist.session.runner_id;
-              if (hist.changes && !this.changeCheckpointsBySession.has(sid)) {
-                this.hydrateChangesSnapshot(sid, hist.changes);
-              }
-            } catch {
-              // fall back to local cache
-            }
-          }
-          const targetIdx =
-            p.targetMessageId && entries
-              ? entries.findIndex((e) => e.id === p.targetMessageId)
-              : -1;
-          const turnIds = new Set<string>();
-          if (entries && targetIdx >= 0) {
-            for (const entry of entries.slice(targetIdx)) {
-              if (entry.turn_id) turnIds.add(entry.turn_id);
-            }
-          }
-          const checkpoints = this.changeCheckpointsBySession.get(sid) ?? [];
-          const ledger = this.changeLedgerBySession.get(sid);
-          const matchingCheckpoints =
-            turnIds.size > 0
-              ? checkpoints.filter((cp) => turnIds.has(cp.turnId))
-              : checkpoints.slice(-1);
-          const touchedPaths = new Set<string>();
-          let insertions = 0;
-          let deletions = 0;
-          for (const cp of matchingCheckpoints) {
-            for (const path of cp.files.keys()) {
-              if (!touchedPaths.has(path)) {
-                touchedPaths.add(path);
-                const cur = ledger?.get(path);
-                const before = cp.files.get(path)?.entry;
-                insertions += Math.max(0, (cur?.added ?? 0) - (before?.added ?? 0));
-                deletions += Math.max(0, (cur?.removed ?? 0) - (before?.removed ?? 0));
-              }
-            }
-          }
-          replyOk({
-            canRestore: Boolean(runnerId) && (targetIdx >= 0 || !p.targetMessageId),
-            filesChanged: Array.from(touchedPaths),
-            insertions,
-            deletions,
-          });
+        case 'rewindPreview':
+          // C2 removed session.rewind: a resident session's history is never rewritten.
+          replyOk({ canRestore: false, filesChanged: [], insertions: 0, deletions: 0 });
           return;
-        }
-        case 'editHistoryMessage': {
-          const p = req.params as {
-            requestId: string;
-            sessionId: string;
-            targetMessageId: string;
-            content: string;
-            operation?: 'edit' | 'retry';
-            rewindMode?: 'both' | 'conversation' | 'code';
-          };
-          const hist = await this.callCloudRpc<CloudSessionHistoryResponse>(
-            'session.history',
-            { session_id: p.sessionId },
-          );
-          if (hist.changes && !this.changeCheckpointsBySession.has(p.sessionId)) {
-            this.hydrateChangesSnapshot(p.sessionId, hist.changes);
-          }
-          const entries = hist.entries ?? [];
-          const targetIdx = entries.findIndex((e) => e.id === p.targetMessageId);
-          if (targetIdx < 0) {
-            replyErr('invalid_params', `Target message ${p.targetMessageId} not found in session history`);
-            return;
-          }
-          const parentEntryId = targetIdx > 0 ? entries[targetIdx - 1].id : '';
-          const turnIds: string[] = [];
-          const seenTurns = new Set<string>();
-          for (const entry of entries.slice(targetIdx)) {
-            if (entry.turn_id && !seenTurns.has(entry.turn_id)) {
-              seenTurns.add(entry.turn_id);
-              turnIds.push(entry.turn_id);
-            }
-          }
-          const mode = p.rewindMode ?? 'conversation';
-          const rewindCode = mode === 'code' || mode === 'both';
-          const rewindConversation = mode === 'conversation' || mode === 'both';
-
-          const rewindRes = await this.callCloudRpc<{
-            restored_files?: string[];
-            deleted_new_files?: string[];
-          }>('session.rewind', {
-            session_id: p.sessionId,
-            to_entry_id: parentEntryId,
-            from_turn_id: turnIds[0] ?? '',
-            turn_ids: turnIds,
-            rewind_code: rewindCode,
-            rewind_conversation: rewindConversation,
-          });
-          replyOk({ accepted: true });
-
-          const replacementId = `msg_${crypto.randomUUID()}`;
-          this.sendRuntimeEvent({
-            type: 'conversation_edited',
-            sessionId: p.sessionId,
-            timestamp: Date.now(),
-            edit: {
-              requestId: p.requestId,
-              operation: p.operation,
-              targetMessageId: p.targetMessageId,
-              replacementMessageId: replacementId,
-              content: p.content,
-              removedCount: entries.length - targetIdx - 1,
-              filesRewound: Boolean(rewindRes?.restored_files?.length || rewindRes?.deleted_new_files?.length),
-              mode,
-              rewoundFiles: [
-                ...(rewindRes?.restored_files ?? []),
-                ...(rewindRes?.deleted_new_files ?? []),
-              ],
-            },
-          });
-          if (mode === 'code') {
-            return;
-          }
-          await this.ensureSubscribed(p.sessionId);
-          this.recordKnownMessageId(p.sessionId, replacementId);
-          this.recordLocalPrompt(p.sessionId, p.content);
-          try {
-            await this.callCloudRpc('turn.submit', {
-              session_id: p.sessionId,
-              message_id: replacementId,
-              prompt: p.content,
-            });
-          } catch (submitErr) {
-            this.sendRuntimeEvent({
-              type: 'conversation_edit_generation_failed',
-              sessionId: p.sessionId,
-              timestamp: Date.now(),
-              edit: {
-                requestId: p.requestId,
-                replacementMessageId: replacementId,
-                error: submitErr instanceof Error ? submitErr.message : String(submitErr),
-              },
-            });
-          }
+        case 'editHistoryMessage':
+          replyErr('rejected', '数字员工的对话不支持回退或改写历史消息。');
           return;
-        }
         default:
           replyErr('unknown_method', `Unsupported RPC method: ${req.method}`);
       }
     } catch (err) {
       replyErr('internal', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private resolveSessionId(msg: Record<string, unknown>): string {
+    return (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId || '';
+  }
+
+  /** Writes a user message into the employee's inbox (`turn.submit`). */
+  private async submitTurn(sessionId: string, localId: string, prompt: string, queued: boolean): Promise<void> {
+    const inbox = this.inbox(sessionId);
+    inbox.submit(localId, prompt, queued);
+    if (queued) this.emitQueueSnapshot(sessionId);
+    try {
+      await this.ensureSubscribed(sessionId);
+      const res = await this.callCloudRpc<TurnSubmitResult>('turn.submit', {
+        session_id: sessionId,
+        prompt,
+        // The local bubble id doubles as the idempotency key of the send.
+        client_message_id: localId,
+      });
+      if (inbox.accepted(localId, res)) {
+        this.knownIds(sessionId).add(res.message_id);
+      }
+      if (queued) this.emitQueueSnapshot(sessionId);
+    } catch (err) {
+      inbox.rejected(localId);
+      if (queued) this.emitQueueSnapshot(sessionId);
+      if (err instanceof RpcError && err.isQuotaExceeded) {
+        throw new Error(`已超出今日用量或速率限制，请稍后再试（${err.message}）`);
+      }
+      throw err;
+    }
+  }
+
+  /** Answers a card; a card another entry point already handled just closes. */
+  private async respondAction(sessionId: string, call: () => Promise<unknown>): Promise<void> {
+    try {
+      await call();
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+      this.sendRuntimeEvent({
+        type: 'error',
+        sessionId,
+        timestamp: Date.now(),
+        error: { code: 'INVALID_REQUEST', message: '该待办已在其他入口处理。', recoverable: true },
+      });
     }
   }
 
@@ -2311,16 +1743,10 @@ export class CloudBotBridgeController {
         case 'uiReady':
           this.sendHostMessage({
             type: 'settingsChanged',
-            data: {
-              bypassPermissionsAvailable: true,
-              defaultPermissionMode: this.permissionMode,
-              permissionMode: this.permissionMode,
-              model: this.getEffectiveSessionModel(),
-            },
+            data: { model: this.getEffectiveDefaultModel() },
           });
           this.sendHostMessage({ type: 'perfConfig', data: { enabled: false } });
           this.sendHostMessage({ type: 'providerCatalog', data: this.buildProviderCatalog() });
-          void this.refreshRunners();
           void this.refreshSessions();
           break;
 
@@ -2342,39 +1768,6 @@ export class CloudBotBridgeController {
           await this.refreshSessions();
           break;
 
-        case 'newSession': {
-          const selectionGeneration = ++this.sessionSelectionGeneration;
-          requestSelectionGeneration = selectionGeneration;
-          const targetRunner =
-            this.config.selectedRunnerId || (this.auth.sandboxPoolReady ? 'auto:vm' : '');
-          const requestedModel = this.pendingNewSessionModel.trim();
-          const created = await this.callCloudRpc<{ session_id: string }>('session.create', {
-            runner_id: targetRunner,
-            model: requestedModel,
-            permission_mode: this.permissionMode,
-          });
-          if (selectionGeneration !== this.sessionSelectionGeneration) return;
-          if (requestedModel) {
-            this.sessionModelBySession.set(created.session_id, requestedModel);
-            this.pendingNewSessionModel = '';
-          } else {
-            this.sessionModelBySession.delete(created.session_id);
-          }
-          this.activeSessionId = created.session_id;
-          this.notifyListeners();
-          await this.ensureSubscribed(created.session_id);
-          if (selectionGeneration !== this.sessionSelectionGeneration) return;
-          void this.refreshIdentityAndSandboxes();
-          await this.refreshSessions();
-          if (selectionGeneration !== this.sessionSelectionGeneration) return;
-          this.sendHostMessage({
-            type: 'currentSession',
-            data: { sessionId: created.session_id },
-          });
-          this.emitModelState(created.session_id);
-          break;
-        }
-
         case 'switchSession':
         case 'loadHistory':
         case 'resumeHistory': {
@@ -2383,156 +1776,54 @@ export class CloudBotBridgeController {
           break;
         }
 
+        // C2 §2.1: no new / deleted / forked sessions — one resident session per employee.
+        case 'newSession':
         case 'deleteSession':
-        case 'deleteHistory': {
-          const sid = typeof msg.sessionId === 'string' ? msg.sessionId : '';
-          if (sid) {
-            await this.callCloudRpc('session.delete', { session_id: sid });
-            this.latestDiffBySession.delete(sid);
-            this.changeLedgerBySession.delete(sid);
-            this.changeCheckpointsBySession.delete(sid);
-            this.entriesBySession.delete(sid);
-            this.knownMessageIdsBySession.delete(sid);
-            this.localSubmittedPromptsBySession.delete(sid);
-            this.queueItemsBySession.delete(sid);
-            this.subscribedSeqBySession.delete(sid);
-            this.subscribedSessions.delete(sid);
-            this.gappedSessions.delete(sid);
-            this.pendingHistoryBuffers.delete(sid);
-            this.sessionModelBySession.delete(sid);
-            this.clearSessionGates(sid);
-            if (this.activeSessionId === sid) {
-              this.activeSessionId = null;
-              this.sendHostMessage({ type: 'currentSession', data: { sessionId: null } });
-              this.emitModelState(null);
-            }
-            await this.refreshSessions();
-          }
-          break;
-        }
-
+        case 'deleteHistory':
         case 'forkSession':
-        case 'forkThread': {
-          const srcId =
-            typeof msg.sourceSessionId === 'string' ? msg.sourceSessionId : this.activeSessionId;
-          if (srcId) {
-            const forked = await this.callCloudRpc<{ session_id: string }>('session.fork', {
-              source_session_id: srcId,
-            });
-            await this.refreshSessions();
-            await this.openSession(forked.session_id);
-          }
-          break;
-        }
+        case 'forkThread':
+          throw new Error(RESIDENT_SESSION_ONLY);
 
         case 'send': {
-          const selectionGeneration = this.sessionSelectionGeneration;
-          requestSelectionGeneration = selectionGeneration;
+          requestSelectionGeneration = this.sessionSelectionGeneration;
           const rawContent = typeof msg.content === 'string' ? msg.content : '';
           const attachments = Array.isArray(msg.attachments)
             ? (msg.attachments as Array<{ name?: string; path?: string; content?: string }>)
             : [];
-          const formattedPrompt = formatPromptWithAttachments(rawContent, attachments);
-          if (!formattedPrompt.trim()) break;
-
-          let sessionId =
-            (typeof msg.resumeSessionId === 'string' && msg.resumeSessionId) ||
-            this.activeSessionId;
-          if (!sessionId) {
-            const targetRunner =
-              this.config.selectedRunnerId || (this.auth.sandboxPoolReady ? 'auto:vm' : '');
-            const requestedModel = this.pendingNewSessionModel.trim();
-            const created = await this.callCloudRpc<{ session_id: string }>('session.create', {
-              runner_id: targetRunner,
-              model: requestedModel,
-              permission_mode: this.permissionMode,
-            });
-            if (selectionGeneration !== this.sessionSelectionGeneration) return;
-            sessionId = created.session_id;
-            if (requestedModel) {
-              this.sessionModelBySession.set(sessionId, requestedModel);
-              this.pendingNewSessionModel = '';
-            } else {
-              this.sessionModelBySession.delete(sessionId);
-            }
-            this.activeSessionId = sessionId;
-            this.notifyListeners();
-            // Emit `session_bound` first so `@vbot/ui` migrates optimistic pre-session messages!
+          const prompt = formatPromptWithAttachments(rawContent, attachments);
+          if (!prompt.trim()) break;
+          const sessionId =
+            (typeof msg.resumeSessionId === 'string' && msg.resumeSessionId) || this.activeSessionId;
+          if (!sessionId) throw new Error(NO_RESIDENT_SESSION_ERROR);
+          const localId = typeof msg.messageId === 'string' && msg.messageId ? msg.messageId : crypto.randomUUID();
+          try {
+            await this.submitTurn(sessionId, localId, prompt, false);
+          } catch (err) {
+            // The composer already shows the message and a waiting reply: end that
+            // reply with the error instead of leaving it waiting.
             this.sendRuntimeEvent({
-              type: 'session_bound',
+              type: 'session_complete',
               sessionId,
-              runtimeSessionId: sessionId,
               timestamp: Date.now(),
+              reason: 'error',
+              error: { code: 'INVALID_REQUEST', message: `发送失败：${err instanceof Error ? err.message : String(err)}` },
             });
-            await this.ensureSubscribed(sessionId);
-            if (selectionGeneration !== this.sessionSelectionGeneration) return;
-            void this.refreshIdentityAndSandboxes();
-            await this.refreshSessions();
-            if (selectionGeneration !== this.sessionSelectionGeneration) return;
-            this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
-            this.emitModelState(sessionId);
-          } else {
-            await this.ensureSubscribed(sessionId);
           }
-
-          if (selectionGeneration !== this.sessionSelectionGeneration) return;
-          const clientMessageId =
-            typeof msg.messageId === 'string' && msg.messageId ? msg.messageId : undefined;
-          if (clientMessageId) {
-            this.recordKnownMessageId(sessionId, clientMessageId);
-          }
-          this.recordLocalPrompt(sessionId, formattedPrompt);
-          await this.callCloudRpc('turn.submit', {
-            session_id: sessionId,
-            ...(clientMessageId ? { message_id: clientMessageId } : {}),
-            prompt: formattedPrompt,
-            priority: 'later',
-          });
-          void this.refreshSessions();
           break;
         }
 
         case 'queueEnqueue': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId;
+          const sid = this.resolveSessionId(msg);
           const text = typeof msg.content === 'string' ? msg.content : '';
-          const itemId = typeof msg.id === 'string' ? msg.id : crypto.randomUUID();
-          const priority = msg.priority === 'now' ? 'now' : 'next';
-          if (!sid || !text.trim()) break;
-
-          const q = this.queueItemsBySession.get(sid) ?? [];
-          if (!q.some((existing) => existing.id === itemId)) {
-            q.push({ id: itemId, text, priority });
-            // Match the server's priority order while retaining FIFO within each priority.
-            q.sort((a, b) => Number(a.priority !== 'now') - Number(b.priority !== 'now'));
-            this.queueItemsBySession.set(sid, q);
-            this.emitQueueSnapshot(sid);
-          }
-
-          try {
-            await this.callCloudRpc('turn.submit', {
-              session_id: sid,
-              prompt: text,
-              priority,
-              message_id: itemId,
-            });
-          } catch (enqueueErr) {
-            const cur = this.queueItemsBySession.get(sid);
-            if (cur) {
-              this.queueItemsBySession.set(
-                sid,
-                cur.filter((item) => item.id !== itemId),
-              );
-              this.emitQueueSnapshot(sid);
-            }
-            throw enqueueErr;
-          }
+          if (!text.trim()) break;
+          if (!sid) throw new Error(NO_RESIDENT_SESSION_ERROR);
+          const localId = typeof msg.id === 'string' && msg.id ? msg.id : crypto.randomUUID();
+          await this.submitTurn(sid, localId, text, true);
           break;
         }
 
         case 'cancel': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId;
+          const sid = this.resolveSessionId(msg);
           if (sid) {
             await this.callCloudRpc('turn.cancel', { session_id: sid });
           }
@@ -2540,221 +1831,107 @@ export class CloudBotBridgeController {
         }
 
         case 'queueRemove': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId;
+          const sid = this.resolveSessionId(msg);
           const id = typeof msg.id === 'string' ? msg.id : '';
           if (!sid || !id) break;
-          const cur = this.queueItemsBySession.get(sid);
-          if (cur) {
-            this.queueItemsBySession.set(
-              sid,
-              cur.filter((item) => item.id !== id),
-            );
-            this.emitQueueSnapshot(sid);
+          const row = this.inbox(sid).removeRow(id);
+          this.emitQueueSnapshot(sid);
+          if (row?.inboxId) {
+            await this.callCloudRpc('queue.remove', { session_id: sid, inbox_id: row.inboxId });
           }
-          await this.callCloudRpc('queue.remove', { session_id: sid, message_id: id });
           break;
         }
 
         case 'queueClear': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId;
+          const sid = this.resolveSessionId(msg);
           if (!sid) break;
-          if (this.queueItemsBySession.has(sid)) {
-            this.queueItemsBySession.set(sid, []);
-            this.emitQueueSnapshot(sid);
-          }
+          this.inbox(sid).clearRows();
+          this.emitQueueSnapshot(sid);
           await this.callCloudRpc('queue.clear', { session_id: sid });
           break;
         }
 
-        case 'queueSteer': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId;
-          const id = typeof msg.id === 'string' ? msg.id : '';
-          if (!sid || !id) break;
-          const cur = this.queueItemsBySession.get(sid);
-          if (cur) {
-            const next = cur.map((item) =>
-              item.id === id ? { ...item, priority: 'now' as const } : item,
-            );
-            next.sort((a, b) => Number(a.priority !== 'now') - Number(b.priority !== 'now'));
-            this.queueItemsBySession.set(sid, next);
-            this.emitQueueSnapshot(sid);
-          }
-          await this.callCloudRpc('queue.steer', { session_id: sid, message_id: id });
-          break;
-        }
-
         case 'queueUpdate': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId;
+          const sid = this.resolveSessionId(msg);
           const id = typeof msg.id === 'string' ? msg.id : '';
           const content = typeof msg.content === 'string' ? msg.content : '';
           if (!sid || !id || !content.trim()) break;
-          const cur = this.queueItemsBySession.get(sid);
-          if (cur) {
-            this.queueItemsBySession.set(
-              sid,
-              cur.map((item) => (item.id === id ? { ...item, text: content } : item)),
-            );
-            this.emitQueueSnapshot(sid);
+          const inbox = this.inbox(sid);
+          const inboxId = inbox.inboxIdOf(id);
+          inbox.updateRow(id, content);
+          this.emitQueueSnapshot(sid);
+          if (inboxId) {
+            await this.callCloudRpc('queue.update', { session_id: sid, inbox_id: inboxId, prompt: content });
           }
-          await this.callCloudRpc('queue.update', {
-            session_id: sid,
-            message_id: id,
-            prompt: content,
-          });
           break;
         }
 
+        // C2 §2.1 removed queue.steer: each step claims every due inbox message at its start.
+        case 'queueSteer':
+        case 'queueReorder':
+          break;
+
         case 'confirmTool': {
+          const sid = this.resolveSessionId(msg);
           const toolCallId = typeof msg.toolCallId === 'string' ? msg.toolCallId : '';
+          const actionId = typeof msg.confirmationId === 'string' ? msg.confirmationId : undefined;
+          const ref = this.findAction(sid, toolCallId, actionId);
+          if (!ref) break;
+          this.actionsBySession.get(sid)?.delete(ref.toolCallId);
           const confirmed = Boolean(msg.confirmed);
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId || '';
-          const options = (msg.options ?? {}) as {
-            remember?: string;
-            trustAlways?: boolean;
-            alwaysAllowTool?: boolean;
-            trust?: { duration?: string };
-          };
-          const gateKey = scopedToolKey(sid, toolCallId);
-          const approvalId =
-            this.approvalGateByToolCall.get(gateKey) ??
-            (typeof msg.confirmationId === 'string' ? msg.confirmationId : '');
-          if (!approvalId) break;
-
-          const allowSession =
-            confirmed &&
-            (options.remember === 'session' ||
-              options.remember === 'global' ||
-              Boolean(options.trustAlways) ||
-              options.trust?.duration === 'session' ||
-              options.trust?.duration === 'persist');
-
-          await this.callCloudRpc('approval.respond', {
-            session_id: sid,
-            approval_id: approvalId,
-            decision: !confirmed ? 'deny' : allowSession ? 'allow_session' : 'allow_once',
-            // 持久化“总是允许此工具”：服务端在污染态会拒绝，这里仍如实转发
-            ...(confirmed && options.alwaysAllowTool ? { always_allow_tool: true } : {}),
-          });
-          this.approvalGateByToolCall.delete(gateKey);
+          if (ref.kind === 'question') {
+            // A question card answered through the approval path can only be declined.
+            await this.respondAction(sid, () =>
+              this.callCloudRpc('question.respond', { action_id: ref.actionId, answers: {}, feedback: '用户跳过了提问' }));
+            break;
+          }
+          const choice = (msg.options ?? undefined) as ConfirmChoice | undefined;
+          await this.respondAction(sid, () =>
+            this.callCloudRpc('approval.respond', {
+              action_id: ref.actionId,
+              ...approvalDecision(confirmed, choice, ref.preview),
+            }));
           break;
         }
 
         case 'answerQuestion': {
+          const sid = this.resolveSessionId(msg);
           const toolCallId = typeof msg.toolCallId === 'string' ? msg.toolCallId : '';
+          const actionId = typeof msg.confirmationId === 'string' ? msg.confirmationId : undefined;
           const rawAnswer = typeof msg.answer === 'string' ? msg.answer : '';
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId || '';
-          const gateKey = scopedToolKey(sid, toolCallId);
-          const approvalIdForFeedback =
-            this.approvalGateByToolCall.get(gateKey) ??
-            (typeof msg.confirmationId === 'string' && msg.confirmationId.startsWith('appr_')
-              ? msg.confirmationId
-              : '');
-          if (approvalIdForFeedback) {
-            await this.callCloudRpc('approval.respond', {
-              session_id: sid,
-              approval_id: approvalIdForFeedback,
-              decision: 'allow_once',
-              ...(rawAnswer ? { feedback: rawAnswer } : {}),
-            });
-            this.approvalGateByToolCall.delete(gateKey);
+          const ref = this.findAction(sid, toolCallId, actionId);
+          if (!ref) break;
+          this.actionsBySession.get(sid)?.delete(ref.toolCallId);
+          if (ref.kind === 'approval') {
+            // Feedback typed on an approval card approves with that note.
+            await this.respondAction(sid, () =>
+              this.callCloudRpc('approval.respond', {
+                action_id: ref.actionId,
+                decision: 'allow_once',
+                ...(rawAnswer.trim() ? { feedback: rawAnswer.trim() } : {}),
+              }));
             break;
           }
-
-          const questionId =
-            this.questionGateByToolCall.get(gateKey) ??
-            (typeof msg.confirmationId === 'string' ? msg.confirmationId : '');
-          if (!questionId) break;
-
-          let answers: Record<string, string> = { response: rawAnswer };
-          try {
-            const parsed = JSON.parse(rawAnswer) as unknown;
-            if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-              answers = Object.fromEntries(
-                Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [
-                  k,
-                  Array.isArray(v) ? v.join(', ') : String(v ?? ''),
-                ]),
-              );
-            }
-          } catch {
-            // plain-text answer
-          }
-
-          await this.callCloudRpc('question.respond', {
-            session_id: sid,
-            question_id: questionId,
-            answers,
-          });
-          this.questionGateByToolCall.delete(gateKey);
+          const answers = questionAnswers(rawAnswer, ref.questions);
+          await this.respondAction(sid, () =>
+            this.callCloudRpc('question.respond', {
+              action_id: ref.actionId,
+              answers,
+              ...(Object.keys(answers).length === 0 ? { feedback: '用户跳过了提问' } : {}),
+            }));
           break;
         }
 
-        case 'setPermissionMode': {
-          const mode = msg.mode as PermissionMode | undefined;
-          if (!mode) break;
-          this.permissionMode = mode;
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) || this.activeSessionId;
-          if (sid && this.socket?.readyState === WS_OPEN) {
-            await this.callCloudRpc('session.set_mode', {
-              session_id: sid,
-              permission_mode: mode,
-            });
-          }
-          this.sendHostMessage({
-            type: 'settingsChanged',
-            sessionId: sid ?? undefined,
-            data: { permissionMode: mode },
-          });
+        // C2 §2.1 removed session.set_mode / session.set_model: no permission
+        // modes, and the control plane routes models (BYOK via user.llm.save).
+        case 'setPermissionMode':
+        case 'setPlanMode':
           break;
-        }
 
-        case 'setPlanMode': {
-          const enabled = Boolean(msg.enabled);
-          const nextMode: PermissionMode = enabled ? 'plan' : 'default';
-          this.permissionMode = nextMode;
-          if (this.activeSessionId && this.socket?.readyState === WS_OPEN) {
-            await this.callCloudRpc('session.set_mode', {
-              session_id: this.activeSessionId,
-              permission_mode: nextMode,
-            });
-          }
-          this.sendHostMessage({
-            type: 'settingsChanged',
-            sessionId: this.activeSessionId ?? undefined,
-            data: { permissionMode: nextMode, planMode: enabled },
-          });
-          break;
-        }
-
-        case 'setProvider': {
+        case 'setProvider':
+        case 'setModel':
           this.emitModelState(this.activeSessionId);
           break;
-        }
-
-        case 'setModel': {
-          const model = typeof msg.model === 'string' ? msg.model.trim() : '';
-          if (!model) break;
-          if (this.activeSessionId) {
-            this.sessionModelBySession.set(this.activeSessionId, model);
-            if (this.socket?.readyState === WS_OPEN) {
-              await this.callCloudRpc('session.set_model', {
-                session_id: this.activeSessionId,
-                model,
-              });
-            }
-          } else {
-            this.pendingNewSessionModel = model;
-          }
-          this.emitModelState(this.activeSessionId);
-          break;
-        }
 
         case 'openFile':
         case 'readFile': {
@@ -2788,7 +1965,6 @@ export class CloudBotBridgeController {
             this.sendHostMessage({ type: 'workspaceEntries', data: [] });
             break;
           }
-          const runner = this.runners.find((r) => r.runner_id === this.config.selectedRunnerId);
           const snap = await this.callCloudRpc<{ workspace_root?: string; files?: string[] }>(
             'workspace.files',
             {
@@ -2797,10 +1973,9 @@ export class CloudBotBridgeController {
             },
           );
           const files = Array.isArray(snap?.files) ? snap.files : [];
-          const root = snap?.workspace_root || runner?.workspace_root || '';
           this.sendHostMessage({
             type: 'workspaceEntries',
-            data: buildWorkspaceEntriesFromFiles(files, root, {
+            data: buildWorkspaceEntriesFromFiles(files, snap?.workspace_root || '', {
               query: typeof msg.query === 'string' ? msg.query : undefined,
               recursive: msg.recursive === true,
             }),
@@ -2809,26 +1984,18 @@ export class CloudBotBridgeController {
         }
 
         case 'getChangeLedger': {
+          // File changes are stream detail in C2; the main chat keeps no ledger.
           const sid = typeof msg.sessionId === 'string' ? msg.sessionId : this.activeSessionId;
-          this.emitChangeLedger(sid);
+          this.sendHostMessage({ type: 'changeLedger', data: { sessionId: sid, entries: [] } });
           break;
         }
 
         case 'openDiff': {
           const path = typeof msg.path === 'string' ? msg.path : '';
-          const sid = typeof msg.sessionId === 'string' ? msg.sessionId : this.activeSessionId;
-          const diff =
-            (typeof msg.diff === 'string' && msg.diff) ||
-            this.latestDiffBySession.get(sid ?? '')?.get(path) ||
-            '';
+          const diff = typeof msg.diff === 'string' ? msg.diff : '';
           this.sendHostMessage({
             type: 'fileViewerContent',
-            data: {
-              mode: 'diff',
-              path,
-              diff,
-              diffSource: 'provided',
-            },
+            data: { mode: 'diff', path, diff, diffSource: 'provided' },
           });
           break;
         }
@@ -2864,850 +2031,243 @@ export class CloudBotBridgeController {
     }
   }
 
-  private emitQueueSnapshot(sessionId: string): void {
-    const q = this.queueItemsBySession.get(sessionId) ?? [];
-    this.queueRevision += 1;
-    this.sendRuntimeEvent({
-      type: 'queue_changed',
-      sessionId,
-      timestamp: Date.now(),
-      revision: this.queueRevision,
-      items: q.map((item) => ({
-        id: item.id,
-        text: item.text,
-        mode: 'prompt',
-        priority: item.priority,
-        editable: true,
-      })),
-    });
-  }
-
-  private emitChangeLedger(sessionId: string | null): void {
-    this.sendHostMessage({
-      type: 'changeLedger',
-      data: {
-        sessionId,
-        entries: Array.from(this.changeLedgerBySession.get(sessionId ?? '')?.values() ?? []),
-      },
-    });
-  }
-
-  private checkpointChange(sessionId: string, turnId: string, path: string): void {
-    const checkpoints = this.changeCheckpointsBySession.get(sessionId) ?? [];
-    let checkpoint = checkpoints.find((entry) => entry.turnId === turnId);
-    if (!checkpoint) {
-      checkpoint = { turnId, files: new Map() };
-      checkpoints.push(checkpoint);
-      this.changeCheckpointsBySession.set(sessionId, checkpoints);
-    }
-    if (!checkpoint.files.has(path)) {
-      checkpoint.files.set(path, {
-        entry: this.changeLedgerBySession.get(sessionId)?.get(path),
-        diff: this.latestDiffBySession.get(sessionId)?.get(path),
-      });
-    }
-  }
-
-  private recordKnownMessageId(sessionId: string, messageId: string): void {
-    if (!sessionId || !messageId) return;
-    const set = this.knownMessageIdsBySession.get(sessionId) ?? new Set<string>();
-    set.add(messageId);
-    this.knownMessageIdsBySession.set(sessionId, set);
-  }
-
-  private hasKnownMessageId(sessionId: string, messageId: string | undefined): boolean {
-    if (!sessionId || !messageId) return false;
-    return this.knownMessageIdsBySession.get(sessionId)?.has(messageId) ?? false;
-  }
-
-  private recordLocalPrompt(sessionId: string, prompt: string): void {
-    if (!sessionId || !prompt) return;
-    const list = this.localSubmittedPromptsBySession.get(sessionId) ?? [];
-    list.push(prompt);
-    this.localSubmittedPromptsBySession.set(sessionId, list);
-  }
-
-  private consumeLocalPrompt(sessionId: string, prompt: unknown): boolean {
-    if (typeof prompt !== 'string' || !prompt) return false;
-    const list = this.localSubmittedPromptsBySession.get(sessionId);
-    if (!list || list.length === 0) return false;
-    const idx = list.indexOf(prompt);
-    if (idx < 0) return false;
-    list.splice(idx, 1);
-    return true;
-  }
-
-  private applyRewoundChanges(sessionId: string, payload: Record<string, unknown>): void {
-    if (payload.rewind_code === false) {
-      return;
-    }
-    const restoredPaths = [payload.restored_files, payload.deleted_new_files]
-      .flatMap((value) => Array.isArray(value) ? value.filter((path): path is string => typeof path === 'string') : []);
-    const ledger = this.changeLedgerBySession.get(sessionId);
-    const diffs = this.latestDiffBySession.get(sessionId);
-    const checkpoints = this.changeCheckpointsBySession.get(sessionId) ?? [];
-    const turnIds = Array.isArray(payload.turn_ids)
-      ? payload.turn_ids.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : [];
-    const fromTurn = typeof payload.from_turn_id === 'string' ? payload.from_turn_id : '';
-    const start =
-      turnIds.length > 0
-        ? checkpoints.findIndex((entry) => turnIds.includes(entry.turnId))
-        : fromTurn
-          ? checkpoints.findIndex((entry) => entry.turnId === fromTurn)
-          : checkpoints.length - 1;
-    // The runner consumes every snapshot in the rewound range, including
-    // failed paths. Keep their applied ledger state, but do not retry a stale
-    // checkpoint when a later request rewinds the preceding turn.
-    const rewoundCheckpoints = start >= 0 ? checkpoints.splice(start) : [];
-    const recoveredPaths = new Set<string>();
-    // The persisted session_rewound event is authoritative. Processing its RPC
-    // response as well would undo the previous turn a second time.
-    if (rewoundCheckpoints.length > 0) {
-      for (let index = rewoundCheckpoints.length - 1; index >= 0; index -= 1) {
-        const checkpoint = rewoundCheckpoints[index];
-        for (const path of restoredPaths) {
-          const before = checkpoint.files.get(path);
-          if (!before) continue;
-          if (before.entry) ledger?.set(path, before.entry);
-          else ledger?.delete(path);
-          if (before.diff !== undefined) diffs?.set(path, before.diff);
-          else diffs?.delete(path);
-          recoveredPaths.add(path);
-        }
-      }
-    }
-    // A rewind from another client may precede our local checkpoints. Never
-    // keep a known-stale diff when no pre-turn review state is available.
-    for (const path of restoredPaths) {
-      if (!recoveredPaths.has(path)) {
-        ledger?.delete(path);
-        diffs?.delete(path);
-      }
-    }
-    this.changeCheckpointsBySession.set(sessionId, checkpoints);
-    if (restoredPaths.length > 0) this.emitChangeLedger(sessionId);
-  }
-
-  private consumeQueuedMessage(
-    sessionId: string,
-    prompt: unknown,
-    priority?: unknown,
-    messageId?: unknown,
-  ) {
-    const q = this.queueItemsBySession.get(sessionId);
-    if (!q || q.length === 0) return undefined;
-    let index = -1;
-    if (typeof messageId === 'string' && messageId) {
-      index = q.findIndex((item) => item.id === messageId);
-    }
-    if (index < 0) {
-      index = q.findIndex(
-        (item) =>
-          item.text === prompt && (priority === undefined || item.priority === priority),
-      );
-    }
-    if (index < 0) return undefined;
-    const [item] = q.splice(index, 1);
-    this.emitQueueSnapshot(sessionId);
-    return item;
-  }
-
-  private recordStreamedDelta(sessionId: string, seq: number, text: number, thought: number): void {
-    if (!(seq > 0)) return;
-    const log = this.streamedDeltasBySession.get(sessionId);
-    if (log) log.push({ seq, text, thought });
-    else this.streamedDeltasBySession.set(sessionId, [{ seq, text, thought }]);
-  }
-
-  /** Removes and totals the deltas streamed at or after `fromSeq`. */
-  private takeStreamedDeltasFrom(sessionId: string, fromSeq: number): { text: number; thought: number } {
-    const log = this.streamedDeltasBySession.get(sessionId) ?? [];
-    const total = { text: 0, thought: 0 };
-    const kept: StreamedDelta[] = [];
-    for (const d of log) {
-      if (d.seq >= fromSeq) {
-        total.text += d.text;
-        total.thought += d.thought;
-      } else {
-        kept.push(d);
-      }
-    }
-    this.streamedDeltasBySession.set(sessionId, kept);
-    return total;
-  }
-
-  private translateCloudSessionEvent(evt: CloudSessionEvent): void {
+  /** Translates one C2 `session.event` (§4) into the chat. */
+  private translateSessionEvent(evt: SessionEventFrame): void {
     const sessionId = evt.session_id;
     const ts = evt.timestamp_ms || Date.now();
-    const p = evt.payload ?? {};
+    this.emitSessionEvent(evt);
+    // Thinking and tool calls belong to the expanded stream view, not the chat.
+    if (isStreamDetailKind(evt.kind)) return;
+    const payload = (evt.payload ?? {}) as Record<string, unknown>;
+    const p = <K extends keyof C2EventPayloads>(_kind: K) => payload as unknown as C2EventPayloads[K];
 
     switch (evt.kind) {
-      case 'message_queued': {
-        const id =
-          (typeof p.message_id === 'string' && p.message_id) ||
-          (typeof p.uuid === 'string' && p.uuid) ||
-          '';
-        const text = typeof p.prompt === 'string' ? p.prompt : '';
-        const priority: 'now' | 'next' = p.priority === 'now' ? 'now' : 'next';
-        if (!id || !text) break;
-        const q = this.queueItemsBySession.get(sessionId) ?? [];
-        if (!q.some((item) => item.id === id)) {
-          q.push({ id, text, priority });
-          q.sort((a, b) => Number(a.priority !== 'now') - Number(b.priority !== 'now'));
-          this.queueItemsBySession.set(sessionId, q);
-          this.emitQueueSnapshot(sessionId);
+      case 'message_delta': {
+        const d: MessageDeltaPayload = p('message_delta');
+        if (!d.message_id || !d.delta) break;
+        this.sendRuntimeEvent({
+          type: 'chat_message_delta',
+          sessionId,
+          timestamp: ts,
+          messageId: d.message_id,
+          text: d.delta,
+        });
+        break;
+      }
+
+      case 'message': {
+        const m: MessagePayload = p('message');
+        if (!m.id || !isMainChatMessage(m)) break;
+        const known = this.knownIds(sessionId);
+        if (m.direction === 'out') {
+          known.add(m.id);
+          this.sendRuntimeEvent({ type: 'chat_message', sessionId, timestamp: ts, message: bubbleFromMessage(m) });
+          break;
         }
-        break;
-      }
-
-      case 'messages_cancelled': {
-        const cancelledIds = new Set(Array.isArray(p.message_ids)
-          ? p.message_ids.filter((id): id is string => typeof id === 'string') : []);
-        if (cancelledIds.size === 0) break;
-        const queue = this.queueItemsBySession.get(sessionId) ?? [];
-        this.queueItemsBySession.set(sessionId, queue.filter((item) => !cancelledIds.has(item.id)));
-        this.emitQueueSnapshot(sessionId);
-        break;
-      }
-
-      case 'queue_updated': {
-        const id = typeof p.message_id === 'string' ? p.message_id : '';
-        if (!id) break;
-        const queue = this.queueItemsBySession.get(sessionId);
-        if (!queue) break;
-        const next: Array<{ id: string; text: string; priority: 'now' | 'next' }> = queue.map(
-          (item) => ({
-            ...item,
-            ...(item.id === id && typeof p.prompt === 'string' ? { text: p.prompt } : {}),
-            ...(item.id === id && (p.priority === 'now' || p.priority === 'next')
-              ? { priority: p.priority === 'now' ? 'now' : 'next' }
-              : {}),
-          }),
-        );
-        next.sort((a, b) => Number(a.priority !== 'now') - Number(b.priority !== 'now'));
-        this.queueItemsBySession.set(sessionId, next);
-        this.emitQueueSnapshot(sessionId);
-        break;
-      }
-
-      case 'session_rewound': {
-        this.applyRewoundChanges(sessionId, p);
-        break;
-      }
-
-      case 'turn_started': {
-        this.streamedDeltasBySession.delete(sessionId);
-        const isHiddenBootstrap = Boolean(p.hidden) || p.origin === 'bootstrap';
-        const msgId =
-          (typeof p.entry_id === 'string' && p.entry_id) ||
-          (typeof p.message_id === 'string' && p.message_id) ||
-          undefined;
-        if (!isHiddenBootstrap) {
-          const shifted = this.consumeQueuedMessage(sessionId, p.prompt, undefined, msgId);
-          const wasLocalSend = this.consumeLocalPrompt(sessionId, p.prompt);
-          const alreadyKnown = this.hasKnownMessageId(sessionId, msgId);
-          if (msgId) this.recordKnownMessageId(sessionId, msgId);
-
-          if (shifted) {
+        const inbound = this.inbox(sessionId).inboundUser(m);
+        if (inbound.kind === 'local') {
+          known.add(m.id);
+          if (inbound.wasQueued) {
+            // The queue row becomes the user's bubble under the same id.
             this.sendRuntimeEvent({
-              type: 'queued_message_delivered',
+              type: 'chat_message',
               sessionId,
               timestamp: ts,
-              origin: 'user',
-              text: shifted.text,
-              queueItemId: shifted.id,
+              message: { ...bubbleFromMessage(m), id: inbound.localId },
             });
-          } else if (!wasLocalSend && !alreadyKnown && typeof p.prompt === 'string' && p.prompt.trim()) {
-            this.sendRuntimeEvent({
-              type: 'queued_message_delivered',
-              sessionId,
-              timestamp: ts,
-              origin: 'user',
-              text: p.prompt,
-              queueItemId: msgId,
-            });
+            this.emitQueueSnapshot(sessionId);
           }
-        } else if (msgId) {
-          this.recordKnownMessageId(sessionId, msgId);
+          break;
         }
-        this.sendRuntimeEvent({
-          type: 'state_change',
-          sessionId,
-          timestamp: ts,
-          state: 'thinking',
-        });
+        if (inbound.dequeuedRowId) this.emitQueueSnapshot(sessionId);
+        if (known.has(m.id)) break;
+        known.add(m.id);
+        this.sendRuntimeEvent({ type: 'chat_message', sessionId, timestamp: ts, message: bubbleFromMessage(m) });
         break;
       }
 
-      case 'model_retry': {
-        // The failed attempt's output from discard_from_seq on is streamed again
-        // by the retry; drop it so the answer does not appear twice.
-        const from = typeof p.discard_from_seq === 'number' ? p.discard_from_seq : 0;
-        const retracted = from > 0 ? this.takeStreamedDeltasFrom(sessionId, from) : null;
-        if (retracted && (retracted.text > 0 || retracted.thought > 0)) {
-          this.sendRuntimeEvent({
-            type: 'stream_retracted',
-            sessionId,
-            timestamp: ts,
-            textChars: retracted.text,
-            thoughtChars: retracted.thought,
-          });
-        }
+      case 'activity': {
+        const a: ActivityPayload = p('activity');
+        this.setActivity(sessionId, activityText(a));
         break;
       }
 
-      case 'steering_injected': {
-        const promptText = typeof p.prompt === 'string' ? p.prompt : '';
-        const msgId =
-          (typeof p.entry_id === 'string' && p.entry_id) ||
-          (typeof p.message_id === 'string' && p.message_id) ||
-          (typeof p.uuid === 'string' && p.uuid) ||
-          undefined;
-        const shifted = this.consumeQueuedMessage(sessionId, promptText, p.priority, msgId);
-        if (msgId) this.recordKnownMessageId(sessionId, msgId);
-        this.sendRuntimeEvent({
-          type: 'queued_message_delivered',
-          sessionId,
-          timestamp: ts,
-          origin: 'user',
-          text: promptText,
-          queueItemId: shifted?.id ?? msgId,
-        });
+      case 'turn_started':
+        this.sendRuntimeEvent({ type: 'state_change', sessionId, timestamp: ts, state: 'thinking' });
+        if (!this.activityBySession[sessionId]) this.setActivity(sessionId, activityText({ phase: 'working' }));
         break;
-      }
-
-      case 'text_delta': {
-        const delta = typeof p.delta === 'string' ? p.delta : '';
-        if (delta) {
-          this.recordStreamedDelta(sessionId, evt.seq, delta.length, 0);
-          this.sendRuntimeEvent({
-            type: 'text_delta',
-            sessionId,
-            timestamp: ts,
-            text: delta,
-          });
-        }
-        break;
-      }
-
-      case 'thinking_delta': {
-        const delta = typeof p.delta === 'string' ? p.delta : '';
-        if (delta) {
-          this.recordStreamedDelta(sessionId, evt.seq, 0, delta.length);
-          this.sendRuntimeEvent({
-            type: 'thinking_delta',
-            sessionId,
-            timestamp: ts,
-            text: delta,
-          });
-        }
-        break;
-      }
-
-      case 'tool_started': {
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : '';
-        const toolName = typeof p.tool_name === 'string' ? p.tool_name : 'Tool';
-        const input =
-          typeof p.arguments === 'object' && p.arguments !== null
-            ? (p.arguments as Record<string, unknown>)
-            : {};
-        const tKey = scopedToolKey(sessionId, callId);
-        this.streamOutputByToolCall.set(tKey, '');
-        this.toolInputByCallId.set(tKey, input);
-        this.sendRuntimeEvent({
-          type: 'tool_use',
-          sessionId,
-          timestamp: ts,
-          toolCall: {
-            id: callId,
-            name: toolName,
-            input,
-            status: 'running',
-          },
-        });
-        break;
-      }
-
-      case 'tool_stream': {
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : '';
-        const chunk = typeof p.chunk === 'string' ? p.chunk : '';
-        if (callId && chunk) {
-          const tKey = scopedToolKey(sessionId, callId);
-          const next = (this.streamOutputByToolCall.get(tKey) ?? '') + chunk;
-          this.streamOutputByToolCall.set(tKey, next);
-        }
-        break;
-      }
-
-      case 'tool_finished': {
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : '';
-        const tKey = scopedToolKey(sessionId, callId);
-        const status = typeof p.status === 'string' ? p.status : 'ok';
-        const isError = status !== 'ok';
-        const output =
-          typeof p.output === 'string' && p.output.length > 0
-            ? p.output
-            : typeof p.error === 'string'
-              ? p.error
-              : this.streamOutputByToolCall.get(tKey) ?? `Completed (${status})`;
-        this.streamOutputByToolCall.delete(tKey);
-
-        this.sendRuntimeEvent({
-          type: 'tool_result',
-          sessionId,
-          timestamp: ts,
-          toolResult: {
-            id: callId,
-            content: output,
-            isError,
-          },
-        });
-
-        const unifiedDiff = typeof p.unified_diff === 'string' ? p.unified_diff : '';
-        const cachedInput = this.toolInputByCallId.get(tKey) ?? {};
-        const rawPath =
-          (typeof p.file_path === 'string' && p.file_path) ||
-          (typeof cachedInput.file_path === 'string' && cachedInput.file_path) ||
-          (typeof cachedInput.path === 'string' && cachedInput.path) ||
-          undefined;
-        if (!unifiedDiff && !isError) {
-          const toolName = typeof p.tool_name === 'string' ? p.tool_name : '';
-          const isWrite = toolName === 'fs.write' || toolName === 'Write';
-          const isEdit = toolName === 'fs.edit' || toolName === 'Edit';
-          if (isWrite || isEdit) {
-            // These runner tools snapshot before writing even when content is
-            // unchanged. Their output reports the canonical relative path;
-            // the input can instead be absolute or contain a leading "./".
-            const reportedPath = isWrite
-              ? /^Wrote ([\s\S]+)$/.exec(output)?.[1]
-              : /^Updated ([\s\S]+) \(\d+ replacements?\)$/.exec(output)?.[1];
-            const filePath = reportedPath || rawPath?.replace(/^(?:\.\/)+/, '');
-            if (filePath) this.checkpointChange(sessionId, evt.turn_id, filePath);
-          }
-        }
-        if (unifiedDiff && !isError) {
-          const filePath = extractDiffTargetPath(unifiedDiff, rawPath);
-          this.checkpointChange(sessionId, evt.turn_id, filePath);
-          const diffs = this.latestDiffBySession.get(sessionId) ?? new Map<string, string>();
-          diffs.set(filePath, unifiedDiff);
-          this.latestDiffBySession.set(sessionId, diffs);
-          const changeType = unifiedDiff.includes('--- /dev/null') ? 'created'
-            : unifiedDiff.includes('+++ /dev/null') ? 'deleted' : 'modified';
-          const ledger = this.changeLedgerBySession.get(sessionId) ?? new Map<string, ChangeLedgerEntry>();
-          const previous = ledger.get(filePath);
-          const stats = getDiffLineStats(unifiedDiff);
-          ledger.set(filePath, {
-            sessionId,
-            path: filePath,
-            changeType: previous?.changeType === 'created' && changeType === 'modified' ? 'created' : changeType,
-            status: 'applied',
-            added: (previous?.added ?? 0) + stats.added,
-            removed: (previous?.removed ?? 0) + stats.removed,
-            timestamp: previous?.timestamp ?? ts,
-            updatedAt: ts,
-            // The runner has already written the file; this bridge exposes no file-revert RPC.
-            canRevert: false,
-          });
-          this.changeLedgerBySession.set(sessionId, ledger);
-          this.sendRuntimeEvent({
-            type: 'file_change',
-            sessionId,
-            timestamp: ts,
-            change: {
-              changeType,
-              path: filePath,
-              diff: unifiedDiff,
-              proposed: false,
-            },
-          });
-          this.emitChangeLedger(sessionId);
-        }
-        break;
-      }
-
-      case 'todos_updated': {
-        const todos = Array.isArray(p.todos) ? (p.todos as CloudTodoItem[]) : [];
-        this.sendRuntimeEvent({
-          type: 'task_list',
-          sessionId,
-          timestamp: ts,
-          tasks: todos.map((t, i) => ({
-            id: `todo_${i}`,
-            title: t.content,
-            status: t.status,
-          })),
-        });
-        break;
-      }
-
-      case 'approval_requested': {
-        const approvalId = typeof p.approval_id === 'string' ? p.approval_id : '';
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : approvalId;
-        const toolName = typeof p.tool_name === 'string' ? p.tool_name : 'Tool';
-        const reason = typeof p.reason === 'string' ? p.reason : `Approve ${toolName}`;
-        const args =
-          typeof p.arguments === 'object' && p.arguments !== null
-            ? (p.arguments as Record<string, unknown>)
-            : {};
-
-        const tKey = scopedToolKey(sessionId, callId);
-        this.approvalGateByToolCall.set(tKey, approvalId);
-        this.toolInputByCallId.set(tKey, args);
-
-        this.sendRuntimeEvent({
-          type: 'tool_use',
-          sessionId,
-          timestamp: ts,
-          toolCall: {
-            id: callId,
-            name: toolName,
-            input: args,
-            status: 'pending',
-          },
-        });
-
-        const cmd = typeof args.command === 'string' ? args.command : undefined;
-        const filePath =
-          (typeof args.file_path === 'string' && args.file_path) ||
-          (typeof args.path === 'string' && args.path) ||
-          undefined;
-        const planSummary = typeof args.plan === 'string' ? args.plan : undefined;
-        const rawOutbound =
-          typeof p.outbound_request === 'object' && p.outbound_request !== null
-            ? (p.outbound_request as {
-                kind?: string;
-                server_name?: string;
-                tool_name?: string;
-                description?: string;
-                destination?: string;
-                query?: string;
-                allowed_domains?: string[];
-                blocked_domains?: string[];
-                max_results?: number;
-              })
-            : undefined;
-        const appConnect = parseAppConnectPreview(rawOutbound);
-        const mcpCall =
-          rawOutbound?.kind === 'mcp_call' && rawOutbound.server_name && rawOutbound.tool_name
-            ? {
-                serverName: rawOutbound.server_name,
-                toolName: rawOutbound.tool_name,
-                ...(rawOutbound.description?.trim() ? { description: rawOutbound.description.trim() } : {}),
-              }
-            : undefined;
-        const outboundRequest =
-          rawOutbound?.destination && rawOutbound?.query
-            ? {
-                destination: rawOutbound.destination,
-                query: rawOutbound.query,
-                ...(Array.isArray(rawOutbound.allowed_domains)
-                  ? { allowedDomains: rawOutbound.allowed_domains }
-                  : {}),
-                ...(Array.isArray(rawOutbound.blocked_domains)
-                  ? { blockedDomains: rawOutbound.blocked_domains }
-                  : {}),
-                maxResults:
-                  typeof rawOutbound.max_results === 'number' ? rawOutbound.max_results : 8,
-              }
-            : undefined;
-
-        const askQuestions = inferConfirmationType(toolName) === 'user_question' ? askUserQuestions(args) : [];
-
-        this.sendRuntimeEvent({
-          type: 'confirmation_request',
-          sessionId,
-          timestamp: ts,
-          request: {
-            id: approvalId,
-            confirmationId: approvalId,
-            confirmationType: inferConfirmationType(toolName),
-            toolCallId: callId,
-            summary: askQuestions[0]?.question ?? reason,
-            details: {
-              ...(askQuestions.length > 0
-                ? {
-                    question: askQuestions[0].question,
-                    questionOptions: askQuestions[0].options,
-                    questions: askQuestions,
-                  }
-                : {}),
-              command: cmd,
-              filePath,
-              planSummary,
-              ...(outboundRequest ? { outboundRequest } : {}),
-              ...(appConnect ? { appConnect } : {}),
-              ...(mcpCall ? { mcpCall } : {}),
-              ...(p.tainted === true ? { tainted: true } : {}),
-              riskLevel: cmd ? 'medium' : 'low',
-            },
-          },
-        });
-        break;
-      }
-
-      case 'approval_resolved': {
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : '';
-        if (callId) {
-          this.approvalGateByToolCall.delete(scopedToolKey(sessionId, callId));
-          this.sendRuntimeEvent({
-            type: 'permission_resolved',
-            sessionId,
-            timestamp: ts,
-            request: { id: callId },
-          });
-        }
-        break;
-      }
-
-      case 'question_requested': {
-        const questionId = typeof p.question_id === 'string' ? p.question_id : '';
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : questionId;
-        const args =
-          typeof p.arguments === 'object' && p.arguments !== null
-            ? (p.arguments as Record<string, unknown>)
-            : {};
-        this.questionGateByToolCall.set(scopedToolKey(sessionId, callId), questionId);
-
-        this.sendRuntimeEvent({
-          type: 'tool_use',
-          sessionId,
-          timestamp: ts,
-          toolCall: {
-            id: callId,
-            name: 'AskUserQuestion',
-            input: args,
-            status: 'pending',
-          },
-        });
-
-        const rawQuestions = Array.isArray(args.questions)
-          ? (args.questions as UserQuestion[])
-          : undefined;
-        const firstQuestion = rawQuestions?.[0]?.question ?? '请确认以下问题以继续执行';
-
-        this.sendRuntimeEvent({
-          type: 'confirmation_request',
-          sessionId,
-          timestamp: ts,
-          request: {
-            id: questionId,
-            confirmationId: questionId,
-            confirmationType: 'user_question',
-            toolCallId: callId,
-            summary: firstQuestion,
-            details: {
-              question: firstQuestion,
-              questionOptions: rawQuestions?.[0]?.options,
-              questions: rawQuestions,
-            },
-          },
-        });
-        break;
-      }
-
-      case 'question_answered': {
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : '';
-        if (callId) {
-          this.questionGateByToolCall.delete(scopedToolKey(sessionId, callId));
-          this.sendRuntimeEvent({
-            type: 'permission_resolved',
-            sessionId,
-            timestamp: ts,
-            request: { id: callId },
-          });
-        }
-        break;
-      }
-
-      case 'subagent_started': {
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : '';
-        const subId = typeof p.subagent_session === 'string' ? p.subagent_session : callId;
-        const subType = typeof p.subagent_type === 'string' ? p.subagent_type : 'Explore';
-        const desc = typeof p.description === 'string' ? p.description : subType;
-        this.sendRuntimeEvent({
-          type: 'subagent_run',
-          sessionId,
-          timestamp: ts,
-          run: {
-            id: subId,
-            title: desc,
-            subagentType: subType,
-            status: 'running',
-            toolUseId: callId,
-            startedAt: ts,
-          },
-        });
-        break;
-      }
-
-      case 'subagent_completed': {
-        const callId = typeof p.tool_call_id === 'string' ? p.tool_call_id : '';
-        const subId = typeof p.subagent_session === 'string' ? p.subagent_session : callId;
-        const subType = typeof p.subagent_type === 'string' ? p.subagent_type : 'Explore';
-        this.sendRuntimeEvent({
-          type: 'subagent_run',
-          sessionId,
-          timestamp: ts,
-          run: {
-            id: subId,
-            title: subType,
-            subagentType: subType,
-            status: 'completed',
-            toolUseId: callId,
-            completedAt: ts,
-          },
-        });
-        break;
-      }
-
-      case 'permission_mode_changed': {
-        const mode = p.mode as PermissionMode | undefined;
-        if (mode) {
-          this.permissionMode = mode;
-          this.sendHostMessage({
-            type: 'settingsChanged',
-            sessionId,
-            data: { permissionMode: mode, planMode: mode === 'plan' },
-          });
-        }
-        break;
-      }
-
-      case 'session_compacted': {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('vbot:compact-stopped', {
-              detail: { sessionId, message: null },
-            }),
-          );
-        }
-        this.sendRuntimeEvent({
-          type: 'context_compacted',
-          sessionId,
-          timestamp: ts,
-          messagesRemoved: 0,
-          reason: 'auto',
-        });
-        break;
-      }
-
-      case 'compact_stopped': {
-        const noticeMsg =
-          typeof p.message === 'string' && p.message.trim()
-            ? p.message.trim()
-            : '对话太长，自动整理较早内容连续失败 3 次，本次任务先停止重试压缩。';
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('vbot:compact-stopped', {
-              detail: { sessionId, message: noticeMsg },
-            }),
-          );
-        }
-        this.sendRuntimeEvent({
-          type: 'error',
-          sessionId,
-          timestamp: ts,
-          error: {
-            message: noticeMsg,
-            recoverable: true,
-          },
-        });
-        break;
-      }
-
-      case 'memory_changed': {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('vbot:memory-changed', {
-              detail: { sessionId, payload: p },
-            }),
-          );
-        }
-        break;
-      }
 
       case 'turn_completed': {
-        this.streamedDeltasBySession.delete(sessionId);
-        const usageRaw =
-          typeof p.usage === 'object' && p.usage !== null
-            ? (p.usage as { input_tokens?: number; output_tokens?: number })
-            : undefined;
+        const done: TurnCompletedPayload = p('turn_completed');
         const usage = {
-          inputTokens: usageRaw?.input_tokens ?? 0,
-          outputTokens: usageRaw?.output_tokens ?? 0,
+          inputTokens: done.usage?.input_tokens ?? 0,
+          outputTokens: done.usage?.output_tokens ?? 0,
         };
         if (usage.inputTokens > 0 || usage.outputTokens > 0) {
-          this.sendRuntimeEvent({
-            type: 'token_usage',
-            sessionId,
-            timestamp: ts,
-            usage,
-          });
+          this.sendRuntimeEvent({ type: 'token_usage', sessionId, timestamp: ts, usage });
         }
-        this.sendRuntimeEvent({
-          type: 'session_complete',
-          sessionId,
-          timestamp: ts,
-          reason: 'completed',
-          usage,
-        });
-        void this.refreshSessions();
+        this.sendRuntimeEvent({ type: 'session_complete', sessionId, timestamp: ts, reason: 'completed', usage });
+        this.setActivity(sessionId, null);
         break;
       }
 
-      case 'turn_cancelled': {
-        this.streamedDeltasBySession.delete(sessionId);
-        this.clearSessionGates(sessionId);
-        this.sendRuntimeEvent({
-          type: 'session_complete',
-          sessionId,
-          timestamp: ts,
-          reason: 'cancelled',
-        });
+      case 'turn_cancelled':
+        this.sendRuntimeEvent({ type: 'session_complete', sessionId, timestamp: ts, reason: 'cancelled' });
+        this.setActivity(sessionId, null);
         break;
-      }
 
       case 'turn_failed': {
-        this.streamedDeltasBySession.delete(sessionId);
-        this.clearSessionGates(sessionId);
-        const errMsg = typeof p.error === 'string' ? p.error : 'Agent turn failed';
+        const failed: TurnFailedPayload = p('turn_failed');
+        const message = turnFailedText(failed);
+        const code = failed.retry_after_ms ? 'RATE_LIMITED' : 'MODEL_ERROR';
         this.sendRuntimeEvent({
           type: 'error',
           sessionId,
           timestamp: ts,
-          error: {
-            code: 'MODEL_ERROR',
-            message: errMsg,
-            recoverable: false,
-          },
+          error: { code, message, ...(failed.code ? { details: failed.code } : {}), recoverable: false },
         });
         this.sendRuntimeEvent({
           type: 'session_complete',
           sessionId,
           timestamp: ts,
           reason: 'error',
-          error: {
-            code: 'MODEL_ERROR',
-            message: errMsg,
-          },
+          error: { code, message },
         });
+        this.setActivity(sessionId, null);
         break;
       }
 
-      case 'activity': {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('vbot:session-activity', {
-              detail: { sessionId, ...p },
-            }),
-          );
+      case 'approval_requested':
+        this.showAction(sessionId, p('approval_requested'), ts);
+        break;
+
+      case 'approval_resolved': {
+        const r: ApprovalResolvedPayload = p('approval_resolved');
+        this.hideAction(sessionId, r.tool_call_id, r.action_id);
+        break;
+      }
+
+      case 'question_requested': {
+        const q: QuestionRequestedPayload = p('question_requested');
+        this.showAction(sessionId, {
+          action_id: q.action_id,
+          kind: 'question',
+          session_id: sessionId,
+          tool_call_id: q.tool_call_id,
+          tool_name: 'AskUserQuestion',
+          questions: Array.isArray(q.questions) ? q.questions : [],
+          created_at_ms: q.created_at_ms,
+        }, ts);
+        break;
+      }
+
+      case 'question_answered': {
+        const a: QuestionAnsweredPayload = p('question_answered');
+        this.hideAction(sessionId, a.tool_call_id, a.action_id);
+        break;
+      }
+
+      case 'takeover_requested': {
+        const t: TakeoverRequestedPayload = p('takeover_requested');
+        const cards = (this.takeoversBySession[sessionId] ?? []).filter((c) => c.actionId !== t.action_id);
+        this.setTakeovers(sessionId, [...cards, takeoverFromEvent(t)]);
+        break;
+      }
+
+      case 'takeover_resolved': {
+        const t: TakeoverResolvedPayload = p('takeover_resolved');
+        this.setTakeovers(
+          sessionId,
+          (this.takeoversBySession[sessionId] ?? []).filter((c) => c.actionId !== t.action_id),
+        );
+        break;
+      }
+
+      case 'inbox_updated': {
+        const u: InboxUpdatedPayload = p('inbox_updated');
+        if (u.inbox_id && this.inbox(sessionId).inboxUpdated(u.inbox_id, u.prompt ?? '')) {
+          this.emitQueueSnapshot(sessionId);
         }
         break;
       }
 
+      case 'messages_cancelled': {
+        const c: MessagesCancelledPayload = p('messages_cancelled');
+        const ids = Array.isArray(c.inbox_ids) ? c.inbox_ids : [];
+        if (ids.length === 0) break;
+        if (this.inbox(sessionId).cancelled(ids)) this.emitQueueSnapshot(sessionId);
+        const side = this.sessionDataBySession[sessionId];
+        if (side?.reminders.some((r) => ids.includes(r.inbox_id))) {
+          this.patchSideData(sessionId, { reminders: side.reminders.filter((r) => !ids.includes(r.inbox_id)) });
+        }
+        break;
+      }
+
+      case 'reminder_set': {
+        const r: ReminderView = p('reminder_set');
+        const prev = this.sessionDataBySession[sessionId]?.reminders ?? [];
+        this.patchSideData(sessionId, { reminders: [...prev.filter((x) => x.inbox_id !== r.inbox_id), r] });
+        break;
+      }
+
+      case 'notes_updated': {
+        const n: NotesUpdatedPayload = p('notes_updated');
+        if (n.notes_version > (this.sessionDataBySession[sessionId]?.notesVersion ?? 0)) {
+          void this.refreshNotes(sessionId);
+        }
+        break;
+      }
+
+      case 'task_started': {
+        const t: TaskStartedPayload = p('task_started');
+        const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
+        this.patchSideData(sessionId, {
+          tasks: [
+            ...prev.filter((x) => x.handle !== t.handle),
+            {
+              handle: t.handle,
+              session_id: sessionId,
+              kind: t.kind,
+              title: t.title,
+              status: 'running',
+              ...(t.remote_id ? { remote_id: t.remote_id } : {}),
+              started_at_ms: ts,
+            },
+          ],
+        });
+        break;
+      }
+
+      case 'task_finished': {
+        const t: TaskFinishedPayload = p('task_finished');
+        const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
+        this.patchSideData(sessionId, {
+          tasks: prev.map((x) => (x.handle === t.handle ? { ...x, status: t.status, ended_at_ms: ts } : x)),
+        });
+        break;
+      }
+
+      case 'memory_changed':
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('vbot:memory-changed', { detail: { sessionId, payload } }));
+        }
+        break;
+
+      // desktop_taken / desktop_released / deliverable_added / machine_woken:
+      // the takeover modal and the drawers follow them through onSessionEvent.
       default:
         break;
+    }
+  }
+
+  private async refreshNotes(sessionId: string): Promise<void> {
+    try {
+      const res = await this.callCloudRpc<{ notes: string; notes_version: number }>('session.notes', {
+        session_id: sessionId,
+      });
+      this.patchSideData(sessionId, { notes: res.notes ?? '', notesVersion: res.notes_version ?? 0 });
+    } catch {
+      // the next history load brings the notes
     }
   }
 }

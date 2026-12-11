@@ -171,7 +171,7 @@ export function SwitchControl({
 
 export function MgmtPanel({ visible, activeTab, onClose }: MgmtPanelProps) {
   const { t } = useI18n();
-  const { hostType, userName } = useUIHost();
+  const { hostType, userName, residentSession } = useUIHost();
   const {
     providerCatalog,
     installedPlugins,
@@ -800,7 +800,8 @@ export function MgmtPanel({ visible, activeTab, onClose }: MgmtPanelProps) {
               )}
             </div>
 
-            {providers.some((p) => p.credentialSource !== null && p.models.length > 0) && (
+            {/* 常驻会话（数字员工）不手动选模型：控制面自动路由，BYOK 默认模型在平台设置里配置。 */}
+            {!residentSession && providers.some((p) => p.credentialSource !== null && p.models.length > 0) && (
               <>
                 <div className={DIVIDER} />
                 <div className={SECTION_TITLE}>{t('V2.Mgmt.ActiveModelSection')}</div>

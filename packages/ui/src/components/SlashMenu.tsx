@@ -112,7 +112,7 @@ interface SlashListProps {
 
 function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChange, onUserSelect }: SlashListProps) {
   const { t } = useI18n();
-  const { hostType, version } = useUIHost();
+  const { hostType, version, residentSession } = useUIHost();
   const {
     thinkingEnabled,
     setThinkingEnabled,
@@ -195,8 +195,11 @@ function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChang
         items: [
           { kind: 'action', id: 'attach', cmd: '__attach_file', label: t('V2Slash.AttachFile') },
           { kind: 'action', id: 'mention', cmd: '__mention_file', label: t('V2Slash.MentionFile') },
-          { kind: 'action', id: 'clear', cmd: '__clear_conversation', label: t('V2Slash.ClearConversation') },
-          { kind: 'action', id: 'rewind', cmd: '__rewind', label: t('V2Slash.Rewind') },
+          // 常驻会话（数字员工）没有「新对话」与回退。
+          ...(residentSession ? [] : [
+            { kind: 'action' as const, id: 'clear', cmd: '__clear_conversation', label: t('V2Slash.ClearConversation') },
+            { kind: 'action' as const, id: 'rewind', cmd: '__rewind', label: t('V2Slash.Rewind') },
+          ]),
         ],
       },
       {
@@ -232,7 +235,7 @@ function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChang
         ],
       },
     ];
-  }, [t, hostType, slashCommands, skillItems, modelLabel, effort]);
+  }, [t, hostType, residentSession, slashCommands, skillItems, modelLabel, effort]);
 
   // 过滤：command 项匹配命令名 / 详情，action 项匹配 id / 本地化 label / hint。
   // action 必须带上 id（如 help），否则 zh-CN 下输入 /help 零匹配。

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
-  Check,
-  ChevronDown,
   ChevronRight,
   Copy,
   Crown,
@@ -27,7 +25,6 @@ import { Input } from '@vbot/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
 import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
 import { SwitchControl } from '@vbot/ui/components/MgmtPanel';
-import { BrandIcon, modelBrand } from '@vbot/ui/components/modelBrand';
 import { useStore } from '@vbot/ui/store/useStore';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -39,7 +36,7 @@ import type {
   BotSharedChatSession,
   BotSummary,
   BotUsageSummary,
-  BotWakeup,
+  BotReminder,
   DeliverableContentInfo,
   MachineStatusInfo,
   RemoteMcpToolItem,
@@ -50,9 +47,6 @@ import { BotDetailSkillsSection } from './BotDetailSkillsSection.tsx';
 import { CoderWorkspacesSection } from './CoderWorkspacesSection.tsx';
 import { FeishuConciergeSection, isFeishuConcierge } from './FeishuConciergeSection.tsx';
 import { BotMemoryScopeSection } from './BotMemoryScopeSection.tsx';
-import { getRustDesktopController } from '../rustDesktopBridge.ts';
-
-const noopSubscribe = () => () => {};
 
 export type BotDetailTab =
   | 'settings'
@@ -130,31 +124,15 @@ export function BotDetailDrawer({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [heroName, setHeroName] = useState('');
   const [avatarOpen, setAvatarOpen] = useState(false);
-  const [modelOpen, setModelOpen] = useState(false);
-  const providerCatalog = useStore((s) => s.providerCatalog);
-  const modelProvider = providerCatalog?.providers[0];
-  const modelProviderId = modelProvider?.id ?? '';
-  const defaultModel = controller.getEffectiveDefaultModel();
-  const modelChoices = controller.getSelectableModels();
-  const supportsVision = (m: string) => modelProvider?.modelCapabilities?.[m]?.supportsVision ?? modelProvider?.supportsVision === true;
   useEffect(() => {
     setHeroName(bot?.name ?? '');
   }, [bot?.name]);
-  // 在线判断和对话底栏 RunnerSwitcher 用同一份数据（runner.list / 本机 bot 快照），两边才不会不一致。
-  const rust = getRustDesktopController();
   const cloud = useSyncExternalStore(
     (cb) => controller.subscribe(cb),
     () => controller.getSnapshot(),
   );
-  const localBot = useSyncExternalStore(
-    rust ? (cb) => rust.subscribe(cb) : noopSubscribe,
-    () => rust?.getSnapshot().localBot ?? null,
-  );
 
   // Settings form state：名称、头像、首席在头部和设定页就地保存；只有岗位职责走弹窗
-  const [model, setModel] = useState('');
-  const shownModel = model.trim() || defaultModel;
-  const [runnerId, setRunnerId] = useState('');
   const [instructions, setInstructions] = useState('');
   const [toolsText, setToolsText] = useState('');
   const [requireRulesText, setRequireRulesText] = useState('');
@@ -168,9 +146,9 @@ export function BotDetailDrawer({
   const [factVal, setFactVal] = useState('');
   const [memBusy, setMemBusy] = useState(false);
 
-  // Schedules & Wakeups state
+  // Schedules & reminders state
   const [schedules, setSchedules] = useState<BotSchedule[]>([]);
-  const [wakeups, setWakeups] = useState<BotWakeup[]>([]);
+  const [reminders, setReminders] = useState<BotReminder[]>([]);
   const [schedName, setSchedName] = useState('');
   const [schedMode, setSchedMode] = useState<'interval' | 'cron'>('interval');
   const [schedInterval, setSchedInterval] = useState('30');
@@ -204,8 +182,6 @@ export function BotDetailDrawer({
 
   useEffect(() => {
     if (!bot) return;
-    setModel(bot.model || '');
-    setRunnerId(bot.runner_id || '');
     setToolsText((bot.tools_allowlist ?? []).join(', '));
     setRequireRulesText((bot.require_rules ?? []).join('\n'));
     setStatusMsg(null);
@@ -227,10 +203,10 @@ export function BotDetailDrawer({
     try {
       const res = await controller.callCloudRpc<{
         schedules: BotSchedule[];
-        wakeups: BotWakeup[];
+        reminders: BotReminder[];
       }>('bot.schedules.list', { bot_id: bot.bot_id });
       setSchedules(Array.isArray(res?.schedules) ? res.schedules : []);
-      setWakeups(Array.isArray(res?.wakeups) ? res.wakeups : []);
+      setReminders(Array.isArray(res?.reminders) ? res.reminders : []);
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
     }
@@ -276,6 +252,16 @@ export function BotDetailDrawer({
     }
   }, [bot, controller]);
 
+  // 员工自己设的提醒、产物与记忆变化时就地刷新（C2 session.event）。
+  useEffect(() => {
+    if (!open || !bot) return;
+    return controller.onSessionEvent((evt) => {
+      if (evt.session_id !== bot.session_id) return;
+      if (tab === 'routines' && (evt.kind === 'reminder_set' || evt.kind === 'messages_cancelled')) void loadSchedules();
+      if (tab === 'deliverables' && evt.kind === 'deliverable_added') void loadDeliverablesAndUsage();
+    });
+  }, [open, bot, tab, controller, loadSchedules, loadDeliverablesAndUsage]);
+
   useEffect(() => {
     if (!open || !bot) return;
     if (tab === 'deliverables') void loadDeliverablesAndUsage();
@@ -301,11 +287,6 @@ export function BotDetailDrawer({
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
   };
 
-  const pickModel = (value: string) => {
-    setModelOpen(false);
-    setModel(value);
-    if (value !== (bot.model || '')) void patchBot({ model: value }, '模型已更新');
-  };
   const commitTools = () => {
     const list = toolsText.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
     if (list.join(',') !== (bot.tools_allowlist ?? []).join(',')) void patchBot({ tools_allowlist: list }, '工具白名单已更新');
@@ -384,33 +365,21 @@ export function BotDetailDrawer({
       setErrMsg(err instanceof Error ? err.message : String(err));
     }
   };
-  // 服务端保存时会把 auto:machine 换成云电脑的 sandbox_id，云电脑自己也会作为 cloud_vm runner 上线；
-  // 这两类都归到「持久云电脑」一项，下拉里只留真正的本机。
+  // 主工作区固定为持久云电脑（C2：bot.create / bot.update 不接受本机设备作主电脑）。
   const sandboxId = machineInfo?.machine?.sandbox_id;
   // 编号优先用实际的 sandbox_id，没创建时退回 machine_id
   const vmId = sandboxId || machineInfo?.machine_id || '';
-  const isCloudRunner = (r: { runner_id: string; mode: string }) =>
-    r.mode === 'vm' || r.mode === 'cloud_vm' || (!!sandboxId && r.runner_id === sandboxId);
-  const localRunners = (machineInfo?.local_runners ?? []).filter((r) => !isCloudRunner(r));
-  const currentRunner =
-    !runnerId || runnerId === 'auto:machine' || (!!sandboxId && runnerId === sandboxId) ||
-    (machineInfo?.local_runners ?? []).some((r) => r.runner_id === runnerId && isCloudRunner(r))
-      ? 'auto:machine'
-      : runnerId;
-  const localRunner = localRunners.find((r) => r.runner_id === bot.runner_id);
-  const runnerLabel = currentRunner === 'auto:machine' ? `持久云电脑${vmId ? ` · ${vmId}` : ''}` : localRunner ? `本机 · ${localRunner.hostname}` : bot.runner_id;
+  const runnerLabel = `持久云电脑${vmId ? ` · ${vmId}` : ''}`;
 
-  // 状态跟随「当前运行位置」：绿=在线，黄=休眠/启动中/等待连接，红=已终止/离线，灰=未创建/未启用。
+  // 状态：绿=在线，黄=休眠/启动中/等待连接，红=已终止，灰=未创建/未启用。
   const connected = cloud.connectionStatus === 'connected';
-  const cloudRunnerOnline = connected && cloud.runners.some((r) => r.runner_id === sandboxId || r.mode === 'vm' || r.mode === 'cloud_vm');
+  const cloudRunnerOnline = connected && (machineInfo?.local_runners ?? []).some(
+    (r) => r.runner_id === sandboxId || r.mode === 'vm' || r.mode === 'cloud_vm',
+  );
   const machineStatus = machineInfo?.machine?.status;
   let runState: 'on' | 'wait' | 'off' | 'none' = 'none';
   let machineHint = '';
-  if (currentRunner !== 'auto:machine') {
-    const online = connected && (localBot?.runner_id === currentRunner ? localBot.bot_enabled && localBot.connected_to_cloud : cloud.runners.some((r) => r.runner_id === currentRunner));
-    runState = online ? 'on' : 'off';
-    machineHint = online ? '本机：运行中' : '本机：离线';
-  } else if (!machineStatus) {
+  if (!machineStatus) {
     machineHint = machineInfo?.pool_enabled ? '持久云电脑：按需创建' : '持久云电脑：未启用';
   } else if (machineStatus === 'ready') {
     runState = cloudRunnerOnline ? 'on' : 'wait';
@@ -536,12 +505,13 @@ export function BotDetailDrawer({
     }
   };
 
-  const handleCancelWakeup = async (wakeupId: string) => {
+  /** 取消员工收件箱里尚未触发的提醒（C2：queue.remove 取代 bot.wakeups.cancel）。 */
+  const handleCancelReminder = async (inboxId: string) => {
     setErrMsg(null);
     try {
-      await controller.callCloudRpc('bot.wakeups.cancel', {
-        bot_id: bot.bot_id,
-        wakeup_id: wakeupId,
+      await controller.callCloudRpc('queue.remove', {
+        session_id: bot.session_id,
+        inbox_id: inboxId,
       });
       await loadSchedules();
     } catch (err) {
@@ -738,69 +708,8 @@ export function BotDetailDrawer({
                   </span>
                 )}
               </div>
-              <FieldGroup className="gap-3">
-                <Field>
-                  <FieldLabel htmlFor="bd-runner">运行位置</FieldLabel>
-                  <select
-                    id="bd-runner"
-                    value={currentRunner}
-                    onChange={(e) => {
-                      setRunnerId(e.target.value);
-                      void patchBot({ runner_id: e.target.value }, '运行位置已更新');
-                    }}
-                    className={cn(CONTROL, 'h-8 py-0')}
-                  >
-                    <option value="auto:machine">☁️ 持久云电脑{vmId ? ` · ${vmId}` : ''}</option>
-                    {localRunners.map((r) => (
-                      <option key={r.runner_id} value={r.runner_id}>
-                        💻 本机 · {r.hostname}
-                        {r.workspace_root ? `（${r.workspace_root.replace(/^\\\\\?\\/, '')}）` : ''}
-                      </option>
-                    ))}
-                    {/* 当前值不在上面任何一项里（例如离线的 runner）：保留一项，避免下拉显示空白 */}
-                    {!['auto:machine', ...localRunners.map((r) => r.runner_id)].includes(currentRunner) && (
-                      <option value={currentRunner}>{runnerLabel}（当前，不可用）</option>
-                    )}
-                  </select>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="bd-model">模型</FieldLabel>
-                  <Popover open={modelOpen} onOpenChange={setModelOpen}>
-                    <PopoverTrigger
-                      id="bd-model"
-                      render={<button type="button" />}
-                      className="flex h-9 w-full items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
-                    >
-                      <BrandIcon brand={modelBrand(modelProviderId, shownModel)} size={15} />
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{model.trim() ? model.trim() : `默认 · ${defaultModel}`}</span>
-                      {supportsVision(shownModel) && <span className="shrink-0 text-xs text-muted-foreground">多模态</span>}
-                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="max-h-72 w-(--anchor-width) min-w-64 overflow-y-auto p-1">
-                      {['', ...modelChoices].map((m) => {
-                        const name = m || defaultModel;
-                        const selected = model.trim() === m;
-                        return (
-                          <button
-                            key={m || '__default'}
-                            type="button"
-                            onClick={() => pickModel(m)}
-                            className={cn(
-                              'flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent',
-                              selected && 'bg-accent',
-                            )}
-                          >
-                            <BrandIcon brand={modelBrand(modelProviderId, name)} size={15} />
-                            <span className="min-w-0 flex-1 truncate font-mono text-xs">{m ? m : `默认 · ${name}`}</span>
-                            {supportsVision(name) && <span className="shrink-0 text-xs text-muted-foreground">多模态</span>}
-                            {selected && <Check className="size-3.5 shrink-0 text-primary" />}
-                          </button>
-                        );
-                      })}
-                    </PopoverContent>
-                  </Popover>
-                </Field>
-              </FieldGroup>
+              {/* 运行位置固定为持久云电脑；模型由控制面自动路由（C2 不再手动选模型），本机设备授权后续在「我的电脑」中管理。 */}
+              <p className="m-0 text-xs text-muted-foreground">运行位置：{runnerLabel}</p>
             </section>
 
             <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-3" aria-label="设定">
@@ -1452,40 +1361,37 @@ export function BotDetailDrawer({
 
         {tab === 'routines' && (
           <div className="space-y-5">
-            {/* Active Self-Wakeups */}
+            {/* 员工给自己设的提醒（收件箱里未到期的 reminder） */}
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="m-0 text-sm font-medium text-foreground">
-                  挂起中的自唤醒预约 ({wakeups.length}/5)
+                  待触发的提醒 ({reminders.length})
                 </h3>
-                <span className="text-2xs text-muted-foreground">wait_for 触发器</span>
               </div>
-              {wakeups.length === 0 ? (
+              {reminders.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border p-2.5 text-center text-muted-foreground">
-                  当前无挂起的定时器或后台进程退出监听。
+                  当前没有待触发的提醒。
                 </p>
               ) : (
                 <div className="space-y-1.5">
-                  {wakeups.map((w) => (
+                  {reminders.map((r) => (
                     <div
-                      key={w.wakeup_id}
+                      key={r.inbox_id}
                       className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2"
                     >
                       <div className="min-w-0">
                         <div className="font-medium text-foreground">
-                          {w.event_kind === 'process_exit'
-                            ? `监听进程 ${w.target_id || ''}（防休眠保护）`
-                            : '定时自唤醒'}
+                          {r.promise_to === 'user' ? '答应你的提醒' : '自我提醒'}
                         </div>
                         <div className="truncate text-2xs text-muted-foreground">
-                          {w.note || '无备注'} · 截止 {new Date(w.deadline_ms).toLocaleTimeString()}
+                          {r.note || '无备注'} · {new Date(r.deliver_at_ms).toLocaleString()}
                         </div>
                       </div>
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
-                        onClick={() => handleCancelWakeup(w.wakeup_id)}
+                        onClick={() => handleCancelReminder(r.inbox_id)}
                       >
                         取消
                       </Button>

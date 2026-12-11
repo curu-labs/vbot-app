@@ -12,7 +12,14 @@ import {
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import type { PendingInboxItem } from '../botClient.ts';
+import type { ApprovalDecision } from '../transport/c2.ts';
 
+/**
+ * The pending inbox (`pending.list`): three separate kinds keyed by `action_id`.
+ * - approval → `approval.respond` here;
+ * - question → answered on the card in the employee's chat;
+ * - takeover → completed only by `takeover.release` from the takeover modal.
+ */
 interface PendingInboxModalProps {
   open: boolean;
   items: PendingInboxItem[];
@@ -21,7 +28,7 @@ interface PendingInboxModalProps {
   onOpenTakeover?: (botId: string, targetUrl?: string) => void;
   onRespondApproval: (
     item: PendingInboxItem,
-    decision: 'allow_once' | 'allow_with_patch' | 'allow_session' | 'deny',
+    decision: ApprovalDecision,
     options?: { modifiedArguments?: Record<string, unknown>; feedback?: string },
   ) => Promise<void>;
 }
@@ -47,11 +54,9 @@ export function PendingInboxModal({
 
   const startEditing = (item: PendingInboxItem) => {
     setErrorMsg(null);
-    setEditingId(item.gate_id);
+    setEditingId(item.action_id);
     if (item.tool_name === 'swe_propose_pr') {
-      setPrDraftBranch(
-        String(item.outbound_request?.branch_name ?? item.arguments?.branch_name ?? ''),
-      );
+      setPrDraftBranch(String(item.arguments?.branch_name ?? ''));
       setPrDraftTitle(String(item.arguments?.title ?? ''));
       setPrDraftBody(String(item.arguments?.body ?? ''));
       return;
@@ -73,10 +78,10 @@ export function PendingInboxModal({
 
   const handleAction = async (
     item: PendingInboxItem,
-    decision: 'allow_once' | 'allow_with_patch' | 'deny',
+    decision: ApprovalDecision,
   ) => {
     setErrorMsg(null);
-    setBusyId(item.gate_id);
+    setBusyId(item.action_id);
     try {
       if (decision === 'allow_with_patch') {
         let patched: Record<string, unknown>;
@@ -102,9 +107,9 @@ export function PendingInboxModal({
         await onRespondApproval(item, 'allow_with_patch', { modifiedArguments: patched });
         setEditingId(null);
       } else if (decision === 'deny') {
-        await onRespondApproval(item, 'deny', { feedback: denyFeedback[item.gate_id] });
+        await onRespondApproval(item, 'deny', { feedback: denyFeedback[item.action_id] });
       } else {
-        await onRespondApproval(item, 'allow_once');
+        await onRespondApproval(item, decision);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -152,8 +157,8 @@ export function PendingInboxModal({
             </div>
           ) : (
             items.map((item) => {
-              const isEditing = editingId === item.gate_id;
-              const isBusy = busyId === item.gate_id;
+              const isEditing = editingId === item.action_id;
+              const isBusy = busyId === item.action_id;
               const isBash =
                 (item.tool_name === 'Bash' ||
                   item.tool_name === 'bash.exec' ||
@@ -161,20 +166,20 @@ export function PendingInboxModal({
                 typeof item.arguments?.command === 'string';
               const isSWEPR = item.tool_name === 'swe_propose_pr';
               const isPRComment = item.tool_name === 'pr_comment';
-              const outbound = item.outbound_request ?? {};
-              const isTainted = Boolean(item.tainted || outbound.tainted === true);
-              const changedFiles = Array.isArray(outbound.changed_files)
-                ? (outbound.changed_files as string[])
-                : [];
-              const sensitiveFiles = Array.isArray(outbound.sensitive_files)
-                ? (outbound.sensitive_files as string[])
-                : [];
-              const diffPreview =
-                typeof outbound.diff_preview === 'string' ? outbound.diff_preview : '';
+              const args = item.arguments ?? {};
+              const preview = item.preview;
+              const isTainted = Boolean(item.tainted);
+              const changedFiles = Array.isArray(args.changed_files) ? (args.changed_files as string[]) : [];
+              const sensitiveFiles = Array.isArray(args.sensitive_files) ? (args.sensitive_files as string[]) : [];
+              const diffPreview = typeof args.diff_preview === 'string' ? args.diff_preview : '';
+              // 「始终允许」只给外部应用（MCP）工具：污点态下服务端会拒绝（-32003），这里不提供。
+              const canAllowAlways = preview?.kind === 'mcp_call' && !isTainted;
+              const questions = preview?.questions ?? [];
+              const takeoverUrl = preview?.target_url;
 
               return (
                 <div
-                  key={item.gate_id}
+                  key={item.action_id}
                   className="rounded-xl border border-border bg-card p-4 shadow-xs"
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -191,8 +196,8 @@ export function PendingInboxModal({
                             {item.tool_name}
                           </span>
                         </div>
-                        {item.reason && (
-                          <p className="mt-0.5 text-xs text-muted-foreground">{item.reason}</p>
+                        {(item.reason || preview?.description) && (
+                          <p className="mt-0.5 text-xs text-muted-foreground">{item.reason || preview?.description}</p>
                         )}
                       </div>
                     </div>
@@ -219,43 +224,55 @@ export function PendingInboxModal({
                     </div>
                   )}
 
-                  {item.gate_kind === 'question' ? (
-                    <div className="mt-3 rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
-                      该同事向你发起了澄清提问，请点击右上角「查看上下文」在对话卡片中作答。
+                  {item.kind === 'question' ? (
+                    <div className="mt-3 space-y-1.5 rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
+                      {questions.length > 0 && (
+                        <ul className="m-0 list-disc space-y-0.5 pl-4 text-foreground">
+                          {questions.map((q) => (
+                            <li key={q.id}>{q.question}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span>该同事向你发起了提问，请在对话中的提问卡片里作答。</span>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            onJumpToBot(item.bot_id, item.session_id);
+                            onClose();
+                          }}
+                        >
+                          去对话中回答
+                        </Button>
+                      </div>
                     </div>
-                  ) : item.gate_kind === 'takeover' || item.tool_name === 'request_takeover' ? (
+                  ) : item.kind === 'takeover' ? (
                     <div className="mt-3 space-y-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
                       <div className="flex items-center gap-2 font-medium text-foreground">
                         <Monitor className="size-4 text-primary" />
                         <span>需要你亲自接管云电脑桌面（如完成登录、人机验证或确认）</span>
                       </div>
-                      {typeof outbound.url === 'string' && outbound.url && (
+                      {takeoverUrl && (
                         <div className="truncate font-mono text-2xs text-muted-foreground">
-                          页面：{outbound.url}
+                          页面：{takeoverUrl}
                         </div>
                       )}
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        {onOpenTakeover && item.bot_id && (
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-2xs text-muted-foreground">
+                          在接管窗口中处理完后点「已完成并交还」，同事会自动继续。
+                        </span>
+                        {onOpenTakeover && (
                           <Button
                             size="sm"
-                            variant="secondary"
                             onClick={() => {
-                              const url =
-                                typeof outbound.url === 'string' ? outbound.url : undefined;
                               onClose();
-                              onOpenTakeover(item.bot_id!, url);
+                              onOpenTakeover(item.bot_id, takeoverUrl);
                             }}
                           >
                             <Monitor className="mr-1 size-3.5" /> 打开云电脑接管处理
                           </Button>
                         )}
-                        <Button
-                          size="sm"
-                          disabled={isBusy}
-                          onClick={() => void handleAction(item, 'allow_once')}
-                        >
-                          <Check className="mr-1 size-3.5" /> 我已处理完毕，继续执行
-                        </Button>
                       </div>
                     </div>
                   ) : (
@@ -265,14 +282,14 @@ export function PendingInboxModal({
                         <div className="mt-3 space-y-2 rounded-xl border border-border bg-muted/30 p-3 text-xs">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono font-semibold text-foreground">
-                              {String(outbound.repo ?? item.arguments?.repo ?? '')}
+                              {String(args.repo ?? '')}
                             </span>
                             <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-2xs text-primary">
-                              {String(outbound.branch_name ?? item.arguments?.branch_name ?? 'swe/*')}
+                              {String(args.branch_name ?? 'swe/*')}
                             </span>
                             <span className="text-muted-foreground">→</span>
                             <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs">
-                              {String(outbound.base_branch ?? 'main')}
+                              {String(args.base_branch ?? 'main')}
                             </span>
                             <span className="ml-auto text-2xs text-emerald-500">
                               🔒 控制面盲注凭据推送（零密钥进沙箱）
@@ -385,9 +402,9 @@ export function PendingInboxModal({
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         <input
                           type="text"
-                          value={denyFeedback[item.gate_id] ?? ''}
+                          value={denyFeedback[item.action_id] ?? ''}
                           onChange={(e) =>
-                            setDenyFeedback((prev) => ({ ...prev, [item.gate_id]: e.target.value }))
+                            setDenyFeedback((prev) => ({ ...prev, [item.action_id]: e.target.value }))
                           }
                           placeholder="可选：打回重改说明或补充指示…"
                           className="min-w-[180px] flex-1 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
@@ -433,6 +450,17 @@ export function PendingInboxModal({
                                 <Edit3 className="mr-1 size-3.5" />
                                 {isSWEPR ? '微调分支/描述' : '微调参数'}
                               </Button>
+                              {canAllowAlways && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  title="以后该同事调用这个应用工具不再询问"
+                                  onClick={() => void handleAction(item, 'allow_always')}
+                                >
+                                  始终允许
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 disabled={isBusy}

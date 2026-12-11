@@ -15,7 +15,7 @@ import { shallow } from '@vbot/ui/store/createStore';
 import { postMessage } from '@vbot/ui/bridge';
 import { fetchWorkspaceEntries } from '@vbot/ui/hostQueries';
 import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
-import { ArrowUp, ChevronLeft, Diff, File, Folder, GitBranch, MessageSquare, Plus, RefreshCw, Terminal, type LucideIcon } from 'lucide-react';
+import { ArrowUp, ChevronLeft, Diff, File, Folder, GitBranch, MessageSquare, RefreshCw, Terminal, type LucideIcon } from 'lucide-react';
 import {
   Command,
   CommandDialog,
@@ -88,6 +88,7 @@ export function DesktopCommandPalette({
     const items: CommandPaletteItem[] = [];
 
     // 1. Workbench Actions
+    // 常驻会话（数字员工）没有「新对话」或工作树会话（C2 §2.1 移除 session.create）。
     const actions: CommandPaletteItem[] = [
       {
         id: 'action:resetLayout', category: 'Actions',
@@ -123,30 +124,12 @@ export function DesktopCommandPalette({
         onSelect: () => onExecuteAction('openTerminal'),
       },
       {
-        id: 'action:newWorktree',
-        category: 'Actions',
-        label: zh ? '新建隔离会话' : 'New worktree conversation',
-        subtitle: zh ? '创建独立 worktree 并开始对话' : 'Create an isolated worktree and start a conversation',
-        shortcut: '⌥⇧W',
-        icon: GitBranch,
-        onSelect: () => onExecuteAction('newWorktree'),
-      },
-      {
         id: 'action:syncWorktree',
         category: 'Actions',
         label: zh ? '查看 worktree 同步选项' : 'Review worktree sync options',
         subtitle: zh ? '打开变更面板，确认范围后再同步' : 'Open Changes and confirm the scope before syncing',
         icon: GitBranch,
         onSelect: () => onExecuteAction('openChanges'),
-      },
-      {
-        id: 'action:newSession',
-        category: 'Actions',
-        label: zh ? '新对话' : 'New conversation',
-        subtitle: zh ? '开始新的对话' : 'Start a fresh conversation',
-        shortcut: '⌘N',
-        icon: Plus,
-        onSelect: () => postMessage({ type: 'newSession' }),
       },
       {
         id: 'action:openProject',
