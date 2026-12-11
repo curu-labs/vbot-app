@@ -261,6 +261,8 @@ export interface CatalogAppItem {
   app_id: string;
   slug: string;
   title: string;
+  /** 内嵌 SVG（data:image/svg+xml;base64,…）；为空时客户端回退首字母。 */
+  icon?: string;
   description: string;
   kind: 'github' | 'gitea' | 'coder' | 'mcp_http' | string;
   endpoint_url: string;
