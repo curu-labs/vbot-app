@@ -602,11 +602,10 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 break;
             }
             case 'context_compacted': {
-                const e = event as import('@vbot/shared').ContextCompactedEvent;
-                const summaryBlock = e.summary ? `\n\n${e.summary}` : '';
                 // Compaction only shrinks the context the model sees (done by the
                 // runtime). The visible chat must stay intact: append a marker
-                // rather than replacing the list.
+                // rather than replacing the list. The summary is model context, not
+                // chat content, so it is deliberately not stored on the marker.
                 // Text streamed so far belongs before the marker, so flush it.
                 flushTextBuffer(get(), targetSessionId);
                 flushThoughtBuffer(get(), targetSessionId);
@@ -624,7 +623,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                     messages.push({
                         id: `sys-compact-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                         role: 'system',
-                        content: `✦ Context compacted${summaryBlock}`,
+                        content: '',
                         isComplete: true,
                         systemEvent: { type: 'context_compacted' },
                     });

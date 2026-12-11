@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, RefreshCw } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
+import { DatePicker } from '@vbot/ui/components/DatePicker';
+import { parseIsoDate } from '@vbot/ui/utils/questionUtils';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
@@ -95,6 +97,9 @@ export function UserUsageSummarySection({
   const [rangeId, setRangeId] = useState<'24h' | '7d' | '30d' | 'custom'>('7d');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  // 起止日期互相约束：开始日不晚于结束日。
+  const fromDay = parseIsoDate(fromDate);
+  const toDay = parseIsoDate(toDate);
   const [groupBy, setGroupBy] = useState<'bot' | 'model'>('bot');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [data, setData] = useState<UserUsageReportData | null>(null);
@@ -283,18 +288,22 @@ export function UserUsageSummarySection({
       {rangeId === 'custom' && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2">
           <span className="text-muted-foreground">日期范围：</span>
-          <input
-            type="date"
+          <DatePicker
+            aria-label="开始日期"
+            className="h-8 w-36 rounded-md text-xs"
+            placeholder="开始日期"
             value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
-            className="rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+            onChange={setFromDate}
+            disabled={toDay && { after: toDay }}
           />
           <span className="text-muted-foreground">至</span>
-          <input
-            type="date"
+          <DatePicker
+            aria-label="结束日期"
+            className="h-8 w-36 rounded-md text-xs"
+            placeholder="结束日期"
             value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+            onChange={setToDate}
+            disabled={fromDay && { before: fromDay }}
           />
           <span className="text-2xs text-muted-foreground">
             （按当前时区 UTC{tzOffsetMinutes >= 0 ? `+${tzOffsetMinutes / 60}` : tzOffsetMinutes / 60}{' '}

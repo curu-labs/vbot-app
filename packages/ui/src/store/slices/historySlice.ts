@@ -69,11 +69,14 @@ function mergeHistoryMessages(historyMessages: HistoryChatMessage[]): ChatMessag
 
         // Compaction summary roots replay as system rows (rendered as a
         // .result-line, matching the live context_compacted system message).
+        // The summary text is model context: keep only the marker, drop the body.
         if (msg.role === 'system') {
+            const compacted = msg.systemEvent?.type === 'context_compacted';
             out.push({
                 id: msg.id,
                 role: 'system',
-                content: msg.content,
+                content: compacted ? '' : msg.content,
+                ...(compacted ? { systemEvent: msg.systemEvent } : {}),
                 isComplete: true,
             });
             continue;

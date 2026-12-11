@@ -159,9 +159,11 @@ export function MessageStreamInner({
                 );
               }
               if (m.role === 'system') {
+                // 压缩摘要是给模型看的上下文，界面只显示一行标记，不展示摘要正文。
+                const text = m.systemEvent?.type === 'context_compacted' ? t('Common.ContextCompacted') : m.content;
                 return (
                   <MessageScrollerItem key={m.id} messageId={m.id}>
-                    <ResultLine text={m.content} />
+                    <ResultLine text={text} />
                   </MessageScrollerItem>
                 );
               }

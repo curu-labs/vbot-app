@@ -475,6 +475,8 @@ export default {
     QuestionOther: "Other (custom answer)",
     QuestionSingleSelect: "Single-select",
     QuestionMultiSelect: "Multi-select",
+    QuestionDate: "Pick a date",
+    QuestionPickOtherDate: "Or pick a specific date",
     Retry: "Retry",
     TokenCount: "{0} tokens",
     HunkCollapsed: "... {0} hidden lines ...",
@@ -1676,6 +1678,7 @@ export default {
       QuestionSubmitAnswers: "Submit answers",
       QuestionNoAnswer: "(No answer provided)",
       QuestionHintSingle: "Number keys select · Enter submits · Esc skips",
+      QuestionHintDate: "Pick a date, then press Enter to submit · Esc skips",
       QuestionHintMulti:
         "Number keys select · Tab/←→ switches question · Enter continues · Esc skips",
     },

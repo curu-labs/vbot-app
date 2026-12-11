@@ -445,6 +445,8 @@ export default {
     QuestionOther: "其他（自定义回答）",
     QuestionSingleSelect: "单选",
     QuestionMultiSelect: "可多选",
+    QuestionDate: "选择日期",
+    QuestionPickOtherDate: "或选择具体日期",
     Retry: "重试",
     TokenCount: "{0} tokens",
     HunkCollapsed: "... 已隐藏 {0} 行 ...",
@@ -1622,6 +1624,7 @@ export default {
       QuestionSubmitAnswers: "提交回答",
       QuestionNoAnswer: "（未回答）",
       QuestionHintSingle: "数字键选择 · Enter 提交 · Esc 跳过",
+      QuestionHintDate: "选好日期后按 Enter 提交 · Esc 跳过",
       QuestionHintMulti:
         "数字键选择 · Tab/←→ 切换问题 · Enter 下一步 · Esc 跳过",
     },
