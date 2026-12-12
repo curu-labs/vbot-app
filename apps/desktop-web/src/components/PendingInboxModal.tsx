@@ -171,8 +171,8 @@ export function PendingInboxModal({
               const changedFiles = Array.isArray(args.changed_files) ? (args.changed_files as string[]) : [];
               const sensitiveFiles = Array.isArray(args.sensitive_files) ? (args.sensitive_files as string[]) : [];
               const diffPreview = typeof args.diff_preview === 'string' ? args.diff_preview : '';
-              // 「始终允许」只给外部应用（MCP）工具：污点态下服务端会拒绝（-32003），这里不提供。
-              const canAllowAlways = preview?.kind === 'mcp_call' && !isTainted;
+              const canAllowAlways = !isTainted && preview?.can_remember !== false
+                && (preview?.kind === 'mcp_call' || preview?.kind === 'device_call');
               const questions = preview?.questions ?? [];
               const takeoverUrl = preview?.target_url;
 
@@ -213,6 +213,11 @@ export function PendingInboxModal({
                     </button>
                   </div>
 
+                  {preview?.kind === 'device_call' && (
+                    <p className="mt-2 break-all text-xs font-medium">
+                      本机操作 · {preview.device_name || preview.device_runner_id} · {preview.device_runner_id}
+                    </p>
+                  )}
                   {isTainted && (
                     <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-2xs text-amber-600 dark:text-amber-400">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -457,7 +462,7 @@ export function PendingInboxModal({
                                   title="以后该同事调用这个应用工具不再询问"
                                   onClick={() => void handleAction(item, 'allow_always')}
                                 >
-                                  始终允许
+                                  {preview?.kind === 'device_call' ? '记住本机这项操作' : '始终允许'}
                                 </Button>
                               )}
                               <Button

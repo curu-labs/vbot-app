@@ -88,6 +88,8 @@ export interface ActionPreview {
   tool_name?: string;
   description?: string;
   app_id?: string;
+  can_remember?: boolean;
+  device_revision?: string;
   device_runner_id?: string;
   device_name?: string;
   questions?: QuestionSpec[];
@@ -508,7 +510,7 @@ const questionSpec: Shape<QuestionSpec> = {
 };
 const actionPreview: Shape<ActionPreview> = {
   kind: 'opt', server_name: 'opt', tool_name: 'opt', description: 'opt', app_id: 'opt',
-  device_runner_id: 'opt', device_name: 'opt', questions: ['opt', questionSpec], target_url: 'opt',
+  can_remember: 'opt', device_revision: 'opt', device_runner_id: 'opt', device_name: 'opt', questions: ['opt', questionSpec], target_url: 'opt',
 };
 const sessionView: Shape<SessionView> = {
   session_id: 'req', bot_id: 'req', runner_id: 'req', turn_status: 'req', active_turn_id: 'opt',

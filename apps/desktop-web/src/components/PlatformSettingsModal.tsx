@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Cpu, ExternalLink, KeyRound, Link2, RefreshCw, Shield, X } from 'lucide-react';
+import { DeviceSettings } from './AccessSettings.tsx';
+import { Laptop, BarChart3, Cpu, ExternalLink, KeyRound, Link2, RefreshCw, Shield, X } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
@@ -15,16 +16,17 @@ import { AdminConsoleSection } from './AdminConsoleSection.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
 
-export type PlatformSettingsTab = 'byok' | 'account' | 'usage' | 'admin';
+export type PlatformSettingsTab = 'byok' | 'devices' | 'account' | 'usage' | 'admin';
 
 // 每个入口只打开自己的内容，不在弹窗里再切换。
 const TAB_TITLE: Record<PlatformSettingsTab, string> = {
   byok: '模型设置',
   account: '账号与连接',
+  devices: '我的电脑',
   usage: '用量',
   admin: '管理后台',
 };
-const TAB_ICON = { byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
+const TAB_ICON = { devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
 
 interface PlatformSettingsModalProps {
   open: boolean;
@@ -119,7 +121,7 @@ export function PlatformSettingsModal({
         void controller.syncUserLLMConfig({
           defaultModel: nextDefaultModel,
           enabled: nextEnabled,
-          hasApiKey: Boolean(cfg.has_api_key || cfg.key_mask),
+          llmReady: cfg.llm_ready ?? null,
         });
         if (cfg.has_api_key || cfg.key_mask) {
           try {
@@ -279,7 +281,7 @@ export function PlatformSettingsModal({
       void controller.syncUserLLMConfig({
         defaultModel: saved.default_model || '',
         enabled: Boolean(saved.enabled),
-        hasApiKey: Boolean(saved.has_api_key || saved.key_mask),
+        llmReady: saved.llm_ready ?? null,
         ...(probedModels.length > 0 ? { models: probedModels } : {}),
       });
       onClose();
@@ -328,6 +330,8 @@ export function PlatformSettingsModal({
           )}
 
           {tab === 'usage' && <UserUsageSummarySection controller={controller} bots={bots} />}
+
+          {tab === 'devices' && <DeviceSettings controller={controller} />}
 
           {tab === 'account' && (
             <div className="space-y-4">
@@ -458,7 +462,7 @@ export function PlatformSettingsModal({
             <form onSubmit={(e) => void handleSaveByok(e)} className="space-y-5">
               <div role="radiogroup" aria-label="模型来源" className="grid grid-cols-2 gap-2">
                 {[
-                  { on: false, title: '平台模型', desc: '使用平台提供的网关，无需配置' },
+                  { on: false, title: '平台模型', desc: '使用管理员配置的平台网关' },
                   { on: true, title: '自己的网关', desc: '用你的 API Key，接管所有 AI 同事' },
                 ].map(({ on, title, desc }) => (
                   <button

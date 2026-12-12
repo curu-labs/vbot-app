@@ -345,6 +345,10 @@ function App() {
             setPlatformSettingsTab('usage');
             setPlatformSettingsOpen(true);
           }}
+          onOpenDeviceSettings={() => {
+            setPlatformSettingsTab('devices');
+            setPlatformSettingsOpen(true);
+          }}
           onOpenAccountSettings={() => {
             setPlatformSettingsTab('account');
             setPlatformSettingsOpen(true);

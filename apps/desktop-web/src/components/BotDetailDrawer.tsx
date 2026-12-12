@@ -23,6 +23,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
+import { EmployeeAuthorizations } from './AccessSettings.tsx';
 import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
 import { SwitchControl } from '@vbot/ui/components/MgmtPanel';
 import { useStore } from '@vbot/ui/store/useStore';
@@ -1570,6 +1571,7 @@ export function BotDetailDrawer({
 
         {tab === 'integrations' && (
           <div className="space-y-4">
+            <EmployeeAuthorizations key={bot.bot_id} controller={controller} botId={bot.bot_id} grants={grants} />
             {isFeishuConcierge(bot) && (
               <FeishuConciergeSection controller={controller} onStatus={setStatusMsg} onError={setErrMsg} />
             )}

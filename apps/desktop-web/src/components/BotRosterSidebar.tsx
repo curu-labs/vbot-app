@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Inbox,
   KeyRound,
+  Laptop,
   PanelLeftClose,
   PanelLeftOpen,
   PlugZap,
@@ -53,6 +54,7 @@ export interface BotRosterSidebarProps {
   onShowEcosystem: () => void;
   onOpenPlatformSettings?: () => void;
   onOpenUsageSummary?: () => void;
+  onOpenDeviceSettings?: () => void;
   onOpenAccountSettings?: () => void;
   isAdmin?: boolean;
   onOpenAdminPanel?: () => void;
@@ -95,6 +97,7 @@ export function BotRosterSidebar({
   onShowEcosystem,
   onOpenPlatformSettings,
   onOpenUsageSummary,
+  onOpenDeviceSettings,
   onOpenAccountSettings,
   isAdmin = false,
   onOpenAdminPanel,
@@ -533,6 +536,12 @@ export function BotRosterSidebar({
               <DropdownMenuItem onClick={onOpenPlatformSettings} title="自定义模型 (BYOK) 设置">
                 <SlidersHorizontal />
                 模型设置
+              </DropdownMenuItem>
+            )}
+            {onOpenDeviceSettings && (
+              <DropdownMenuItem onClick={onOpenDeviceSettings}>
+                <Laptop />
+                我的电脑
               </DropdownMenuItem>
             )}
             {onOpenAccountSettings && (

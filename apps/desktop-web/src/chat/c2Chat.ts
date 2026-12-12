@@ -10,7 +10,6 @@
 import type {
   ActionPreview,
   ActivityPayload,
-  ApprovalDecision,
   ApprovalRespondParams,
   AttachmentView,
   ChatMessageView,
@@ -296,7 +295,7 @@ export function confirmationFor(action: PendingActionView & { questions?: Questi
   const deviceLine = preview?.kind === 'device_call'
     ? `在「${preview.device_name || preview.device_runner_id || '我的电脑'}」上执行 ${toolName}`
     : undefined;
-  const summary = action.reason || preview?.description || deviceLine || `批准执行 ${toolName}`;
+  const summary = deviceLine || action.reason || preview?.description || `批准执行 ${toolName}`;
   return {
     confirmationType: confirmationTypeFor(action.tool_name, preview),
     summary,
@@ -373,28 +372,19 @@ export interface ConfirmChoice {
   trust?: { duration?: string };
 }
 
-/**
- * The `approval.respond` decision of a card answer. Every "remember" choice of
- * the old cards (this session, always, always allow this tool) is `allow_always`;
- * a device approval remembers it as a device rule.
- */
+/** Session-only choices must never create a permanent grant. */
 export function approvalDecision(
   confirmed: boolean,
   choice: ConfirmChoice | undefined,
   preview?: ActionPreview,
 ): Pick<ApprovalRespondParams, 'decision' | 'remember_scope'> {
   if (!confirmed) return { decision: 'deny' };
-  const always = Boolean(
-    choice?.alwaysAllowTool
-    || choice?.trustAlways
-    || choice?.remember === 'session'
-    || choice?.remember === 'global'
-    || choice?.trust?.duration === 'session'
-    || choice?.trust?.duration === 'persist',
-  );
-  if (!always) return { decision: 'allow_once' };
-  const decision: ApprovalDecision = 'allow_always';
-  return preview?.kind === 'device_call' ? { decision, remember_scope: 'device_rule' } : { decision };
+  const always = choice?.alwaysAllowTool || choice?.trustAlways
+    || choice?.remember === 'global' || choice?.trust?.duration === 'persist';
+  if (!always || preview?.can_remember === false) return { decision: 'allow_once' };
+  if (preview?.kind === 'device_call') return { decision: 'allow_always', remember_scope: 'device_rule' };
+  if (preview?.kind === 'mcp_call') return { decision: 'allow_always', remember_scope: 'bot_authorization' };
+  return { decision: 'allow_once' };
 }
 
 /**
