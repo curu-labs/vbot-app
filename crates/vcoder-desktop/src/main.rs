@@ -236,7 +236,7 @@ fn bind_stable_loopback_listener(
             if let Ok(raw) = std::fs::read_to_string(cfg) {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
                     if let Some(port) = val["uiPort"].as_u64() {
-                        if (1024..=65535).contains(&port) {
+                        if (18787..=18789).contains(&port) {
                             if let Ok(l) = TcpListener::bind(format!("127.0.0.1:{port}")) {
                                 return Ok(l);
                             }
@@ -249,7 +249,15 @@ fn bind_stable_loopback_listener(
     if let Ok(l) = TcpListener::bind(requested_addr) {
         return Ok(l);
     }
-    let fallback = TcpListener::bind("127.0.0.1:0")?;
+    // Keep automatic fallbacks inside controld's exact desktop Origin list.
+    // A custom address must be explicitly allowed by the operator.
+    if requested_addr != "127.0.0.1:18787" {
+        anyhow::bail!("Cannot bind configured desktop address {requested_addr}");
+    }
+    let fallback = TcpListener::bind(&[
+        std::net::SocketAddr::from(([127, 0, 0, 1], 18788)),
+        std::net::SocketAddr::from(([127, 0, 0, 1], 18789)),
+    ][..])?;
     if let (Some(cfg), Ok(addr)) = (state_cfg, fallback.local_addr()) {
         let mut root = std::fs::read_to_string(cfg)
             .ok()
@@ -265,4 +273,23 @@ fn bind_stable_loopback_listener(
         }
     }
     Ok(fallback)
+}
+
+#[test]
+fn fallback_port_stays_in_the_desktop_origin_list() -> anyhow::Result<()> {
+    let state = tempfile::tempdir()?;
+    let cfg = state.path().join("state.json");
+    std::fs::write(&cfg, r#"{"uiPort":54321,"other":true}"#)?;
+    let default = "127.0.0.1:18787";
+    let _occupied = TcpListener::bind(default).ok();
+    let bound = bind_stable_loopback_listener(default, Some(&cfg))?;
+    let port = bound.local_addr()?.port();
+    assert!((18788..=18789).contains(&port));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&cfg)?)?;
+    assert_eq!(saved["uiPort"], port);
+    assert_eq!(saved["other"], true);
+    drop(bound);
+    let next = bind_stable_loopback_listener(default, Some(&cfg))?;
+    assert_eq!(next.local_addr()?.port(), port);
+    Ok(())
 }

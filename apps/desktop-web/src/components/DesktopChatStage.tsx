@@ -49,7 +49,7 @@ export interface DesktopChatStageProps {
   onOpenPendingInbox?: () => void;
   desktopMode?: boolean;
   onOpenPlatformSettings?: () => void;
-  /** 用户自己的模型是否已配置；null 表示还没读到，不拦截。 */
+  /** 平台模型或个人网关是否可用，null 表示未知。 */
   llmReady?: boolean | null;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
   /** 输入框底栏的宿主控件。 */

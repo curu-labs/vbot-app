@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: curu-labs/vbot-controld
-          ref: feat/digital-employee-runtime
+          ref: 2a9f9c0525ad02d754c5748f12d18d0667f88571 # C2 v2.0.2
           path: _deps/vbot-controld
           token: ${{ secrets.VBOT_CONTROLD_TOKEN || github.token }}
           sparse-checkout: api

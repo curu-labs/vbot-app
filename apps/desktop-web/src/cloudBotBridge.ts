@@ -244,7 +244,7 @@ export interface CloudBotSnapshot {
   /** Desktop takeovers each session's employee waits on. */
   takeoversBySession: Readonly<Record<string, readonly TakeoverCard[]>>;
   sessionDataBySession: Readonly<Record<string, SessionSideData>>;
-  /** 用户自己的模型（BYOK）已启用且有 Key；尚未读到配置时为 null。 */
+  /** 控制面确认平台模型或个人网关已配置。旧版服务或尚未读取时为 null。 */
   llmReady: boolean | null;
 }
 
@@ -485,7 +485,7 @@ export class CloudBotBridgeController {
 
   private userDefaultModel = '';
   private userByokEnabled = false;
-  private userHasApiKey: boolean | null = null;
+  private llmReady: boolean | null = null;
   private discoveredModels: string[] = [];
   private platformModels: readonly PlatformModel[] = FALLBACK_PLATFORM_MODELS;
   private platformDefaultModel = FALLBACK_DEFAULT_MODEL;
@@ -552,7 +552,7 @@ export class CloudBotBridgeController {
         activityBySession: this.activityBySession,
         takeoversBySession: this.takeoversBySession,
         sessionDataBySession: this.sessionDataBySession,
-        llmReady: this.userHasApiKey === null ? null : this.userByokEnabled && this.userHasApiKey,
+        llmReady: this.llmReady,
       };
     }
     return this.cachedSnapshot;
@@ -763,7 +763,7 @@ export class CloudBotBridgeController {
     this.botBySession.clear();
     this.userDefaultModel = '';
     this.userByokEnabled = false;
-    this.userHasApiKey = null;
+    this.llmReady = null;
     this.discoveredModels = [];
     this.sendHostMessage({ type: 'sessions', data: [] });
     this.sendHostMessage({ type: 'historySessions', data: [] });
@@ -1452,7 +1452,7 @@ export class CloudBotBridgeController {
     defaultModel?: string;
     models?: string[];
     enabled?: boolean;
-    hasApiKey?: boolean;
+    llmReady?: boolean | null;
   }): Promise<void> {
     if (hint) {
       if (hint.defaultModel !== undefined) {
@@ -1463,8 +1463,8 @@ export class CloudBotBridgeController {
       if (hint.enabled !== undefined) {
         this.userByokEnabled = Boolean(hint.enabled);
       }
-      if (hint.hasApiKey !== undefined) {
-        this.userHasApiKey = hint.hasApiKey;
+      if (hint.llmReady !== undefined) {
+        this.llmReady = hint.llmReady;
       }
       if (Array.isArray(hint.models)) {
         this.discoveredModels = Array.from(
@@ -1486,6 +1486,7 @@ export class CloudBotBridgeController {
         provider_kind?: string;
         base_url?: string;
         has_api_key?: boolean;
+        llm_ready?: boolean;
         key_mask?: string;
         default_model?: string;
         enabled?: boolean;
@@ -1494,7 +1495,7 @@ export class CloudBotBridgeController {
       const dm = typeof cfg?.default_model === 'string' ? cfg.default_model.trim() : '';
       this.userDefaultModel = dm;
       this.userByokEnabled = Boolean(cfg?.enabled);
-      this.userHasApiKey = Boolean(cfg?.has_api_key || cfg?.key_mask);
+      this.llmReady = cfg?.llm_ready ?? null;
       this.updateConfig({ defaultModel: dm || this.platformDefaultModel });
       this.emitModelState(this.activeSessionId);
       this.notifyListeners();
