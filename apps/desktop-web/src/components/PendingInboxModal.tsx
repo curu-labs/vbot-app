@@ -4,7 +4,6 @@ import {
   Check,
   Edit3,
   ExternalLink,
-  GitPullRequest,
   MessageSquareCode,
   Monitor,
   ShieldAlert,
@@ -43,9 +42,6 @@ export function PendingInboxModal({
 }: PendingInboxModalProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
-  const [prDraftBranch, setPrDraftBranch] = useState('');
-  const [prDraftTitle, setPrDraftTitle] = useState('');
-  const [prDraftBody, setPrDraftBody] = useState('');
   const [denyFeedback, setDenyFeedback] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -55,12 +51,6 @@ export function PendingInboxModal({
   const startEditing = (item: PendingInboxItem) => {
     setErrorMsg(null);
     setEditingId(item.action_id);
-    if (item.tool_name === 'swe_propose_pr') {
-      setPrDraftBranch(String(item.arguments?.branch_name ?? ''));
-      setPrDraftTitle(String(item.arguments?.title ?? ''));
-      setPrDraftBody(String(item.arguments?.body ?? ''));
-      return;
-    }
     if (item.tool_name === 'pr_comment') {
       setDraftText(String(item.arguments?.body ?? ''));
       return;
@@ -85,14 +75,7 @@ export function PendingInboxModal({
     try {
       if (decision === 'allow_with_patch') {
         let patched: Record<string, unknown>;
-        if (item.tool_name === 'swe_propose_pr') {
-          patched = {
-            ...(item.arguments ?? {}),
-            branch_name: prDraftBranch.trim(),
-            title: prDraftTitle.trim(),
-            body: prDraftBody,
-          };
-        } else if (item.tool_name === 'pr_comment') {
+        if (item.tool_name === 'pr_comment') {
           patched = { ...(item.arguments ?? {}), body: draftText };
         } else if (
           (item.tool_name === 'Bash' ||
@@ -163,14 +146,9 @@ export function PendingInboxModal({
                   item.tool_name === 'bash.exec' ||
                   item.tool_name === 'local__bash') &&
                 typeof item.arguments?.command === 'string';
-              const isSWEPR = item.tool_name === 'swe_propose_pr';
               const isPRComment = item.tool_name === 'pr_comment';
-              const args = item.arguments ?? {};
               const preview = item.preview;
               const isTainted = Boolean(item.tainted);
-              const changedFiles = Array.isArray(args.changed_files) ? (args.changed_files as string[]) : [];
-              const sensitiveFiles = Array.isArray(args.sensitive_files) ? (args.sensitive_files as string[]) : [];
-              const diffPreview = typeof args.diff_preview === 'string' ? args.diff_preview : '';
               const canAllowAlways = !isTainted && preview?.can_remember !== false
                 && (preview?.kind === 'mcp_call' || preview?.kind === 'device_call');
               const questions = preview?.questions ?? [];
@@ -190,7 +168,6 @@ export function PendingInboxModal({
                         <div className="flex items-center gap-2 text-sm font-medium">
                           <span>{item.bot_name || '临时会话'}</span>
                           <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                            {isSWEPR && <GitPullRequest className="size-3 text-primary" />}
                             {isPRComment && <MessageSquareCode className="size-3 text-primary" />}
                             {item.tool_name}
                           </span>
@@ -281,127 +258,33 @@ export function PendingInboxModal({
                     </div>
                   ) : (
                     <>
-                      {/* Rich Single-Card SWE PR Proposal Preview */}
-                      {isSWEPR && (
-                        <div className="mt-3 space-y-2 rounded-xl border border-border bg-muted/30 p-3 text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono font-semibold text-foreground">
-                              {String(args.repo ?? '')}
-                            </span>
-                            <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-2xs text-primary">
-                              {String(args.branch_name ?? 'swe/*')}
-                            </span>
-                            <span className="text-muted-foreground">→</span>
-                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs">
-                              {String(args.base_branch ?? 'main')}
-                            </span>
-                            <span className="ml-auto text-2xs text-emerald-500">
-                              🔒 控制面盲注凭据推送（零密钥进沙箱）
-                            </span>
-                          </div>
-
-                          {sensitiveFiles.length > 0 && (
-                            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-destructive">
-                              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                              <div>
-                                <div className="font-semibold">检测到敏感路径变更，请严格核对：</div>
-                                <div className="font-mono text-2xs">{sensitiveFiles.join(', ')}</div>
-                              </div>
-                            </div>
-                          )}
-
-                          {changedFiles.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {changedFiles.map((f) => (
-                                <span
-                                  key={f}
-                                  className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
-                                >
-                                  {f}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          {isEditing ? (
-                            <div className="space-y-2 pt-1">
-                              <div className="grid grid-cols-2 gap-2">
-                                <label className="space-y-1">
-                                  <span className="text-2xs text-muted-foreground">
-                                    推送分支（自动补齐 swe/ 前缀）
-                                  </span>
-                                  <input
-                                    type="text"
-                                    value={prDraftBranch}
-                                    onChange={(e) => setPrDraftBranch(e.target.value)}
-                                    className="w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-xs"
-                                  />
-                                </label>
-                                <label className="space-y-1">
-                                  <span className="text-2xs text-muted-foreground">PR 标题</span>
-                                  <input
-                                    type="text"
-                                    value={prDraftTitle}
-                                    onChange={(e) => setPrDraftTitle(e.target.value)}
-                                    className="w-full rounded-md border border-input bg-background px-2 py-1 text-xs"
-                                  />
-                                </label>
-                              </div>
-                              <label className="block space-y-1">
-                                <span className="text-2xs text-muted-foreground">PR 描述正文</span>
-                                <textarea
-                                  value={prDraftBody}
-                                  onChange={(e) => setPrDraftBody(e.target.value)}
-                                  rows={4}
-                                  className="w-full rounded-md border border-input bg-background p-2 text-xs"
-                                />
-                              </label>
-                            </div>
-                          ) : (
-                            <>
-                              <div className="font-medium text-foreground">
-                                {String(item.arguments?.title ?? '')}
-                              </div>
-                              {diffPreview && (
-                                <pre className="max-h-44 overflow-auto rounded-lg bg-background p-2.5 font-mono text-2xs leading-relaxed text-foreground">
-                                  {diffPreview}
-                                </pre>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Standard / PR Comment / MCP Preview & Editor */}
-                      {!isSWEPR && (
-                        <div className="mt-3">
-                          {isEditing ? (
-                            <div className="space-y-1.5">
-                              <label className="block text-2xs font-medium text-muted-foreground">
-                                {isBash
-                                  ? '微调要执行的终端命令（Draft-and-Pause）：'
-                                  : isPRComment
-                                    ? '微调要发布到 PR 的代码评审正文：'
-                                    : '微调工具 JSON 参数：'}
-                              </label>
-                              <textarea
-                                value={draftText}
-                                onChange={(e) => setDraftText(e.target.value)}
-                                rows={isBash ? 3 : 6}
-                                className="w-full rounded-lg border border-input bg-background p-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                              />
-                            </div>
-                          ) : (
-                            <pre className="max-h-40 overflow-auto rounded-lg bg-muted/70 p-2.5 font-mono text-xs whitespace-pre-wrap text-foreground">
+                      <div className="mt-3">
+                        {isEditing ? (
+                          <div className="space-y-1.5">
+                            <label className="block text-2xs font-medium text-muted-foreground">
                               {isBash
-                                ? String(item.arguments?.command)
+                                ? '微调要执行的终端命令（Draft-and-Pause）：'
                                 : isPRComment
-                                  ? `[${String(item.arguments?.repo)}#${String(item.arguments?.pr_number)}] (${String(item.arguments?.event ?? 'COMMENT')})\n\n${String(item.arguments?.body ?? '')}`
-                                  : JSON.stringify(item.arguments ?? {}, null, 2)}
-                            </pre>
-                          )}
-                        </div>
-                      )}
+                                  ? '微调要发布到 PR 的代码评审正文：'
+                                  : '微调工具 JSON 参数：'}
+                            </label>
+                            <textarea
+                              value={draftText}
+                              onChange={(e) => setDraftText(e.target.value)}
+                              rows={isBash ? 3 : 6}
+                              className="w-full rounded-lg border border-input bg-background p-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                            />
+                          </div>
+                        ) : (
+                          <pre className="max-h-40 overflow-auto rounded-lg bg-muted/70 p-2.5 font-mono text-xs whitespace-pre-wrap text-foreground">
+                            {isBash
+                              ? String(item.arguments?.command)
+                              : isPRComment
+                                ? `[${String(item.arguments?.repo)}#${String(item.arguments?.pr_number)}] (${String(item.arguments?.event ?? 'COMMENT')})\n\n${String(item.arguments?.body ?? '')}`
+                                : JSON.stringify(item.arguments ?? {}, null, 2)}
+                          </pre>
+                        )}
+                      </div>
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         <input
@@ -440,7 +323,7 @@ export function PendingInboxModal({
                                 onClick={() => void handleAction(item, 'allow_with_patch')}
                               >
                                 <Check className="mr-1 size-3.5" />
-                                {isSWEPR ? '修改并创建 PR' : '微调并放行'}
+                                微调并放行
                               </Button>
                             </>
                           ) : (
@@ -452,7 +335,7 @@ export function PendingInboxModal({
                                 onClick={() => startEditing(item)}
                               >
                                 <Edit3 className="mr-1 size-3.5" />
-                                {isSWEPR ? '微调分支/描述' : '微调参数'}
+                                微调参数
                               </Button>
                               {canAllowAlways && (
                                 <Button
@@ -471,7 +354,7 @@ export function PendingInboxModal({
                                 onClick={() => void handleAction(item, 'allow_once')}
                               >
                                 <Check className="mr-1 size-3.5" />
-                                {isSWEPR ? '批准并创建 PR' : '批准执行'}
+                                批准执行
                               </Button>
                             </>
                           )}

@@ -3,6 +3,7 @@ import { ChevronDown, NotebookText, RefreshCw, Square, Workflow } from 'lucide-r
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController, SessionSideData } from '../../cloudBotBridge.ts';
 import type { BackgroundTaskView, SessionStreamResult, StreamEntryView } from '../../transport/c2.ts';
+import { CodingGate } from '../CodingGate.tsx';
 import { liveText, mergeEntries } from '../../chat/work.ts';
 
 export interface WorkPaneProps {
@@ -93,6 +94,9 @@ export function DesktopWorkPane(props: WorkPaneProps) {
                   </button>
                 )}
               </div>
+              {task.kind === 'vcoder' && task.remote_id && task.status === 'running' && !task.cancel_requested && connected && (
+                <CodingGate key={task.remote_id} taskId={task.remote_id} controller={controller} refresh={refresh} />
+              )}
               {task.result && (
                 <details>
                   <summary className="cursor-pointer text-xs text-muted-foreground">{zh ? '查看输出' : 'Show output'}</summary>
