@@ -19,6 +19,7 @@ interface UsageRowItem {
 }
 
 interface UsageCellItem {
+  purpose?: string;
   bucket: string;
   bot_id: string;
   model: string;
@@ -36,6 +37,7 @@ interface UserUsageReportData {
   totals: UsageRowItem;
   by_time: UsageRowItem[];
   by_model: UsageRowItem[];
+  by_purpose?: UsageRowItem[];
   by_bot: UsageRowItem[];
   cells: UsageCellItem[];
 }
@@ -100,7 +102,7 @@ export function UserUsageSummarySection({
   // 起止日期互相约束：开始日不晚于结束日。
   const fromDay = parseIsoDate(fromDate);
   const toDay = parseIsoDate(toDate);
-  const [groupBy, setGroupBy] = useState<'bot' | 'model'>('bot');
+  const [groupBy, setGroupBy] = useState<'bot' | 'model' | 'purpose'>('bot');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [data, setData] = useState<UserUsageReportData | null>(null);
   const [busy, setBusy] = useState(false);
@@ -154,7 +156,9 @@ export function UserUsageSummarySection({
   };
   const totalTokens = rowTokens(totals);
 
-  const activeRows = groupBy === 'bot' ? byBot : byModel;
+  const purposes: Record<string, string> = { main: '主循环', compact: '笔记整理', memory: '记忆整理', legacy: '历史未分类' };
+  const byPurpose = (data?.by_purpose ?? []).map((r) => ({ ...r, name: purposes[r.key] ?? r.key }));
+  const activeRows = groupBy === 'bot' ? byBot : groupBy === 'purpose' ? byPurpose : byModel;
   const paintMap = useMemo(
     () =>
       new Map(
@@ -212,7 +216,7 @@ export function UserUsageSummarySection({
 
     const bucketMap = new Map<string, Map<string, number>>();
     for (const c of data?.cells ?? []) {
-      const rawKey = groupBy === 'bot' ? c.bot_id : c.model;
+      const rawKey = groupBy === 'bot' ? c.bot_id : groupBy === 'purpose' ? (c.purpose ?? 'legacy') : c.model;
       const sk = topSet.has(rawKey) ? rawKey : '__more__';
       const inner = bucketMap.get(c.bucket) ?? new Map<string, number>();
       inner.set(sk, (inner.get(sk) ?? 0) + rowTokens(c));
@@ -380,6 +384,13 @@ export function UserUsageSummarySection({
             >
               按模型
             </button>
+            {data?.by_purpose && (
+              <button type="button" onClick={() => setGroupBy('purpose')}
+                className={cn('rounded px-2 py-0.5 font-medium',
+                  groupBy === 'purpose' ? 'bg-background text-foreground' : 'text-muted-foreground')}>
+                按用途
+              </button>
+            )}
           </div>
         </div>
 
@@ -460,6 +471,20 @@ export function UserUsageSummarySection({
           </div>
         )}
       </div>
+
+      {byPurpose.length > 0 && (
+        <section className="space-y-2 rounded-lg border border-border p-3 text-xs">
+          <h3 className="font-medium">按用途核对用量</h3>
+          {byPurpose.map((row) => (
+            <div key={row.key} className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <span>{row.name} · {row.calls.toLocaleString()} 次</span>
+              <span className="text-muted-foreground">输入 {row.input.toLocaleString()} · 输出 {row.output.toLocaleString()}</span>
+              <strong>{rowTokens(row).toLocaleString()} tokens</strong>
+            </div>
+          ))}
+          <p className="text-muted-foreground">缓存读取已计入输入量。</p>
+        </section>
+      )}
 
       {/* Breakdown by Bot and by Model */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

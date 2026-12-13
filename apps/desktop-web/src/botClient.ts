@@ -20,7 +20,6 @@ export interface BotSummary {
   role: string;
   first_skill?: string;
   instructions: string;
-  model: string;
   runner_id: string;
   tools_allowlist: string[];
   require_rules: string[];
@@ -57,7 +56,6 @@ export interface CreateBotParams {
   avatar?: string;
   role?: string;
   instructions?: string;
-  model?: string;
   tools_allowlist?: string[];
   require_rules?: string[];
   allow_rules?: string[];
@@ -73,7 +71,6 @@ export interface UpdateBotParams {
   name?: string;
   avatar?: string;
   instructions?: string;
-  model?: string;
   tools_allowlist?: string[];
   require_rules?: string[];
   allow_rules?: string[];
@@ -366,6 +363,7 @@ export interface UserLLMConfigInfo {
   llm_ready?: boolean;
   key_mask?: string;
   default_model: string;
+  context_window?: number;
   enabled: boolean;
   updated_at_ms: number;
 }

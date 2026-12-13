@@ -52,6 +52,7 @@ export function PlatformSettingsModal({
   const [apiKey, setApiKey] = useState('');
   const [keyMask, setKeyMask] = useState('');
   const [defaultModel, setDefaultModel] = useState('');
+  const [contextWindow, setContextWindow] = useState('');
   const [enabled, setEnabled] = useState(false);
   const [probedModels, setProbedModels] = useState<string[]>([]);
   // Without the user's own gateway the default must be a platform model.
@@ -117,6 +118,7 @@ export function PlatformSettingsModal({
         setBaseUrl(nextBaseUrl);
         setKeyMask(cfg.key_mask || '');
         setDefaultModel(nextDefaultModel);
+        setContextWindow(cfg.context_window ? String(cfg.context_window) : '');
         setEnabled(nextEnabled);
         void controller.syncUserLLMConfig({
           defaultModel: nextDefaultModel,
@@ -267,11 +269,13 @@ export function PlatformSettingsModal({
     setErr(null);
     setMsg(null);
     try {
+      if (enabled && !defaultModel.trim()) throw new Error('请指定个人网关模型');
       const saved = await controller.callCloudRpc<UserLLMConfigInfo>('user.llm.save', {
         provider_kind: providerKind,
         base_url: baseUrl.trim(),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-        default_model: defaultModel.trim(),
+        default_model: enabled ? defaultModel.trim() : '',
+        ...(enabled ? { context_window: Number(contextWindow) } : {}),
         enabled,
       });
       setKeyMask(saved.key_mask || '');
@@ -566,17 +570,19 @@ export function PlatformSettingsModal({
                 <div className="flex items-baseline justify-between">
                   <span className="text-xs font-medium text-foreground">默认模型</span>
                   <span className="text-2xs text-muted-foreground">
-                    {modelChoices.length > 0 ? `${modelChoices.length} 个可选` : ''}
+                    {enabled && modelChoices.length > 0 ? `${modelChoices.length} 个可选` : ''}
                   </span>
                 </div>
-                {modelChoices.length > 0 ? (
+                {!enabled ? (
+                  <p className="m-0 text-xs text-muted-foreground">平台按工作用途自动选择模型。</p>
+                ) : modelChoices.length > 0 ? (
                   <ModelPicker
                     models={modelChoices}
                     value={defaultModel}
                     onChange={setDefaultModel}
-                    emptyLabel={enabled ? undefined : `平台默认（${controller.getPlatformDefaultModel()}）`}
+                    emptyLabel="请选择个人网关模型"
                   />
-                ) : enabled ? (
+                ) : (
                   <>
                     <Input
                       aria-label="默认模型"
@@ -589,10 +595,15 @@ export function PlatformSettingsModal({
                       填好密钥后点「获取模型」，可以直接从列表里选。
                     </p>
                   </>
-                ) : (
-                  <p className="m-0 rounded-lg border border-dashed border-border px-3 py-3 text-muted-foreground">
-                    平台暂时没有可选模型，将使用平台默认。
-                  </p>
+                )}
+                {enabled && (
+                  <label className="block space-y-1 pt-2">
+                    <span className="text-xs font-medium">上下文上限（Token）</span>
+                    <Input type="number" min={1} max={2147483647} step={1}
+                      value={contextWindow} onChange={(event) => setContextWindow(event.target.value)}
+                      placeholder="留空使用默认窗口" />
+                    <span className="text-2xs text-muted-foreground">对话、笔记整理与记忆整理共用此模型和窗口。</span>
+                  </label>
                 )}
               </div>
 
