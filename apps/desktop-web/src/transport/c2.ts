@@ -140,6 +140,7 @@ export interface BackgroundTaskView {
   title: string;
   remote_id?: string;
   status: BackgroundTaskStatus;
+  cancel_requested?: boolean;
   result?: string;
   started_at_ms: number;
   ended_at_ms?: number;
@@ -526,7 +527,7 @@ const deviceView: Shape<DeviceView> = {
 };
 const backgroundTaskView: Shape<BackgroundTaskView> = {
   handle: 'req', session_id: 'req', kind: 'req', title: 'req', remote_id: 'opt', status: 'req',
-  result: 'opt', started_at_ms: 'req', ended_at_ms: 'opt',
+  result: 'opt', cancel_requested: 'opt', started_at_ms: 'req', ended_at_ms: 'opt',
 };
 
 export const C2_SHAPES = {

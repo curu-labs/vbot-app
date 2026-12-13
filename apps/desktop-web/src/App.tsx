@@ -454,6 +454,12 @@ function App() {
               style={{ width: `${inspectorWidth}px` }}
             >
               <DesktopInspector
+                work={activeBot ? {
+                  controller,
+                  sessionId: activeBot.session_id,
+                  connected: cloudConnected,
+                  side: cloudSnap.sessionDataBySession[activeBot.session_id],
+                } : undefined}
                 activeTab={inspectorTab}
                 onSelectTab={selectInspectorTab}
                 onClose={() => setInspectorTab(null)}

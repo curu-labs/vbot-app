@@ -56,6 +56,7 @@ import {
   type TurnFailedPayload,
   type TurnSubmitResult,
 } from './transport/c2.ts';
+import { mergeTasks } from './chat/work.ts';
 import { buildClientWsUrl, clientWsProtocols, RpcError } from './transport/socket.ts';
 import {
   OpenDrafts,
@@ -435,6 +436,26 @@ function emptySideData(): SessionSideData {
 }
 
 export class CloudBotBridgeController {
+  async listTasks(sessionId: string): Promise<void> {
+    const previous = this.sessionDataBySession[sessionId]?.tasks;
+    const result = await this.callCloudRpc<{ tasks: BackgroundTaskView[] }>('tasks.list', { session_id: sessionId });
+    // Events or a cancellation may have overtaken the read.
+    if (previous === this.sessionDataBySession[sessionId]?.tasks) {
+      this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, [], result.tasks) });
+    }
+  }
+
+  async cancelTask(sessionId: string, handle: string): Promise<void> {
+    const { task } = await this.callCloudRpc<{ cancelled: boolean; task?: BackgroundTaskView }>(
+      'tasks.cancel', { session_id: sessionId, handle },
+    );
+    if (!task) return this.listTasks(sessionId);
+    if (task.handle !== handle || task.session_id !== sessionId) throw new Error('Task identity mismatch');
+    const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
+    this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, prev, [task]) });
+    if (task.status === 'running' && !task.cancel_requested) throw new Error('Stop not confirmed');
+  }
+
   private config: CloudBotConfig;
   private socket: SocketLike | null = null;
   private connectionStatus: ConnectionStatus = 'disconnected';
@@ -2261,8 +2282,7 @@ export class CloudBotBridgeController {
         const t: TaskStartedPayload = p('task_started');
         const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
         this.patchSideData(sessionId, {
-          tasks: [
-            ...prev.filter((x) => x.handle !== t.handle),
+          tasks: mergeTasks(sessionId, prev, [
             {
               handle: t.handle,
               session_id: sessionId,
@@ -2272,7 +2292,7 @@ export class CloudBotBridgeController {
               ...(t.remote_id ? { remote_id: t.remote_id } : {}),
               started_at_ms: ts,
             },
-          ],
+          ]),
         });
         break;
       }
@@ -2281,7 +2301,11 @@ export class CloudBotBridgeController {
         const t: TaskFinishedPayload = p('task_finished');
         const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
         this.patchSideData(sessionId, {
-          tasks: prev.map((x) => (x.handle === t.handle ? { ...x, status: t.status, ended_at_ms: ts } : x)),
+          tasks: mergeTasks(sessionId, prev, [{
+            handle: t.handle, session_id: sessionId, kind: t.kind, title: t.title,
+            started_at_ms: prev.find((row) => row.handle === t.handle)?.started_at_ms ?? ts,
+            status: t.status, ended_at_ms: ts,
+          }]),
         });
         break;
       }
@@ -2304,7 +2328,9 @@ export class CloudBotBridgeController {
       const res = await this.callCloudRpc<{ notes: string; notes_version: number }>('session.notes', {
         session_id: sessionId,
       });
-      this.patchSideData(sessionId, { notes: res.notes ?? '', notesVersion: res.notes_version ?? 0 });
+      if (res.notes_version >= (this.sessionDataBySession[sessionId]?.notesVersion ?? 0)) {
+        this.patchSideData(sessionId, { notes: res.notes ?? '', notesVersion: res.notes_version });
+      }
     } catch {
       // the next history load brings the notes
     }
