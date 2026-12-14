@@ -2,7 +2,7 @@
  * 会话标题与工作区上下文；文件、变更、终端统一从这里打开。
  * 面板承载位置由 Desktop Shell 决定，标题栏不持有会话或终端状态。
  */
-import { ListChecks, ArrowUp, ChevronRight, Crown, Diff, Download, Ellipsis, Folder, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
+import { ListChecks, ArrowUp, ChevronRight, Crown, Download, Ellipsis, Folder, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
 import { useMemo } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
 import { shallow } from '@vbot/ui/store/createStore';
@@ -62,24 +62,18 @@ export function DesktopStageHeader({
   const { t, language } = useI18n();
   const zh = language.startsWith('zh');
   const {
-    pendingFileChanges,
     setMgmtOpen,
     setMgmtTab,
     currentSessionId,
     historySessions,
-    desktopWorkspaceState,
-    changeLedgerBySession,
     reviewDraftComments,
     submitReviewDraftComments,
   } = useStore(
     (s) => ({
-      pendingFileChanges: s.pendingFileChanges,
       setMgmtOpen: s.setMgmtOpen,
       setMgmtTab: s.setMgmtTab,
       currentSessionId: s.currentSessionId,
       historySessions: s.historySessions,
-      desktopWorkspaceState: s.desktopWorkspaceState,
-      changeLedgerBySession: s.changeLedgerBySession,
       reviewDraftComments: selectCurrentReviewDraftComments(s),
       submitReviewDraftComments: s.submitReviewDraftComments,
     }),
@@ -92,16 +86,10 @@ export function DesktopStageHeader({
     return found ? sanitizeSessionTitle(found.title, found.id) : t('Common.NewChat');
   }, [currentSessionId, historySessions, t]);
 
-  const sessionLedgerCount = currentSessionId
-    ? (changeLedgerBySession[currentSessionId]?.length ?? 0)
-    : 0;
-  const gitChangesCount = desktopWorkspaceState?.gitChanges?.length ?? 0;
-  const changesBadgeCount = pendingFileChanges.length || sessionLedgerCount || gitChangesCount;
   const terminalVisible = terminalOpen ?? (activeInspectorTab === 'terminal');
   const labels = {
     commands: zh ? '搜索会话、文件与命令' : 'Search conversations, files and commands',
     panels: zh ? '会话工作区面板' : 'Conversation workspace panels',
-    changes: zh ? '变更' : 'Changes',
     files: zh ? '文件' : 'Files',
     terminal: zh ? '终端' : 'Terminal',
     review: zh ? '发送审查意见' : 'Submit Review',
@@ -239,29 +227,6 @@ export function DesktopStageHeader({
             aria-pressed={activeInspectorTab === 'files'}
           >
             <Folder />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            data-slot="desktop-stage-pane-btn"
-            data-pane="changes"
-            data-active={activeInspectorTab === 'changes' ? 'true' : 'false'}
-            data-testid="stage-toggle-changes"
-            className={paneBtn(activeInspectorTab === 'changes')}
-            onClick={() => onToggleInspectorTab('changes')}
-            title={labels.changes}
-            aria-label={changesBadgeCount > 0 ? `${labels.changes} (${changesBadgeCount})` : labels.changes}
-            aria-pressed={activeInspectorTab === 'changes'}
-          >
-            <Diff />
-            {changesBadgeCount > 0 && (
-              <strong
-                data-slot="desktop-stage-pane-badge"
-                className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-2xs leading-4 text-primary-foreground"
-              >
-                {changesBadgeCount}
-              </strong>
-            )}
           </Button>
           {desktopMode && (
             <Button

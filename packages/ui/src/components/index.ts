@@ -1,6 +1,6 @@
 /**
  * 旧版组件出口（V1 UI 删除后仍在消费的项）：
- * ErrorBoundary / MarkdownContent / PermissionRulesPanel / Icon / MermaidBlock / FilePath。
+ * ErrorBoundary / MarkdownContent / Icon / MermaidBlock / FilePath。
  */
 
 // === 图标 ===

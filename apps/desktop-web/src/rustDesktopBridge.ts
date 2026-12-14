@@ -3,23 +3,22 @@
  *
  * - Activates ONLY when `window.__VCODER_RUST_DESKTOP__` is injected by `vcoder-desktop`
  *   (stays a 100% no-op inside legacy Electron `preload.ts`).
- * - Routes local IDE operations (Git status/diff/blame/commit/worktrees, confined File & Image
- *   Viewer, File Notes, native OS folder picker, and `portable-pty` interactive terminals via
- *   `window.vcoderDesktop.pty`) directly to `vcoder-desktop`'s Rust loopback API (`/api/desktop/*`).
+ * - Routes local desktop operations (confined File & Image Viewer, Diff Viewer,
+ *   Line Attribution, File Notes, native OS folder picker, and `portable-pty` interactive
+ *   terminals via `window.vcoderDesktop.pty`) directly to `vbot-desktop`'s Rust loopback API (`/api/desktop/*`).
  * - Routes AI Agent sessions, turns, tool approvals, questions, Cloud Sandbox VMs, and Enterprise
  *   OIDC SSO over WebSocket JSON-RPC 2.0 to Go `agent-cored` (`/ws/client`).
  */
 import {
   encodeHostMessageForWire,
   normalizeLineRange,
+  registerHostBridge,
   stampHostMessage,
   type DesktopLineAttribution,
   type DesktopWorkspaceState,
-  type DiffBaseline,
   type FileViewerData,
   type HostBridgeApi,
   type HostToWebviewMessage,
-  type MultiBufferDiffItem,
   type WebviewToHostWireMessage,
   type WorkspaceEntriesQuery,
   type WorkspaceEntry,
@@ -599,34 +598,6 @@ export class RustDesktopHostController {
           return;
         }
 
-        case 'openProjectThread': {
-          const projectPath = typeof msg.projectPath === 'string' ? msg.projectPath : '';
-          if (projectPath && projectPath !== this.localBot?.workspace_root) {
-            const res = await this.callLocalJson<{
-              status: LocalRustBotDaemonStatus;
-              workspaceState: DesktopWorkspaceState;
-            }>('/api/desktop/switch-workspace', { workspace_root: projectPath });
-            this.workspaceGeneration += 1;
-            this.cloud.selectRunner(res.status.runner_id);
-            this.localBot = res.status;
-            this.notify();
-            this.sendHostMessage({ type: 'desktopWorkspaceState', data: res.workspaceState });
-          }
-          if (msg.createNew) {
-            if (typeof msg.worktreeName === 'string' && msg.worktreeName.trim()) {
-              await this.routeOutbound(
-                { type: 'createWorktreeSession', name: msg.worktreeName },
-                cloudApi,
-              );
-            } else {
-              cloudApi.postMessage({ type: 'newSession' });
-            }
-          } else if (typeof msg.sessionId === 'string' && msg.sessionId) {
-            cloudApi.postMessage({ type: 'loadHistory', sessionId: msg.sessionId });
-          }
-          return;
-        }
-
         case 'openFile':
         case 'readFile': {
           if (!this.isTargetingLocalDesktopRunner()) {
@@ -666,27 +637,6 @@ export class RustDesktopHostController {
             diff: msg.diff,
           });
           this.sendHostMessage({ type: 'fileViewerContent', data });
-          return;
-        }
-
-        case 'getMultiBufferDiffs': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            forwardToCloud();
-            return;
-          }
-          const baseline = (typeof msg.baseline === 'string' ? msg.baseline : 'head') as DiffBaseline;
-          const res = await this.callLocalJson<{
-            baseline: DiffBaseline;
-            files: MultiBufferDiffItem[];
-          }>('/api/desktop/multi-buffer-diffs', {
-            baseline,
-            paths: msg.paths,
-          });
-          this.sendHostMessage({
-            type: 'multiBufferDiffs',
-            data: res,
-            files: res.files,
-          });
           return;
         }
 
@@ -749,110 +699,6 @@ export class RustDesktopHostController {
           return;
         }
 
-        case 'commitWorkspaceChanges': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            this.sendHostMessage({
-              type: 'error',
-              data: { message: '当前会话运行在云端工作区上，已拦截对本机 Git 目录的直接提交操作。' },
-            });
-            return;
-          }
-          const res = await this.callLocalJson<{
-            ok: boolean;
-            error?: string;
-            workspaceState: DesktopWorkspaceState;
-          }>('/api/desktop/git/commit', {
-            message: msg.message,
-            cwd: msg.cwd,
-          });
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: res.workspaceState });
-          if (!res.ok && res.error) {
-            this.sendHostMessage({ type: 'error', data: { message: res.error } });
-          }
-          return;
-        }
-
-        case 'discardThreadChanges': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            this.sendHostMessage({
-              type: 'error',
-              data: { message: '当前会话运行在云端工作区上，已拦截对本机 Git 目录的回滚操作。' },
-            });
-            return;
-          }
-          try {
-            const state = await this.callLocalJson<DesktopWorkspaceState>('/api/desktop/git/discard', {});
-            this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          } catch (error) {
-            if (!(error instanceof LocalDesktopApiError) || error.status !== 501) throw error;
-            // Workspace action failures must not terminate an unrelated live AI turn.
-            const state = await this.callLocalJson<DesktopWorkspaceState>('/api/desktop/workspace-state');
-            this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          }
-          return;
-        }
-
-        case 'createWorktreeSession':
-          // C2 removed session.create: each employee has exactly one resident session.
-          this.sendHostMessage({
-            type: 'error',
-            data: { message: '每位同事只有一个常驻会话，不支持为工作树新建会话。' },
-          });
-          return;
-
-        case 'cleanupWorktree': {
-          if (!this.isTargetingLocalDesktopRunner()) return;
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/cleanup',
-            {
-              path: msg.path,
-              force: Boolean(msg.force),
-            },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'syncWorktreeToMain': {
-          if (!this.isTargetingLocalDesktopRunner()) return;
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/sync',
-            { branch: msg.branch },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'attachWorktree': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) ||
-            this.cloud.getSnapshot().activeSessionId ||
-            '';
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/attach',
-            {
-              session_id: sid,
-              worktree_path: msg.worktreePath,
-              branch: msg.branch,
-            },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'detachWorktree': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) ||
-            this.cloud.getSnapshot().activeSessionId ||
-            '';
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/detach',
-            { session_id: sid },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
         case 'openFileExternal':
           await this.callLocalJson('/api/desktop/os/open', { path: msg.path, reveal: false });
           return;
@@ -881,8 +727,8 @@ export function getRustDesktopController(): RustDesktopHostController | null {
 }
 
 /**
- * Installs `window.acquireVsCodeApi` and `window.vcoderDesktop.pty` when hosted inside
- * the native Rust `vcoder-desktop` shell (leaving Electron preload untouched when absent).
+ * Registers the Rust desktop `HostBridgeApi` and `window.vcoderDesktop.pty` when hosted
+ * inside the native Rust `vbot-desktop` shell.
  */
 export function installRustDesktopBridgeIfPresent(): RustDesktopHostController | null {
   if (activeRustDesktopController) return activeRustDesktopController;
@@ -904,8 +750,7 @@ export function installRustDesktopBridgeIfPresent(): RustDesktopHostController |
   });
   activeRustDesktopController = controller;
 
-  const api = controller.createHostBridgeApi();
-  (globalThis as unknown as { acquireVsCodeApi: () => HostBridgeApi }).acquireVsCodeApi = () => api;
+  registerHostBridge(controller.createHostBridgeApi());
   window.vcoderDesktop = {
     ...window.vcoderDesktop,
     pty: createRustHttpPtyAdapter(localApiUrl, fetch.bind(globalThis), injected.localDesktopApiToken),

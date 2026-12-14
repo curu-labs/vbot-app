@@ -1,14 +1,14 @@
 /**
  * Host Bridge
  *
- * Abstracts communication between the shared Webview and its host environment.
- * The host provides an `acquireVsCodeApi()` compatible object regardless of
- * whether the Webview is running inside VSCode or the Desktop Shell (Electron).
- * See `packages/shared/src/hostBridge.ts` for the canonical interface definition.
+ * Abstracts communication between `@vbot/ui` and the active host environment
+ * (`RustDesktopHostController` or `CloudBotBridgeController`).
+ * Hosts register themselves via `registerHostBridge(api)` from `@vbot/shared`.
  */
-/// <reference path="./vscode.d.ts" />
 import {
     BRIDGE_PROTOCOL_VERSION,
+    getRegisteredHostBridge,
+    registerHostBridge,
     type HostBridgeApi,
     type HostCapabilities,
     type KnownWebviewMessage,
@@ -16,35 +16,28 @@ import {
 import { createRpcClient, type RpcClient } from '@vbot/shared/rpc';
 import { subscribeHostMessages, type HostMessageListener } from './hostMessageBus';
 
-// In ESM webviews (`<script type="module">`), globals exposed as `window.acquireVsCodeApi`
-// are not guaranteed to be available as an unqualified identifier `acquireVsCodeApi`.
-// VSCode provides a real global function, while Electron preload typically attaches it
-// to the global object. Prefer `globalThis` for compatibility.
-const acquire =
-    typeof (globalThis as unknown as { acquireVsCodeApi?: unknown }).acquireVsCodeApi === 'function'
-        ? ((globalThis as unknown as { acquireVsCodeApi: () => HostBridgeApi }).acquireVsCodeApi)
-        : typeof acquireVsCodeApi === 'function'
-          ? acquireVsCodeApi
-          : undefined;
+const NOOP_BRIDGE: HostBridgeApi = {
+    postMessage: () => {},
+    getState: () => undefined,
+    setState: () => {},
+};
 
-const vscode: HostBridgeApi =
-    acquire
-        ? acquire()
-        : {
-              postMessage: () => {},
-              getState: () => undefined,
-              setState: () => {},
-          };
+let warnedMissingBridge = false;
 
-if (!acquire) {
-    // Helps debug cases where the webview is running but host wiring is missing.
-    console.warn('[VCoder UI][bridge] Host API not found (acquireVsCodeApi). postMessage is a no-op.');
+function getHostBridge(): HostBridgeApi {
+    const api = getRegisteredHostBridge();
+    if (api) return api;
+    if (!warnedMissingBridge) {
+        warnedMissingBridge = true;
+        console.warn('[VBot UI][bridge] Host bridge not registered. postMessage is a no-op.');
+    }
+    return NOOP_BRIDGE;
 }
 
 export function postMessage(message: KnownWebviewMessage): void {
     // Envelope 版本戳：宿主在桥边界比对 BRIDGE_PROTOCOL_VERSION，
     // 双端发版错位时给出告警（消息本身始终放行，向后兼容）。
-    vscode.postMessage({ ...message, _protocol: BRIDGE_PROTOCOL_VERSION });
+    getHostBridge().postMessage({ ...message, _protocol: BRIDGE_PROTOCOL_VERSION });
 }
 
 /**
@@ -56,7 +49,7 @@ let rpcClientInstance: RpcClient | undefined;
 function getOrCreateRpcClient(): RpcClient {
     if (!rpcClientInstance) {
         rpcClientInstance = createRpcClient({
-            post: (envelope) => vscode.postMessage({ ...envelope, _protocol: BRIDGE_PROTOCOL_VERSION }),
+            post: (envelope) => getHostBridge().postMessage({ ...envelope, _protocol: BRIDGE_PROTOCOL_VERSION }),
             subscribe: (listener) => subscribeHostMessages((message) => listener(message)),
         });
     }
@@ -73,18 +66,17 @@ export const rpc: RpcClient = {
     },
 };
 
-export { subscribeHostMessages, type HostMessageListener };
+export { registerHostBridge, subscribeHostMessages, type HostMessageListener };
 
 export function getState<T>(): T | undefined {
-    return vscode.getState() as T | undefined;
+    return getHostBridge().getState() as T | undefined;
 }
 
 export function setState<T>(state: T): void {
-    vscode.setState(state);
+    getHostBridge().setState(state);
 }
 
 export function getCapabilities(): HostCapabilities {
-    return vscode.getCapabilities ? vscode.getCapabilities() : {};
+    const bridge = getHostBridge();
+    return bridge.getCapabilities ? bridge.getCapabilities() : {};
 }
-
-export { vscode };

@@ -2,20 +2,19 @@
  * DesktopCommandPalette —— 桌面端全局命令与跳转面板（⌘K / Ctrl+K，基于 @vbot/ui CommandDialog 原语）。
  *
  * 统一聚合：
- * - 工作台动作（Review Changes / Project Files / Terminal / New Worktree / Sync Worktree / Submit Review）
+ * - 工作台动作（Project Files / Terminal / Choose Local Folder / Toggle Sidebar）
  * - 工作区文件模糊跳转（Workspace Files）
  * - 历史会话快速切换（Threads）
- * - Git Worktree 与最近项目切换（Worktrees & Projects）
+ * - 最近项目切换（Projects）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
-import { selectCurrentReviewDraftComments } from '@vbot/ui/utils/reviewDraftScope';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { shallow } from '@vbot/ui/store/createStore';
 import { postMessage } from '@vbot/ui/bridge';
 import { fetchWorkspaceEntries } from '@vbot/ui/hostQueries';
 import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
-import { ArrowUp, ChevronLeft, Diff, File, Folder, GitBranch, MessageSquare, RefreshCw, Terminal, type LucideIcon } from 'lucide-react';
+import { ChevronLeft, File, Folder, MessageSquare, RefreshCw, Terminal, type LucideIcon } from 'lucide-react';
 import {
   Command,
   CommandDialog,
@@ -35,7 +34,7 @@ export interface DesktopCommandPaletteProps {
 
 export interface CommandPaletteItem {
   id: string;
-  category: 'Actions' | 'Worktrees & Projects' | 'Threads' | 'Files';
+  category: 'Actions' | 'Projects' | 'Threads' | 'Files';
   label: string;
   subtitle?: string;
   shortcut?: string;
@@ -58,14 +57,12 @@ export function DesktopCommandPalette({
     workspaceEntries,
     historySessions,
     desktopWorkspaceState,
-    reviewDraftCount,
     historyHasMore,
   } = useStore(
     (s) => ({
       workspaceEntries: s.workspaceEntries,
       historySessions: s.historySessions,
       desktopWorkspaceState: s.desktopWorkspaceState,
-      reviewDraftCount: selectCurrentReviewDraftComments(s).length,
       historyHasMore: s.historyHasMore,
     }),
     shallow,
@@ -93,17 +90,8 @@ export function DesktopCommandPalette({
       {
         id: 'action:resetLayout', category: 'Actions',
         label: zh ? '恢复默认布局' : 'Reset layout',
-        subtitle: zh ? '恢复侧栏、审查区与终端的默认尺寸' : 'Restore sidebar, review and terminal sizes',
+        subtitle: zh ? '恢复侧栏、文件与终端的默认尺寸' : 'Restore sidebar, files and terminal sizes',
         icon: RefreshCw, onSelect: () => onExecuteAction('resetLayout'),
-      },
-      {
-        id: 'action:openChanges',
-        category: 'Actions',
-        label: zh ? '查看变更' : 'Review changes',
-        subtitle: zh ? '查看会话、待应用、Git 与上游差异' : 'Inspect session, pending, Git and upstream changes',
-        shortcut: '⌥⇧D',
-        icon: Diff,
-        onSelect: () => onExecuteAction('openChanges'),
       },
       {
         id: 'action:openFiles',
@@ -124,18 +112,10 @@ export function DesktopCommandPalette({
         onSelect: () => onExecuteAction('openTerminal'),
       },
       {
-        id: 'action:syncWorktree',
-        category: 'Actions',
-        label: zh ? '查看 worktree 同步选项' : 'Review worktree sync options',
-        subtitle: zh ? '打开变更面板，确认范围后再同步' : 'Open Changes and confirm the scope before syncing',
-        icon: GitBranch,
-        onSelect: () => onExecuteAction('openChanges'),
-      },
-      {
         id: 'action:openProject',
         category: 'Actions',
-        label: zh ? '打开文件夹 / 切换项目…' : 'Open folder / switch project…',
-        subtitle: zh ? '选择本地项目目录' : 'Choose a local project directory',
+        label: zh ? '选择本机目录…' : 'Choose local folder…',
+        subtitle: zh ? '设置「我的电脑」可访问的本地目录' : 'Choose a local folder for My Computer access',
         shortcut: '⌘O',
         icon: Folder,
         onSelect: () => onExecuteAction('openProject'),
@@ -150,17 +130,6 @@ export function DesktopCommandPalette({
       },
     ];
 
-    if (reviewDraftCount > 0) {
-      actions.unshift({
-        id: 'action:submitReviewQueue',
-        category: 'Actions',
-        label: zh ? `检查审查意见 (${reviewDraftCount})` : `Review queued comments (${reviewDraftCount})`,
-        subtitle: zh ? '打开变更面板，检查意见后发送' : 'Open Changes and review comments before sending',
-        icon: ArrowUp,
-        onSelect: () => onExecuteAction('openChanges'),
-      });
-    }
-
     for (const act of actions) {
       if (
         !q ||
@@ -172,30 +141,13 @@ export function DesktopCommandPalette({
       }
     }
 
-    // 2. Worktrees & Recent Projects
-    for (const wt of desktopWorkspaceState?.worktrees ?? []) {
-      const label = `${zh ? '切换 worktree' : 'Switch worktree'}: ${wt.branch}`;
-      if (!q || label.toLowerCase().includes(q) || wt.path.toLowerCase().includes(q)) {
-        items.push({
-          id: `wt:${wt.path}`,
-          category: 'Worktrees & Projects',
-          label,
-          subtitle: wt.path,
-          shortcut: wt.isCurrent ? (zh ? '当前' : 'Current') : undefined,
-          icon: GitBranch,
-          onSelect: () => {
-            if (!wt.isCurrent) postMessage({ type: 'switchWorkspace', path: wt.path });
-          },
-        });
-      }
-    }
-
+    // 2. Recent Projects
     for (const proj of desktopWorkspaceState?.recentProjects ?? []) {
       const label = `${zh ? '切换项目' : 'Switch project'}: ${proj.name}`;
       if (!q || label.toLowerCase().includes(q) || proj.path.toLowerCase().includes(q)) {
         items.push({
           id: `proj:${proj.path}`,
-          category: 'Worktrees & Projects',
+          category: 'Projects',
           label,
           subtitle: proj.path,
           icon: Folder,
@@ -242,7 +194,6 @@ export function DesktopCommandPalette({
   }, [
     query,
     onExecuteAction,
-    reviewDraftCount,
     zh,
     desktopWorkspaceState,
     historySessions,
@@ -305,7 +256,7 @@ export function DesktopCommandPalette({
           wrapperClassName="flex items-center gap-2.5 border-b border-border bg-background px-3.5 py-3 [--ico-sz:15px] [&>svg]:size-[15px] [&>svg]:shrink-0 [&>svg]:text-muted-foreground [&_.vc-command-esc]:rounded-sm [&_.vc-command-esc]:border [&_.vc-command-esc]:border-border [&_.vc-command-esc]:bg-muted [&_.vc-command-esc]:px-1.5 [&_.vc-command-esc]:py-0.5 [&_.vc-command-esc]:font-mono [&_.vc-command-esc]:text-2xs [&_.vc-command-esc]:text-muted-foreground"
           className="min-w-0 flex-1 border-none bg-transparent font-sans text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground"
           data-testid="command-palette-input"
-          placeholder={zh ? '搜索命令、文件名、对话标题或 worktree…' : 'Search commands, files, conversation titles or worktrees…'}
+          placeholder={zh ? '搜索命令、文件名、对话标题或目录…' : 'Search commands, files, conversation titles or folders…'}
           onClose={onClose}
         />
 
@@ -335,7 +286,7 @@ export function DesktopCommandPalette({
             groupedItems.map((group) => (
               <CommandGroup
                 key={group.category}
-                heading={zh ? ({ Actions: '操作', 'Worktrees & Projects': '项目与 worktree', Threads: '对话标题', Files: '文件' }[group.category]) : ({ Actions: 'Actions', 'Worktrees & Projects': 'Projects & worktrees', Threads: 'Conversation titles', Files: 'Files' }[group.category])}
+                heading={zh ? ({ Actions: '操作', Projects: '本地目录', Threads: '对话标题', Files: '文件' }[group.category]) : ({ Actions: 'Actions', Projects: 'Folders', Threads: 'Conversation titles', Files: 'Files' }[group.category])}
                 headingClassName="px-2.5 pt-1.5 pb-[3px] text-2xs font-bold tracking-[0.04em] text-muted-foreground uppercase"
               >
                 {group.entries.map(({ item, globalIndex }) => (

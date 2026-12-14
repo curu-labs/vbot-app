@@ -1,14 +1,14 @@
 /**
  * DesktopInspector —— 桌面端右侧常驻可折叠工作台抽屉（借鉴 Zed / Delta 三栏架构）。
  *
- * 顶层负责工作记录、变更、文件和终端的导航与跨页签持久状态（已打开文件标签页、PTY 终端会话），
+ * 顶层负责工作记录、文件和终端的导航与跨页签持久状态（已打开文件标签页、PTY 终端会话），
  * 具体面板实现按职责拆分为：
- * 1. DesktopChangesPane (⌥⇧D)：多基线变更对比 + Multi-Buffer 连续流 + Worktree Sync / Commit
+ * 1. DesktopWorkPane    ：员工笔记、后台任务与工作过程
  * 2. DesktopFilesPane   (⌥⇧F)：虚拟滚动文件树 + 多标签页代码/Markdown/图片预览
  * 3. DesktopTerminalPane(⌃`) ：多实例 PTY 终端 + @terminal 引用 + 历史命令导航
  */
 import { DesktopWorkPane, type WorkPaneProps } from './inspector/DesktopWorkPane';
-import { ListChecks, Diff, Folder, Terminal, X } from 'lucide-react';
+import { ListChecks, Folder, Terminal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from '@vbot/ui/store/useStore';
@@ -23,13 +23,10 @@ import {
   stripAnsiCodes,
   TREE_ROW_HEIGHT,
   TREE_VIRTUALIZE_THRESHOLD,
-  type ChangesScope,
   type FlatTreeNode,
   type InspectorTab,
-  type MultiBufferDiffEntry,
   type TerminalInstance,
 } from './inspector/inspectorUtils';
-import { DesktopChangesPane } from './inspector/DesktopChangesPane';
 import { DesktopFilesPane } from './inspector/DesktopFilesPane';
 import { DesktopTerminalPane } from './inspector/DesktopTerminalPane';
 
@@ -37,10 +34,8 @@ export {
   stripAnsiCodes,
   TREE_ROW_HEIGHT,
   TREE_VIRTUALIZE_THRESHOLD,
-  type ChangesScope,
   type FlatTreeNode,
   type InspectorTab,
-  type MultiBufferDiffEntry,
 };
 
 export interface DesktopInspectorProps {
@@ -67,36 +62,18 @@ export function DesktopInspector({
     viewer,
     setViewer,
     workspaceEntries,
-    pendingFileChanges,
     currentSessionId,
-    changeLedgerBySession,
     desktopWorkspaceState,
-    currentWorktree,
   } = useStore(
     (s) => ({
       viewer: s.viewer,
       setViewer: s.setViewer,
       workspaceEntries: s.workspaceEntries,
-      pendingFileChanges: s.pendingFileChanges,
       currentSessionId: s.currentSessionId,
-      changeLedgerBySession: s.changeLedgerBySession,
       desktopWorkspaceState: s.desktopWorkspaceState,
-      currentWorktree: s.currentWorktree,
     }),
     shallow,
   );
-
-  const sessionLedger = useMemo(
-    () => (currentSessionId ? changeLedgerBySession[currentSessionId] ?? [] : []),
-    [changeLedgerBySession, currentSessionId],
-  );
-  const gitChanges = desktopWorkspaceState?.gitChanges ?? [];
-  const upstreamChanges = desktopWorkspaceState?.upstreamChanges ?? [];
-  const totalChangesBadge =
-    pendingFileChanges.length ||
-    sessionLedger.length ||
-    gitChanges.length ||
-    upstreamChanges.length;
 
   // ── Persistent Open File Tabs (across tab switches) ────────────────────────
   const [openTabs, setOpenTabs] = useState<FileViewerData[]>([]);
@@ -158,8 +135,7 @@ export function DesktopInspector({
   const terminalsRef = useRef<TerminalInstance[]>([]);
   terminalsRef.current = terminals;
 
-  const effectiveCwd =
-    (currentWorktree?.sessionId === currentSessionId ? currentWorktree?.path : '') || desktopWorkspaceState?.workspaceRoot || '';
+  const effectiveCwd = desktopWorkspaceState?.workspaceRoot || '';
   const terminalScope = JSON.stringify([effectiveCwd, currentSessionId]);
   const terminalScopeRef = useRef(terminalScope);
   terminalScopeRef.current = terminalScope;
@@ -438,22 +414,6 @@ export function DesktopInspector({
                 </TabsTrigger>
               )}
               <TabsTrigger
-                value="changes"
-                data-slot="inspector-tab"
-                data-tab="changes"
-                data-active={activeTab === 'changes' ? 'true' : 'false'}
-                className={tabTriggerCls(activeTab === 'changes')}
-                title="Review Changes (⌥⇧D)"
-              >
-                <Diff />
-                <span>{t('ChangesEditor.Title')}</span>
-                {totalChangesBadge > 0 && (
-                  <span data-slot="inspector-badge" className={badgeCls}>
-                    {totalChangesBadge}
-                  </span>
-                )}
-              </TabsTrigger>
-              <TabsTrigger
                 value="files"
                 data-slot="inspector-tab"
                 data-tab="files"
@@ -505,7 +465,6 @@ export function DesktopInspector({
         {activeTab === 'work' && (work
           ? <DesktopWorkPane key={work.sessionId} {...work} />
           : <p className="p-4 text-sm">{language === 'zh-CN' ? '请选择员工' : 'Select an employee'}</p>)}
-        {activeTab === 'changes' && <DesktopChangesPane />}
         {activeTab === 'files' && (
           <DesktopFilesPane
             openTabs={openTabs}

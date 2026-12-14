@@ -2,8 +2,7 @@
  * 代码块高亮（Shiki）。Markdown 解析由 streamdown 负责，见 components/MarkdownContent。
  */
 
-import { createHighlighter, type Highlighter } from 'shiki';
-import type { BundledLanguage } from 'shiki';
+import type { BundledLanguage, Highlighter } from 'shiki';
 
 /**
  * 单行超过该长度时 Shiki 不再分词（该行按纯文本输出）：压缩后的单行 JS/JSON
@@ -36,10 +35,12 @@ async function getHighlighter(): Promise<Highlighter> {
     if (highlighter) return highlighter;
     
     if (!highlighterPromise) {
-        highlighterPromise = createHighlighter({
-            themes: [SHIKI_DARK_THEME, SHIKI_LIGHT_THEME],
-            langs: COMMON_LANGUAGES,
-        });
+        highlighterPromise = import('shiki').then(({ createHighlighter }) =>
+            createHighlighter({
+                themes: [SHIKI_DARK_THEME, SHIKI_LIGHT_THEME],
+                langs: COMMON_LANGUAGES,
+            }),
+        );
     }
     
     highlighter = await highlighterPromise;

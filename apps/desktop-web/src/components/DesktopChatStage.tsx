@@ -301,8 +301,7 @@ export function DesktopChatStage({
             />
           ) : null}
 
-          {/* 当右侧 Changes 抽屉未打开时才展示底部待审折叠条，避免双处重复 */}
-          {activeInspectorTab !== 'changes' && <PendingChangesBar />}
+          <PendingChangesBar />
           <CompactSuggestion />
           <Composer
             footExtra={composerFootExtra}
