@@ -25,7 +25,7 @@ import { Input } from '@vbot/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
 import { EmployeeAuthorizations } from './AccessSettings.tsx';
 import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
-import { SwitchControl } from '@vbot/ui/components/MgmtPanel';
+import { SwitchControl } from '@vbot/ui/components/SwitchControl';
 import { useStore } from '@vbot/ui/store/useStore';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';

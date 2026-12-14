@@ -23,11 +23,9 @@ use vbot_fs::WorkspaceGuard;
 use vbot_protocol::RunnerMode;
 use vbot_runner::{RunnerConfig, RunnerEngine};
 use workspace_ops::{
-    cleanup_worktree, collect_desktop_workspace_state, collect_file_attribution,
-    collect_multi_buffer_diffs, commit_workspace_changes, create_worktree_branch,
-    list_workspace_dirs, list_workspace_files, now_ms, open_path_in_os, read_diff_for_viewer,
-    read_file_for_viewer, select_folder_via_native_dialog, sync_worktree_to_main, DesktopFileNote,
-    DesktopStateStore,
+    collect_desktop_workspace_state, collect_file_attribution, list_workspace_dirs,
+    list_workspace_files, now_ms, open_path_in_os, read_diff_for_viewer, read_file_for_viewer,
+    select_folder_via_native_dialog, DesktopFileNote, DesktopStateStore,
 };
 
 #[derive(Debug, Clone)]
@@ -141,9 +139,6 @@ impl DesktopBotSupervisor {
         let canonical_ws = guard.root().to_path_buf();
         let effective_runner_id = workspace_runner_id(&cfg.runner_id, &canonical_ws)?;
         let state_store = Arc::new(DesktopStateStore::new(cfg.state_config_file.clone()));
-        for (sid, bound) in state_store.session_worktrees_snapshot() {
-            let _ = engine.bind_session_worktree(&sid, Path::new(&bound.path));
-        }
         let bot_enabled = Arc::new(AtomicBool::new(cfg.bot_enabled_initially));
         let mut token_bytes = [0u8; 32];
         getrandom::fill(&mut token_bytes).map_err(|e| anyhow::anyhow!("cannot generate desktop capability: {e}"))?;
@@ -216,9 +211,6 @@ impl DesktopBotSupervisor {
             (slot.engine.clone(), slot.workspace_root.clone())
         };
         let next_engine = RunnerEngine::new(root).map_err(|_| error(500, "Cannot prepare local runner".into()))?;
-        for (sid, bound) in self.state_store.session_worktrees_snapshot() {
-            let _ = next_engine.bind_session_worktree(&sid, Path::new(&bound.path));
-        }
         if !self.bot_enabled.load(Ordering::Relaxed) {
             next_engine.stop(Duration::from_secs(5)).map_err(|_| error(500, "Cannot prepare paused runner".into()))?;
         }
@@ -313,9 +305,6 @@ impl DesktopBotSupervisor {
         let candidate = new_workspace.into();
         let next_guard = WorkspaceGuard::new(&candidate)?;
         let next_engine = RunnerEngine::new(&candidate)?;
-        for (sid, bound) in self.state_store.session_worktrees_snapshot() {
-            let _ = next_engine.bind_session_worktree(&sid, Path::new(&bound.path));
-        }
         let canonical = next_guard.root().to_path_buf();
         let next_runner_id = workspace_runner_id(&self.cfg.runner_id, &canonical)?;
         let _transition = self.transition.lock().unwrap();
@@ -620,24 +609,6 @@ pub fn handle_desktop_http_request(
                 req.diff.as_deref(),
             ))
         }
-        ("POST", "/api/desktop/multi-buffer-diffs") => {
-            #[derive(Deserialize)]
-            struct Req {
-                #[serde(default)]
-                baseline: Option<String>,
-                #[serde(default)]
-                paths: Option<Vec<String>>,
-            }
-            let req: Req = serde_json::from_slice(body).unwrap_or(Req {
-                baseline: None,
-                paths: None,
-            });
-            json_ok(&collect_multi_buffer_diffs(
-                &supervisor.workspace_guard(),
-                req.baseline.as_deref().unwrap_or("head"),
-                req.paths.as_deref(),
-            ))
-        }
         ("POST", "/api/desktop/file-attribution") => {
             #[derive(Deserialize)]
             struct Req {
@@ -707,151 +678,6 @@ pub fn handle_desktop_http_request(
             ))
         }
 
-        // ── Git & Worktree Operations ────────────────────────────────────────
-        ("POST", "/api/desktop/git/commit") => {
-            #[derive(Deserialize)]
-            struct Req {
-                message: String,
-                #[serde(default)]
-                cwd: Option<String>,
-            }
-            let Ok(req) = serde_json::from_slice::<Req>(body) else {
-                return json_error(400, "invalid commit request");
-            };
-            let guard = supervisor.workspace_guard();
-            let res = commit_workspace_changes(
-                &guard,
-                supervisor.state_store(),
-                &req.message,
-                req.cwd.as_deref(),
-            );
-            let ws_state = collect_desktop_workspace_state(&guard, supervisor.state_store());
-            match res {
-                Ok(()) => json_ok(&json!({ "ok": true, "workspaceState": ws_state })),
-                Err(e) => json_ok(&json!({ "ok": false, "error": e, "workspaceState": ws_state })),
-            }
-        }
-        ("POST", "/api/desktop/git/discard") => {
-            let message = "Thread-scoped discard is not supported by the Rust desktop host. No files were changed; review and revert the intended files manually.";
-            supervisor.state_store().set_action_result("discardChanges", false, message);
-            json_error(501, message)
-        }
-        ("POST", "/api/desktop/worktree/create") => {
-            #[derive(Deserialize)]
-            struct Req {
-                expected_runner_id: String,
-                #[serde(default)]
-                name: Option<String>,
-                #[serde(default)]
-                session_id: Option<String>,
-            }
-            let Ok(req) = serde_json::from_slice::<Req>(body) else {
-                return json_error(400, "worktree creation requires an expected_runner_id");
-            };
-            // Hold the same lock as switch_workspace until both the filesystem and
-            // session mapping are committed to the expected workspace.
-            let _transition = supervisor.transition.lock().unwrap();
-            let guard = {
-                let slot = supervisor.slot.read().unwrap();
-                if req.expected_runner_id != slot.runner_id {
-                    return json_error(409, "workspace changed before worktree creation");
-                }
-                slot.guard.clone()
-            };
-            match create_worktree_branch(&guard, supervisor.state_store(), req.name.as_deref()) {
-                Ok((wt_path, branch)) => {
-                    if let Some(sid) = req.session_id.as_deref() {
-                        supervisor.state_store().attach_worktree(sid, &wt_path, &branch);
-                        let engine = supervisor.slot.read().unwrap().engine.clone();
-                        let _ = engine.bind_session_worktree(sid, Path::new(&wt_path));
-                    }
-                    let ws_state = collect_desktop_workspace_state(&guard, supervisor.state_store());
-                    json_ok(&json!({
-                        "ok": true,
-                        "path": wt_path,
-                        "branch": branch,
-                        "workspaceState": ws_state,
-                    }))
-                }
-                Err(e) => json_error(400, &e),
-            }
-        }
-        ("POST", "/api/desktop/worktree/cleanup") => {
-            #[derive(Deserialize)]
-            struct Req {
-                path: String,
-                #[serde(default)]
-                force: bool,
-            }
-            let Ok(req) = serde_json::from_slice::<Req>(body) else {
-                return json_error(400, "invalid cleanup request");
-            };
-            let _transition = supervisor.transition.lock().unwrap();
-            let guard = supervisor.workspace_guard();
-            let engine = supervisor.slot.read().unwrap().engine.clone();
-            let cleaned_canon = guard.resolve_confined(&req.path, false).ok();
-            if cleanup_worktree(&guard, supervisor.state_store(), &req.path, req.force).is_ok() {
-                for (sid, bound) in supervisor.state_store().session_worktrees_snapshot() {
-                    let matches_canon = cleaned_canon
-                        .as_ref()
-                        .is_some_and(|canon| Path::new(&bound.path) == canon.as_path());
-                    if matches_canon || bound.path == req.path {
-                        supervisor.state_store().detach_worktree(&sid);
-                        engine.unbind_session_worktree(&sid);
-                    }
-                }
-            }
-            json_ok(&collect_desktop_workspace_state(&guard, supervisor.state_store()))
-        }
-        ("POST", "/api/desktop/worktree/sync") => {
-            #[derive(Deserialize)]
-            struct Req {
-                #[serde(default)]
-                branch: Option<String>,
-            }
-            let req: Req = serde_json::from_slice(body).unwrap_or(Req { branch: None });
-            let guard = supervisor.workspace_guard();
-            let _ = sync_worktree_to_main(&guard, supervisor.state_store(), req.branch.as_deref());
-            json_ok(&collect_desktop_workspace_state(&guard, supervisor.state_store()))
-        }
-        ("POST", "/api/desktop/worktree/attach") => {
-            #[derive(Deserialize)]
-            struct Req {
-                session_id: String,
-                worktree_path: String,
-                #[serde(default)]
-                branch: Option<String>,
-            }
-            if let Ok(req) = serde_json::from_slice::<Req>(body) {
-                let engine = supervisor.slot.read().unwrap().engine.clone();
-                if engine.bind_session_worktree(&req.session_id, Path::new(&req.worktree_path)).is_ok() {
-                    supervisor.state_store().attach_worktree(
-                        &req.session_id,
-                        &req.worktree_path,
-                        req.branch.as_deref().unwrap_or("worktree"),
-                    );
-                }
-            }
-            json_ok(&collect_desktop_workspace_state(
-                &supervisor.workspace_guard(),
-                supervisor.state_store(),
-            ))
-        }
-        ("POST", "/api/desktop/worktree/detach") => {
-            #[derive(Deserialize)]
-            struct Req {
-                session_id: String,
-            }
-            if let Ok(req) = serde_json::from_slice::<Req>(body) {
-                supervisor.state_store().detach_worktree(&req.session_id);
-                let engine = supervisor.slot.read().unwrap().engine.clone();
-                engine.unbind_session_worktree(&req.session_id);
-            }
-            json_ok(&collect_desktop_workspace_state(
-                &supervisor.workspace_guard(),
-                supervisor.state_store(),
-            ))
-        }
         ("POST", "/api/desktop/os/open") => {
             #[derive(Deserialize)]
             struct Req {
@@ -1320,17 +1146,18 @@ mod tests {
         assert!(file_val["content"].as_str().unwrap().contains("println!(\"v2\")"));
         assert_eq!(file_val["notes"][0]["text"], "Check greeting");
 
-        // 3. Verify Multi-Buffer Diffs & Git Blame Attribution
-        let mb_resp = handle_desktop_http_request(
+        // 3. Verify Diff Viewer & Git Blame Attribution
+        let diff_resp = handle_desktop_http_request(
             "POST",
-            "/api/desktop/multi-buffer-diffs",
-            br#"{"baseline":"head"}"#,
+            "/api/desktop/viewer/diff",
+            br#"{"path":"hello.rs","baseline":"head"}"#,
             &sup,
             "http://127.0.0.1:19527",
         );
-        let mb_val: Value = serde_json::from_slice(&mb_resp.body).unwrap();
-        assert_eq!(mb_val["files"][0]["path"], "hello.rs");
-        assert_eq!(mb_val["files"][0]["linesAdded"], 1);
+        let diff_val: Value = serde_json::from_slice(&diff_resp.body).unwrap();
+        assert_eq!(diff_val["mode"], "diff");
+        assert_eq!(diff_val["path"], "hello.rs");
+        assert!(diff_val["diff"].as_str().unwrap().contains("println!(\"v2\")"));
 
         let attr_resp = handle_desktop_http_request(
             "POST",
@@ -1342,19 +1169,7 @@ mod tests {
         let attr_val: Value = serde_json::from_slice(&attr_resp.body).unwrap();
         assert!(!attr_val["attributions"].as_array().unwrap().is_empty());
 
-        // 4. Verify Git Commit clears working tree changes
-        let commit_resp = handle_desktop_http_request(
-            "POST",
-            "/api/desktop/git/commit",
-            br#"{"message":"feat: update greeting to v2"}"#,
-            &sup,
-            "http://127.0.0.1:19527",
-        );
-        let commit_val: Value = serde_json::from_slice(&commit_resp.body).unwrap();
-        assert_eq!(commit_val["ok"], true);
-        assert!(commit_val["workspaceState"]["gitChanges"].as_array().unwrap().is_empty());
-
-        // 5. Verify Interactive Terminal (`pty/create` -> `pty/poll`)
+        // 4. Verify Interactive Terminal (`pty/create` -> `pty/poll`)
         let pty_create = handle_desktop_http_request(
             "POST",
             "/api/desktop/pty/create",
@@ -1414,143 +1229,11 @@ mod tests {
     }
 
     #[test]
-    fn thread_discard_preserves_unrelated_workspace_changes() {
+    fn local_endpoints_confine_paths_to_workspace() {
         let ws = TempDir::new().unwrap();
-        for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"]] {
-            assert!(Command::new("git").args(args).current_dir(ws.path()).status().unwrap().success());
-        }
-        let tracked = ws.path().join("user.txt");
-        let untracked = ws.path().join("user-note.txt");
-        std::fs::write(&tracked, "baseline").unwrap();
-        assert!(Command::new("git").args(["add", "."]).current_dir(ws.path()).status().unwrap().success());
-        assert!(Command::new("git").args(["commit", "-qm", "baseline"]).current_dir(ws.path()).status().unwrap().success());
-        std::fs::write(&tracked, "user edit").unwrap();
-        std::fs::write(&untracked, "user note").unwrap();
-        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
-        let response = handle_desktop_http_request("POST", "/api/desktop/git/discard", br#"{"session_id":"a"}"#, &sup, "http://127.0.0.1:19527");
-        assert_eq!(std::fs::read_to_string(&tracked).unwrap(), "user edit");
-        assert_eq!(std::fs::read_to_string(&untracked).unwrap(), "user note");
-        assert_eq!(response.status_code, 501);
-        let state = collect_desktop_workspace_state(&sup.workspace_guard(), sup.state_store());
-        assert_eq!(state["lastActionResult"]["action"], "discardChanges");
-        assert_eq!(state["lastActionResult"]["ok"], false);
-    }
-
-    #[test]
-    fn worktree_create_and_detach_rebind_runner_session_guard() {
-        let ws = TempDir::new().unwrap();
-        for args in [
-            vec!["init", "-q"],
-            vec!["config", "user.email", "test@example.invalid"],
-            vec!["config", "user.name", "Test"],
-        ] {
-            assert!(Command::new("git").args(args).current_dir(ws.path()).status().unwrap().success());
-        }
-        std::fs::write(ws.path().join("README.md"), "main root\n").unwrap();
-        assert!(Command::new("git").args(["add", "."]).current_dir(ws.path()).status().unwrap().success());
-        assert!(Command::new("git").args(["commit", "-qm", "init"]).current_dir(ws.path()).status().unwrap().success());
-
-        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
-        let create_body = serde_json::to_vec(&json!({
-            "session_id": "sess_wt",
-            "name": "feat-isolated",
-            "expected_runner_id": sup.status().runner_id,
-        }))
-        .unwrap();
-        let create_resp = handle_desktop_http_request(
-            "POST",
-            "/api/desktop/worktree/create",
-            &create_body,
-            &sup,
-            "http://127.0.0.1:19527",
-        );
-        assert_eq!(create_resp.status_code, 200);
-        let created: Value = serde_json::from_slice(&create_resp.body).unwrap();
-        let wt_path = PathBuf::from(created["path"].as_str().unwrap());
-        assert!(wt_path.exists());
-
-        let engine = sup.slot.read().unwrap().engine.clone();
-        let write_in_wt = engine.execute_tool(
-            vbot_protocol::ToolExecuteParams {
-                execution_id: "exec_wt_1".into(),
-                idempotency_key: String::new(),
-                session_id: "sess_wt".into(),
-                turn_id: "turn_wt_1".into(),
-                tool_name: "fs.write".into(),
-                arguments: json!({"file_path": "isolated.txt", "content": "in worktree\n"}),
-                timeout_ms: 5000,
-                sandbox_policy: vbot_protocol::SandboxPolicy::default(),
-            },
-            |_| {},
-        );
-        assert_eq!(write_in_wt.status, vbot_protocol::ToolStatus::Ok);
-        assert_eq!(std::fs::read_to_string(wt_path.join("isolated.txt")).unwrap(), "in worktree\n");
-        assert!(!ws.path().join("isolated.txt").exists(), "worktree session must not mutate main checkout");
-
-        // Attempting non-forced cleanup on a dirty worktree MUST fail and MUST keep `sess_wt`
-        // bound to `wt_path` so subsequent writes do not leak back into the main checkout.
-        let failed_cleanup_resp = handle_desktop_http_request(
-            "POST",
-            "/api/desktop/worktree/cleanup",
-            &serde_json::to_vec(&json!({ "path": wt_path.display().to_string(), "force": false })).unwrap(),
-            &sup,
-            "http://127.0.0.1:19527",
-        );
-        assert_eq!(failed_cleanup_resp.status_code, 200);
-        let failed_cleanup_state: Value = serde_json::from_slice(&failed_cleanup_resp.body).unwrap();
-        assert_eq!(failed_cleanup_state["lastActionResult"]["action"], "cleanupWorktree");
-        assert_eq!(failed_cleanup_state["lastActionResult"]["ok"], false);
-        assert!(wt_path.exists(), "dirty worktree must remain on disk when force=false");
-        assert_eq!(
-            failed_cleanup_state["sessionWorktrees"]["sess_wt"]["path"].as_str().unwrap(),
-            wt_path.display().to_string()
-        );
-
-        let write_after_failed_cleanup = engine.execute_tool(
-            vbot_protocol::ToolExecuteParams {
-                execution_id: "exec_wt_still_bound".into(),
-                idempotency_key: String::new(),
-                session_id: "sess_wt".into(),
-                turn_id: "turn_wt_1b".into(),
-                tool_name: "fs.write".into(),
-                arguments: json!({"file_path": "still_in_worktree.txt", "content": "kept in wt\n"}),
-                timeout_ms: 5000,
-                sandbox_policy: vbot_protocol::SandboxPolicy::default(),
-            },
-            |_| {},
-        );
-        assert_eq!(write_after_failed_cleanup.status, vbot_protocol::ToolStatus::Ok);
-        assert_eq!(std::fs::read_to_string(wt_path.join("still_in_worktree.txt")).unwrap(), "kept in wt\n");
-        assert!(!ws.path().join("still_in_worktree.txt").exists(), "failed worktree cleanup must not unbind session back to main checkout");
-
-        let detach_resp = handle_desktop_http_request(
-            "POST",
-            "/api/desktop/worktree/detach",
-            br#"{"session_id":"sess_wt"}"#,
-            &sup,
-            "http://127.0.0.1:19527",
-        );
-        assert_eq!(detach_resp.status_code, 200);
-
-        let write_in_main = engine.execute_tool(
-            vbot_protocol::ToolExecuteParams {
-                execution_id: "exec_wt_2".into(),
-                idempotency_key: String::new(),
-                session_id: "sess_wt".into(),
-                turn_id: "turn_wt_2".into(),
-                tool_name: "fs.write".into(),
-                arguments: json!({"file_path": "main_after_detach.txt", "content": "in main\n"}),
-                timeout_ms: 5000,
-                sandbox_policy: vbot_protocol::SandboxPolicy::default(),
-            },
-            |_| {},
-        );
-        assert_eq!(write_in_main.status, vbot_protocol::ToolStatus::Ok);
-        assert_eq!(std::fs::read_to_string(ws.path().join("main_after_detach.txt")).unwrap(), "in main\n");
-
-        // Verify local desktop endpoints strictly confine paths and reject flag injection:
         let outside = TempDir::new().unwrap();
         let outside_str = outside.path().display().to_string();
+        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
 
         let escape_open = handle_desktop_http_request(
             "POST",
@@ -1571,20 +1254,6 @@ mod tests {
         let escape_pty_json: Value = serde_json::from_slice(&escape_pty.body).unwrap();
         assert!(escape_pty_json["id"].as_str().unwrap().is_empty());
         assert!(escape_pty_json["error"].as_str().unwrap().contains("forbidden terminal cwd"));
-
-        let escape_commit = handle_desktop_http_request(
-            "POST",
-            "/api/desktop/git/commit",
-            &serde_json::to_vec(&json!({ "message": "bad", "cwd": outside_str })).unwrap(),
-            &sup,
-            "http://127.0.0.1:19527",
-        );
-        let escape_commit_json: Value = serde_json::from_slice(&escape_commit.body).unwrap();
-        assert_eq!(escape_commit_json["ok"], false);
-
-        assert!(cleanup_worktree(&sup.workspace_guard(), sup.state_store(), &outside_str, true).is_err());
-        assert!(cleanup_worktree(&sup.workspace_guard(), sup.state_store(), ".", true).is_err());
-        assert!(sync_worktree_to_main(&sup.workspace_guard(), sup.state_store(), Some("--allow-unrelated-histories")).is_err());
 
         sup.stop();
     }
@@ -1791,43 +1460,6 @@ mod tests {
         assert_eq!(config["selectedRunnerId"], id_b);
         sup.switch_workspace(a.path()).unwrap();
         assert_eq!(sup.status().runner_id, id_a);
-    }
-
-    #[test]
-    fn worktree_create_rejects_a_stale_workspace_without_touching_files() {
-        let a = TempDir::new().unwrap();
-        let b = TempDir::new().unwrap();
-        for workspace in [a.path(), b.path()] {
-            for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"]] {
-                assert!(Command::new("git").args(args).current_dir(workspace).status().unwrap().success());
-            }
-            std::fs::write(workspace.join("user.txt"), "baseline").unwrap();
-            assert!(Command::new("git").args(["add", "."]).current_dir(workspace).status().unwrap().success());
-            assert!(Command::new("git").args(["commit", "-qm", "baseline"]).current_dir(workspace).status().unwrap().success());
-        }
-        let sup = regression_supervisor(a.path(), "ws://127.0.0.1:1/ws/runner");
-        let old_id = sup.status().runner_id;
-        sup.switch_workspace(b.path()).unwrap();
-        std::fs::write(b.path().join("user.txt"), "user edit").unwrap();
-        std::fs::write(b.path().join("user-note.txt"), "user note").unwrap();
-        let before = Command::new("git").args(["status", "--porcelain"]).current_dir(b.path()).output().unwrap().stdout;
-        let request = serde_json::to_vec(&json!({"name":"stale-a", "session_id":"session-a", "expected_runner_id":old_id})).unwrap();
-        let response = handle_desktop_http_request("POST", "/api/desktop/worktree/create", &request, &sup, "http://127.0.0.1:1");
-        assert_eq!(response.status_code, 409);
-        assert!(!b.path().join(".vcoder").exists());
-        assert_eq!(std::fs::read_to_string(b.path().join("user.txt")).unwrap(), "user edit");
-        assert_eq!(std::fs::read_to_string(b.path().join("user-note.txt")).unwrap(), "user note");
-        assert_eq!(Command::new("git").args(["status", "--porcelain"]).current_dir(b.path()).output().unwrap().stdout, before);
-        let state = collect_desktop_workspace_state(&sup.workspace_guard(), sup.state_store());
-        assert!(state["sessionWorktrees"]["session-a"].is_null());
-        let missing = handle_desktop_http_request("POST", "/api/desktop/worktree/create", br#"{"name":"missing"}"#, &sup, "http://127.0.0.1:1");
-        assert_eq!(missing.status_code, 400);
-        let valid = serde_json::to_vec(&json!({"name":"valid-b", "session_id":"session-b", "expected_runner_id":sup.status().runner_id})).unwrap();
-        let created = handle_desktop_http_request("POST", "/api/desktop/worktree/create", &valid, &sup, "http://127.0.0.1:1");
-        assert_eq!(created.status_code, 200);
-        let created: Value = serde_json::from_slice(&created.body).unwrap();
-        assert!(Path::new(created["path"].as_str().unwrap()).starts_with(workspace_ops::display_path(&b.path().canonicalize().unwrap())));
-        assert_eq!(created["workspaceState"]["sessionWorktrees"]["session-b"]["path"], created["path"]);
     }
 
 }

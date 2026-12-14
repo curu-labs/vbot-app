@@ -4,7 +4,7 @@
  * This is a source-only package. Consumers use Vite aliases
  * to import directly from TypeScript source.
  */
-export { ChatView, MessageStream, AssistantMessage, UserMessage, TurnNav } from './chat';
+export { MessageStream, AssistantMessage, UserMessage, TurnNav } from './chat';
 export type { TurnNavEntry } from './chat';
 export { EmptyState, DesktopGettingStarted } from './components/EmptyState';
 export type { EmptyStateProps, DesktopGettingStartedProps } from './components/EmptyState';
@@ -46,7 +46,7 @@ export { Composer } from './components/Composer';
 export { RewindPopover } from './components/composer/RewindPopover';
 export { MentionMenu } from './components/MentionMenu';
 export { CtxPop } from './components/CtxPop';
-export { MgmtPanel } from './components/MgmtPanel';
+export { SwitchControl } from './components/SwitchControl';
 export { SubagentSubView } from './components/SubagentSubView';
 export type { SubagentSubViewProps } from './components/SubagentSubView';
 export { SessionHistory } from './components/SessionHistory';

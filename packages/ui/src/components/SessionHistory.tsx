@@ -31,7 +31,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './alert-dialog';
-import { ChevronLeft, Ellipsis, GitBranch, Search, X } from 'lucide-react';
+import { ChevronLeft, Ellipsis, Search, X } from 'lucide-react';
 
 interface SessionHistoryProps {
   visible: boolean;
@@ -40,7 +40,6 @@ interface SessionHistoryProps {
 
 type HistorySubView =
   | null
-  | { kind: 'worktree' }
   | { kind: 'rename'; sessionId: string; title: string };
 
 const GROUP_LABEL_KEYS: Record<SessionHistoryGroupKey, string> = {
@@ -189,7 +188,6 @@ export function SessionHistory({ visible, onClose }: SessionHistoryProps) {
   const [scope, setScope] = useState<'current' | 'all'>('current');
   const [subView, setSubView] = useState<HistorySubView>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const [wtName, setWtName] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
   const hasWorkspace = Boolean(workspaceRoot);
@@ -332,13 +330,6 @@ export function SessionHistory({ visible, onClose }: SessionHistoryProps) {
     const next = index + delta;
     if (next < 0) searchRef.current?.focus();
     else items[Math.min(next, items.length - 1)].focus();
-  };
-
-  const handleCreateWorktree = () => {
-    postMessage({ type: 'createWorktreeSession', name: wtName.trim() || 'vcoder-worktree' });
-    setWtName('');
-    setSubView(null);
-    onClose();
   };
 
   const handleLoad = (sessionId: string) => {
@@ -535,17 +526,6 @@ export function SessionHistory({ visible, onClose }: SessionHistoryProps) {
                   </button>
                 )}
               </div>
-
-              <button
-                type="button"
-                data-slot="session-worktree-btn"
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-secondary-foreground transition-colors duration-100 hover:bg-muted/70 hover:text-foreground [&_svg]:size-3.5"
-                onClick={() => setSubView({ kind: 'worktree' })}
-                title={t('V2.SessionHistory.CreateWorktree')}
-                aria-label={t('V2.SessionHistory.CreateWorktree')}
-              >
-                <GitBranch size={14} />
-              </button>
             </div>
 
             {/* 轻量下划线工作区筛选（无灰槽套框） */}
@@ -629,47 +609,6 @@ export function SessionHistory({ visible, onClose }: SessionHistoryProps) {
               )}
             </div>
           </>
-        ) : subView.kind === 'worktree' ? (
-          /* 二级推入页：新建 Worktree 会话（零手风琴乱跳） */
-          <div data-slot="session-worktree-form" className="flex flex-1 flex-col animate-slide-in-right">
-            <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border/70 px-2.5">
-              <button
-                type="button"
-                className="inline-flex h-7 cursor-pointer items-center gap-0.5 rounded-md border-0 bg-transparent px-1.5 font-sans text-xs font-medium text-secondary-foreground hover:bg-muted/70 hover:text-foreground"
-                onClick={() => setSubView(null)}
-              >
-                <ChevronLeft size={12} />
-                <span>{t('V2.SessionHistory.BackToHistory')}</span>
-              </button>
-              <span className="truncate text-sm font-semibold text-foreground">
-                {t('V2.SessionHistory.CreateWorktree')}
-              </span>
-            </div>
-            <div className="flex flex-col gap-2.5 p-4">
-              <label className="text-xs text-secondary-foreground">
-                {t('V2.SessionHistory.WorktreeHint')}
-              </label>
-              <input
-                data-slot="session-worktree-input"
-                className="h-8 w-full rounded-lg border border-border bg-muted/50 px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary"
-                placeholder={t('V2.SessionHistory.WorktreeNamePlaceholder')}
-                value={wtName}
-                autoFocus
-                onChange={(event) => setWtName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') handleCreateWorktree();
-                }}
-              />
-              <button
-                type="button"
-                data-slot="session-worktree-submit"
-                className="mt-1 h-8 w-full cursor-pointer rounded-lg border-0 bg-primary font-sans text-xs font-semibold text-primary-foreground transition-all duration-120 hover:brightness-108"
-                onClick={handleCreateWorktree}
-              >
-                {t('V2.SessionHistory.Create')}
-              </button>
-            </div>
-          </div>
         ) : (
           /* 二级推入页：重命名对话（告别失焦误退与列表高度抖动） */
           <div data-slot="session-rename-view" className="flex flex-1 flex-col animate-slide-in-right">

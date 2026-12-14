@@ -4,20 +4,34 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
-import mermaid from 'mermaid';
 import DOMPurify from 'dompurify';
 import { useThemeMode } from '../../hooks/useThemeMode';
 import { useI18n } from '../../i18n/I18nProvider';
 import { cn } from '../../lib/utils';
 import { TriangleExclamationPoint } from 'lucide-react';
 
+type MermaidApi = (typeof import('mermaid'))['default'];
+
 interface MermaidBlockProps {
     code: string;
 }
 
-// Initialize mermaid once
+// Lazy-load the heavy (~3 MB) mermaid bundle only when a diagram is actually rendered.
+let mermaidPromise: Promise<MermaidApi> | null = null;
 let mermaidInitialized = false;
 let mermaidTheme: 'dark' | 'light' | null = null;
+
+function loadMermaid(): Promise<MermaidApi> {
+    if (!mermaidPromise) {
+        mermaidPromise = import('mermaid')
+            .then((mod) => mod.default)
+            .catch((err) => {
+                mermaidPromise = null;
+                throw err;
+            });
+    }
+    return mermaidPromise;
+}
 
 /**
  * 已渲染 SVG 缓存（key = 主题 + 源码）。
@@ -48,7 +62,7 @@ function writeSvgCache(key: string, svg: string) {
     svgCache.set(key, svg);
 }
 
-function initMermaid(theme: 'dark' | 'light') {
+function initMermaid(mermaid: MermaidApi, theme: 'dark' | 'light') {
     mermaid.initialize({
         startOnLoad: false,
         theme: theme === 'dark' ? 'dark' : 'default',
@@ -98,9 +112,12 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
             }
 
             try {
+                const mermaid = await loadMermaid();
+                if (!isMounted) return;
+
                 // Re-initialize if theme changed
                 if (!mermaidInitialized || mermaidTheme !== themeMode) {
-                    initMermaid(themeMode);
+                    initMermaid(mermaid, themeMode);
                 }
 
                 const el = containerRef.current;

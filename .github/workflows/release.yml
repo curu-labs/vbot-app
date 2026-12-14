@@ -1,0 +1,107 @@
+name: Release Desktop App
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify Frontend & C2 Contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.22.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Check out the C2 contract (vbot-controld)
+        uses: actions/checkout@v4
+        with:
+          repository: curu-labs/vbot-controld
+          ref: badab444c6354080531182a4d0b0b215aa50f487 # C2 v2.0.2
+          path: _deps/vbot-controld
+          token: ${{ secrets.VBOT_CONTROLD_TOKEN || github.token }}
+          sparse-checkout: api
+      - name: Unit tests (C2 golden vectors, chat model)
+        run: pnpm test
+        env:
+          VBOT_C2_GOLDEN: ${{ github.workspace }}/_deps/vbot-controld/api/golden_vectors.json
+      - name: Unit tests (@vbot/ui question utils)
+        run: node --test packages/ui/src/utils/questionUtils.test.ts
+
+  publish-tauri:
+    name: Build Tauri (${{ matrix.platform }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-x64
+            runner: macos-latest
+            target: x86_64-apple-darwin
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - platform: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system libraries
+        if: matrix.runner == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.22.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+          key: ${{ matrix.platform }}
+
+      - name: Install frontend dependencies & build web bundle
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build and upload Tauri release artifacts
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: crates/vbot-desktop
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: VBot ${{ github.ref_name }}
+          releaseBody: "See the assets below to download and install VBot for macOS, Windows, or Linux."
+          releaseDraft: true
+          prerelease: false
+          args: --target ${{ matrix.target }} --features tauri-shell,custom-protocol -- --locked

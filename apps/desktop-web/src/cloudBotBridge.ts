@@ -1,5 +1,5 @@
 /**
- * Cloud Bot Host Bridge (`acquireVsCodeApi` implementation over WebSocket JSON-RPC 2.0)
+ * Cloud Bot Host Bridge (`HostBridgeApi` implementation over WebSocket JSON-RPC 2.0)
  *
  * Connects `@vbot/ui` to `vbot-controld` (`/ws/client`, client contract C2
  * v2.0.2 — `vbot-controld/api/`) and translates its JSON-RPC into the webview
@@ -13,6 +13,7 @@
  */
 import {
   encodeHostMessageForWire,
+  registerHostBridge,
   stampHostMessage,
   type DesktopWorkspaceState,
   type EcosystemData,
@@ -2355,16 +2356,14 @@ function formatPromptWithAttachments(
 let singletonController: CloudBotBridgeController | null = null;
 
 /**
- * Installs `globalThis.acquireVsCodeApi` before `@vbot/ui` modules evaluate.
+ * Registers the Cloud Bot `HostBridgeApi` before `@vbot/ui` modules communicate.
  */
 export function installGlobalCloudBotBridge(
   options?: CloudBotBridgeOptions,
 ): CloudBotBridgeController {
   if (!singletonController) {
     singletonController = new CloudBotBridgeController(options);
-    const api = singletonController.createHostBridgeApi();
-    (globalThis as unknown as { acquireVsCodeApi: () => HostBridgeApi }).acquireVsCodeApi = () =>
-      api;
+    registerHostBridge(singletonController.createHostBridgeApi());
   }
   return singletonController;
 }

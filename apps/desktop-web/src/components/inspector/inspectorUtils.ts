@@ -1,20 +1,11 @@
 /**
  * inspectorUtils —— 桌面端第三栏工作台（DesktopInspector）的文件树构建、扁平化虚拟滚动与终端 ANSI 清理工具。
  */
-export type InspectorTab = 'work' | 'changes' | 'files' | 'terminal';
-export type ChangesScope = 'session' | 'pending' | 'git' | 'upstream' | 'lastTurn';
+export type InspectorTab = 'work' | 'files' | 'terminal';
 
 export const TREE_VIRTUALIZE_THRESHOLD = 150;
 export const TREE_ROW_HEIGHT = 24;
 export const TREE_OVERSCAN = 20;
-
-export interface MultiBufferDiffEntry {
-  path: string;
-  status: string;
-  diff: string;
-  linesAdded: number;
-  linesRemoved: number;
-}
 
 export interface DesktopPtyApi {
   create: (

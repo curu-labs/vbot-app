@@ -1,12 +1,10 @@
-//! Native Rust implementation of VCoder Desktop Git, Worktree, Multi-Buffer Diff,
-//! File Viewer (text + inline base64 images), Line Attribution (`git blame`),
-//! and persistent `desktop-config.json` project/note state.
+//! Native Rust implementation of VBot Desktop workspace state, confined File & Image Viewer,
+//! Diff Viewer, Line Attribution (`git blame`), and persistent `desktop-config.json` project/note state.
 
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -26,17 +24,6 @@ pub struct DesktopProjectEntry {
     pub git_branch: Option<String>,
     pub is_git_repo: bool,
     pub last_opened_at: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DesktopWorktreeEntry {
-    pub path: String,
-    pub branch: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub head: Option<String>,
-    pub is_main: bool,
-    pub is_current: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,29 +49,11 @@ pub struct DesktopFileNote {
     pub created_at: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoundWorktree {
-    pub path: String,
-    pub branch: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceActionResult {
-    pub action: String,
-    pub ok: bool,
-    pub message: String,
-    pub timestamp: u64,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct PersistedDesktopData {
     #[serde(default)]
     recent_projects: Vec<DesktopProjectEntry>,
-    #[serde(default)]
-    session_worktrees: HashMap<String, BoundWorktree>,
     #[serde(default)]
     archived_thread_ids: Vec<String>,
     #[serde(default)]
@@ -93,7 +62,7 @@ struct PersistedDesktopData {
 
 pub struct DesktopStateStore {
     config_file: Option<PathBuf>,
-    inner: Mutex<(PersistedDesktopData, Option<WorkspaceActionResult>)>,
+    inner: Mutex<PersistedDesktopData>,
 }
 
 impl DesktopStateStore {
@@ -105,7 +74,7 @@ impl DesktopStateStore {
             .unwrap_or_default();
         Self {
             config_file,
-            inner: Mutex::new((loaded, None)),
+            inner: Mutex::new(loaded),
         }
     }
 
@@ -132,8 +101,8 @@ impl DesktopStateStore {
 
         let mut g = self.inner.lock().unwrap();
         // 旧配置里可能存着带 \\?\ 的同一目录，一并去重
-        g.0.recent_projects.retain(|p| p.path != path_str && p.path.strip_prefix(r"\\?\") != Some(path_str.as_str()));
-        g.0.recent_projects.insert(
+        g.recent_projects.retain(|p| p.path != path_str && p.path.strip_prefix(r"\\?\") != Some(path_str.as_str()));
+        g.recent_projects.insert(
             0,
             DesktopProjectEntry {
                 path: path_str,
@@ -143,87 +112,46 @@ impl DesktopStateStore {
                 last_opened_at: now,
             },
         );
-        if g.0.recent_projects.len() > 20 {
-            g.0.recent_projects.truncate(20);
+        if g.recent_projects.len() > 20 {
+            g.recent_projects.truncate(20);
         }
-        self.persist_locked(&g.0);
+        self.persist_locked(&g);
     }
 
     pub fn remove_recent_project(&self, target_path: &str) {
         let mut g = self.inner.lock().unwrap();
-        g.0.recent_projects.retain(|p| p.path != target_path);
-        self.persist_locked(&g.0);
-    }
-
-    pub fn attach_worktree(&self, session_id: &str, path: &str, branch: &str) {
-        if session_id.is_empty() {
-            return;
-        }
-        let mut g = self.inner.lock().unwrap();
-        g.0.session_worktrees.insert(
-            session_id.to_string(),
-            BoundWorktree {
-                path: path.to_string(),
-                branch: branch.to_string(),
-            },
-        );
-        g.1 = Some(action_res("attachWorktree", true, format!("Attached {branch}")));
-        self.persist_locked(&g.0);
-    }
-
-    pub fn detach_worktree(&self, session_id: &str) {
-        let mut g = self.inner.lock().unwrap();
-        g.0.session_worktrees.remove(session_id);
-        g.1 = Some(action_res("detachWorktree", true, "Detached worktree"));
-        self.persist_locked(&g.0);
-    }
-
-    pub fn session_worktrees_snapshot(&self) -> HashMap<String, BoundWorktree> {
-        self.inner.lock().unwrap().0.session_worktrees.clone()
+        g.recent_projects.retain(|p| p.path != target_path);
+        self.persist_locked(&g);
     }
 
     pub fn set_thread_archived(&self, session_id: &str, archived: bool) {
         let mut g = self.inner.lock().unwrap();
-        g.0.archived_thread_ids.retain(|id| id != session_id);
+        g.archived_thread_ids.retain(|id| id != session_id);
         if archived {
-            g.0.archived_thread_ids.push(session_id.to_string());
+            g.archived_thread_ids.push(session_id.to_string());
         }
-        self.persist_locked(&g.0);
+        self.persist_locked(&g);
     }
 
     pub fn add_file_note(&self, note: DesktopFileNote) {
         let mut g = self.inner.lock().unwrap();
-        g.0.file_notes.push(note);
-        self.persist_locked(&g.0);
+        g.file_notes.push(note);
+        self.persist_locked(&g);
     }
 
     pub fn remove_file_note(&self, note_id: &str) {
         let mut g = self.inner.lock().unwrap();
-        g.0.file_notes.retain(|n| n.id != note_id);
-        self.persist_locked(&g.0);
+        g.file_notes.retain(|n| n.id != note_id);
+        self.persist_locked(&g);
     }
 
     pub fn notes_for_file(&self, repo_root: &str, rel_path: &str) -> Vec<DesktopFileNote> {
         let g = self.inner.lock().unwrap();
-        g.0.file_notes
+        g.file_notes
             .iter()
             .filter(|n| n.repo_root == repo_root && n.path == rel_path)
             .cloned()
             .collect()
-    }
-
-    pub fn set_action_result(&self, action: &str, ok: bool, message: impl Into<String>) {
-        let mut g = self.inner.lock().unwrap();
-        g.1 = Some(action_res(action, ok, message));
-    }
-}
-
-fn action_res(action: &str, ok: bool, message: impl Into<String>) -> WorkspaceActionResult {
-    WorkspaceActionResult {
-        action: action.to_string(),
-        ok,
-        message: message.into(),
-        timestamp: now_ms(),
     }
 }
 
@@ -240,21 +168,6 @@ fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         None
-    }
-}
-
-fn run_git_result(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        Err(if !stderr.is_empty() { stderr } else { stdout })
     }
 }
 
@@ -295,11 +208,6 @@ pub fn collect_desktop_workspace_state(
 
     store.record_opened_workspace(root, git_branch.clone(), is_git_repo);
 
-    let worktrees = if is_git_repo {
-        parse_git_worktrees(root)
-    } else {
-        Vec::new()
-    };
     let git_changes = if is_git_repo {
         parse_git_status_changes(root)
     } else {
@@ -313,7 +221,6 @@ pub fn collect_desktop_workspace_state(
 
     let g = store.inner.lock().unwrap();
     let repo_notes: Vec<DesktopFileNote> = g
-        .0
         .file_notes
         .iter()
         .filter(|n| n.repo_root == root_str)
@@ -326,61 +233,15 @@ pub fn collect_desktop_workspace_state(
         "gitBranch": git_branch,
         "upstreamBranch": upstream_branch,
         "isGitRepo": is_git_repo,
-        "recentProjects": g.0.recent_projects,
-        "worktrees": worktrees,
+        "recentProjects": g.recent_projects,
+        "worktrees": [],
         "gitChanges": git_changes,
         "upstreamChanges": upstream_changes,
-        "archivedThreadIds": g.0.archived_thread_ids,
-        "sessionWorktrees": g.0.session_worktrees,
+        "archivedThreadIds": g.archived_thread_ids,
+        "sessionWorktrees": {},
         "fileNotes": repo_notes,
-        "lastActionResult": g.1,
+        "lastActionResult": null,
     })
-}
-
-fn parse_git_worktrees(root: &Path) -> Vec<DesktopWorktreeEntry> {
-    let Some(raw) = run_git(root, &["worktree", "list", "--porcelain"]) else {
-        return Vec::new();
-    };
-    let current_canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let mut out = Vec::new();
-    let mut cur_path = String::new();
-    let mut cur_head: Option<String> = None;
-    let mut cur_branch = String::from("detached");
-
-    let flush = |out: &mut Vec<DesktopWorktreeEntry>,
-                 p: &mut String,
-                 h: &mut Option<String>,
-                 b: &mut String| {
-        if !p.is_empty() {
-            let is_main = out.is_empty();
-            let p_canon = std::fs::canonicalize(&*p).unwrap_or_else(|_| PathBuf::from(&*p));
-            out.push(DesktopWorktreeEntry {
-                path: std::mem::take(p),
-                branch: std::mem::replace(b, "detached".into()),
-                head: h.take(),
-                is_main,
-                is_current: p_canon == current_canon,
-            });
-        }
-    };
-
-    for line in raw.lines() {
-        if line.trim().is_empty() {
-            flush(&mut out, &mut cur_path, &mut cur_head, &mut cur_branch);
-        } else if let Some(rest) = line.strip_prefix("worktree ") {
-            cur_path = rest.trim().to_string();
-        } else if let Some(rest) = line.strip_prefix("HEAD ") {
-            cur_head = Some(rest.trim().chars().take(8).collect());
-        } else if let Some(rest) = line.strip_prefix("branch ") {
-            cur_branch = rest
-                .trim()
-                .strip_prefix("refs/heads/")
-                .unwrap_or(rest.trim())
-                .to_string();
-        }
-    }
-    flush(&mut out, &mut cur_path, &mut cur_head, &mut cur_branch);
-    out
 }
 
 fn parse_git_status_changes(root: &Path) -> Vec<DesktopGitChangeEntry> {
@@ -647,48 +508,6 @@ pub fn read_diff_for_viewer(
     })
 }
 
-pub fn collect_multi_buffer_diffs(
-    guard: &WorkspaceGuard,
-    baseline: &str,
-    filter_paths: Option<&[String]>,
-) -> Value {
-    let root = guard.root();
-    let entries = if baseline == "upstream" {
-        run_git(root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-            .map(|u| parse_git_diff_name_status(root, u.trim()))
-            .unwrap_or_default()
-    } else {
-        parse_git_status_changes(root)
-    };
-
-    let mut files = Vec::new();
-    for entry in entries {
-        if let Some(allowed) = filter_paths {
-            if !allowed.is_empty() && !allowed.iter().any(|p| p == &entry.path) {
-                continue;
-            }
-        }
-        let diff = compute_git_file_diff(root, &entry.path, baseline);
-        if diff.trim().is_empty() {
-            continue;
-        }
-        let (added, removed) = count_diff_lines(&diff);
-        files.push(json!({
-            "path": entry.path,
-            "diff": diff,
-            "diffSource": "git",
-            "status": entry.status,
-            "linesAdded": added,
-            "linesRemoved": removed,
-        }));
-    }
-
-    json!({
-        "baseline": baseline,
-        "files": files,
-    })
-}
-
 fn compute_git_file_diff(root: &Path, rel_path: &str, baseline: &str) -> String {
     if baseline == "upstream" {
         if let Some(up) = run_git(root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]) {
@@ -718,22 +537,6 @@ fn compute_git_file_diff(root: &Path, rel_path: &str, baseline: &str) -> String 
         return out;
     }
     String::new()
-}
-
-fn count_diff_lines(diff: &str) -> (usize, usize) {
-    let mut added = 0usize;
-    let mut removed = 0usize;
-    for l in diff.lines() {
-        if l.starts_with("+++") || l.starts_with("---") {
-            continue;
-        }
-        if l.starts_with('+') {
-            added += 1;
-        } else if l.starts_with('-') {
-            removed += 1;
-        }
-    }
-    (added, removed)
 }
 
 pub fn collect_file_attribution(guard: &WorkspaceGuard, req_path: &str) -> Value {
@@ -780,135 +583,6 @@ pub fn collect_file_attribution(guard: &WorkspaceGuard, req_path: &str) -> Value
         "path": rel_path,
         "attributions": attrs,
     })
-}
-
-pub fn commit_workspace_changes(
-    guard: &WorkspaceGuard,
-    store: &DesktopStateStore,
-    message: &str,
-    custom_cwd: Option<&str>,
-) -> Result<(), String> {
-    let msg = message.trim();
-    if msg.is_empty() {
-        return Err("commit message cannot be empty".into());
-    }
-    let dir = match custom_cwd.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => {
-            let resolved = guard
-                .resolve_confined(raw, false)
-                .map_err(|e| format!("invalid commit cwd: {e}"))?;
-            if !resolved.is_dir() {
-                return Err("commit cwd is not an existing directory".into());
-            }
-            resolved
-        }
-        None => guard.root().to_path_buf(),
-    };
-
-    if let Err(e) = run_git_result(&dir, &["add", "-A"]) {
-        store.set_action_result("commit", false, &e);
-        return Err(e);
-    }
-    match run_git_result(&dir, &["commit", "-m", msg]) {
-        Ok(out) => {
-            store.set_action_result("commit", true, out);
-            Ok(())
-        }
-        Err(e) => {
-            store.set_action_result("commit", false, &e);
-            Err(e)
-        }
-    }
-}
-
-pub fn create_worktree_branch(
-    guard: &WorkspaceGuard,
-    store: &DesktopStateStore,
-    raw_name: Option<&str>,
-) -> Result<(String, String), String> {
-    let base = raw_name
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("session");
-    let slug: String = base
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
-        .collect();
-    let wt_dir = guard.root().join(".vcoder/worktrees").join(&slug);
-    if let Some(parent) = wt_dir.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let branch = format!("vcoder/{slug}");
-    if !wt_dir.exists() {
-        let wt_str = wt_dir.display().to_string();
-        run_git_result(guard.root(), &["worktree", "add", "-b", &branch, &wt_str, "HEAD"])?;
-    }
-    let final_path = display_path(&std::fs::canonicalize(&wt_dir).unwrap_or(wt_dir));
-    store.set_action_result("attachWorktree", true, format!("Created worktree {branch}"));
-    Ok((final_path, branch))
-}
-
-pub fn cleanup_worktree(
-    guard: &WorkspaceGuard,
-    store: &DesktopStateStore,
-    wt_path: &str,
-    force: bool,
-) -> Result<(), String> {
-    let resolved = guard
-        .resolve_confined(wt_path, false)
-        .map_err(|e| {
-            let msg = format!("worktree path escapes workspace: {e}");
-            store.set_action_result("cleanupWorktree", false, &msg);
-            msg
-        })?;
-    let worktrees_root = guard.root().join(".vcoder/worktrees");
-    if !resolved.starts_with(&worktrees_root) || resolved == worktrees_root {
-        let msg = "worktree cleanup target must reside under .vcoder/worktrees".to_string();
-        store.set_action_result("cleanupWorktree", false, &msg);
-        return Err(msg);
-    }
-    let resolved_str = resolved.display().to_string();
-    let mut args = vec!["worktree", "remove"];
-    if force {
-        args.push("--force");
-    }
-    args.push("--");
-    args.push(&resolved_str);
-    match run_git_result(guard.root(), &args) {
-        Ok(_) => {
-            store.set_action_result("cleanupWorktree", true, format!("Removed worktree {resolved_str}"));
-            Ok(())
-        }
-        Err(e) => {
-            store.set_action_result("cleanupWorktree", false, &e);
-            Err(e)
-        }
-    }
-}
-
-pub fn sync_worktree_to_main(
-    guard: &WorkspaceGuard,
-    store: &DesktopStateStore,
-    branch: Option<&str>,
-) -> Result<(), String> {
-    let Some(b) = branch.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Err("missing worktree branch".into());
-    };
-    if b.starts_with('-') || b.contains("..") || b.chars().any(char::is_whitespace) {
-        let msg = format!("invalid worktree branch {b:?}");
-        store.set_action_result("syncWorktree", false, &msg);
-        return Err(msg);
-    }
-    match run_git_result(guard.root(), &["merge", "--no-edit", "--", b]) {
-        Ok(msg) => {
-            store.set_action_result("syncWorktree", true, msg);
-            Ok(())
-        }
-        Err(e) => {
-            store.set_action_result("syncWorktree", false, &e);
-            Err(e)
-        }
-    }
 }
 
 pub fn open_path_in_os(

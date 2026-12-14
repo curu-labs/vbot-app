@@ -111,10 +111,7 @@ function App() {
 
   useEffect(() => {
     if (!viewer) return;
-    setInspectorTab((prev) => {
-      if (prev === 'changes' || prev === 'files') return prev;
-      return viewer.mode === 'diff' ? 'changes' : 'files';
-    });
+    setInspectorTab((prev) => (prev === 'files' ? prev : 'files'));
   }, [viewer]);
 
   const toggleInspectorTab = useCallback((tab: InspectorTab) => {
@@ -136,9 +133,6 @@ function App() {
         case 'toggleSidebar':
           toggleSidebar();
           break;
-        case 'openChanges':
-          setInspectorTab('changes');
-          break;
         case 'openFiles':
           setInspectorTab('files');
           break;
@@ -157,10 +151,6 @@ function App() {
         case 'openIntegrations':
           setAppsOpen(true);
           break;
-        case 'newWorktree':
-          expandSidebar();
-          setTimeout(() => window.dispatchEvent(new CustomEvent('vcoder:openWorktreeCreator')), 20);
-          break;
         case 'commandPalette':
           setCommandPaletteOpen((prev) => !prev);
           break;
@@ -172,7 +162,7 @@ function App() {
           break;
       }
     },
-    [expandSidebar, resetSidebar, toggleSidebar],
+    [resetSidebar, toggleSidebar],
   );
 
   useEffect(() => {
@@ -203,10 +193,7 @@ function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if ((e.target as HTMLElement | null)?.closest('[role="dialog"], [role="alertdialog"]')) return;
-      if (e.altKey && e.shiftKey && e.code === 'KeyD') {
-        e.preventDefault();
-        toggleInspectorTab('changes');
-      } else if (e.altKey && e.shiftKey && e.code === 'KeyF') {
+      if (e.altKey && e.shiftKey && e.code === 'KeyF') {
         e.preventDefault();
         toggleInspectorTab('files');
       } else if (e.altKey && e.shiftKey && e.code === 'KeyI') {
