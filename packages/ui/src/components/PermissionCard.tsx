@@ -303,16 +303,15 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
   const intent = useStore((s) => (
     approval.type === 'bash' ? findShellIntent(s.messages, approval.toolCallId) : ''
   ));
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const host = useUIHost();
   const rawRoot = desktopWorkspaceState?.workspaceRoot || host.workspaceRoot;
   const options = optionsFor(approval, t);
   const cardRef = useRef<HTMLDivElement>(null);
 
   const answer = (act: Option['act']) => {
-    // “始终允许”：MCP 由宿主按 mcpCall 落库；其余由服务端按规则键记住（allow_session）
     const options = act === 'always'
-      ? approval.mcpCall ? { alwaysAllowTool: true } : { remember: 'session' as const }
+      ? approval.mcpCall ? { alwaysAllowTool: true } : host.residentSession ? { trustAlways: true } : { remember: 'session' as const }
       : undefined;
     confirmTool(approval.toolCallId, act !== 'no', options, approval.sessionId);
   };
@@ -320,10 +319,11 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
   useEffect(() => {
     // Plan / 问题卡有各自的键盘语义，通用处理器不能同时生效，否则
     // Enter 会在富卡上误触发 approve。
-    if (approval.type === 'plan' || approval.type === 'user_question') return;
+    if (approval.type === 'plan' || approval.type === 'user_question' || approval.response?.submitting) return;
     const onKey = (e: KeyboardEvent) => {
       if (
         e.defaultPrevented
+        || document.querySelector('[role="dialog"], [role="alertdialog"], [data-slot="popover-content"]')
         || e.isComposing
         || e.keyCode === 229
         || e.ctrlKey
@@ -399,6 +399,7 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
     <div
       ref={cardRef}
       data-slot="permission-card"
+      aria-busy={approval.response?.submitting}
       className="mx-3 mb-3 overflow-hidden rounded-3xl border border-border bg-secondary shadow-card animate-rise-in data-[flash]:animate-vc-flash motion-reduce:animate-none"
     >
       {/* 头部带：与 composer-workspace 同高同点阵；右侧为弱化元信息 */}
@@ -416,7 +417,9 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
           {appConnect
             ? t('V2.PermCard.TitleAppConnect')
             : isGrant ? t('V2.PermCard.TitleAppGrant')
-            : isOutbound ? t('V2.PermCard.TitleOutbound') : TITLE_KEY[approval.type] ? t(TITLE_KEY[approval.type]) : approval.toolName}
+            : isOutbound ? t('V2.PermCard.TitleOutbound')
+            : host.residentSession && approval.type === 'dangerous' && !isDanger ? (language === 'zh-CN' ? '操作审批' : 'Approval required')
+            : TITLE_KEY[approval.type] ? t(TITLE_KEY[approval.type]) : approval.toolName}
         </span>
         {appConnect ? (
           <span
@@ -520,6 +523,14 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
         {appConnect && <AppConnectPanel app={appConnect} t={t} />}
 
         <div data-slot="perm-body">
+          {approval.response?.error && (
+            <div role="alert" className="mx-1 mb-2 rounded-lg bg-warning-subtle px-2.5 py-2 text-xs text-warning-subtle-foreground">
+              {approval.response.error}
+            </div>
+          )}
+          {approval.response?.submitting && (
+            <div role="status" className="px-1 text-xs text-muted-foreground">{t('V2.PermCard.Submitting')}</div>
+          )}
           {/* 拒绝在左、批准在右；DOM 顺序仍是“仅这一次”优先，Tab 先落在它上面 */}
           <div data-slot="perm-actions" className="flex flex-row-reverse flex-wrap gap-1.5 px-1 pt-1">
             {options.map((o, i) => (
@@ -529,6 +540,7 @@ export function PermissionCard({ approval }: { approval: PendingApproval }) {
                 size="sm"
                 data-slot="perm-opt"
                 data-act={o.act}
+                disabled={approval.response?.submitting}
                 variant={i === 0 && o.act !== 'no' ? 'default' : 'outline'}
                 onClick={() => answer(o.act)}
               >

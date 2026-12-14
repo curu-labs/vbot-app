@@ -111,7 +111,7 @@ interface SlashListProps {
 }
 
 function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChange, onUserSelect }: SlashListProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const { hostType, version, residentSession } = useUIHost();
   const {
     thinkingEnabled,
@@ -159,6 +159,29 @@ function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChang
     ?? 'Default';
 
   const entries = useMemo((): { group: string; items: SlashEntry[] }[] => {
+    if (residentSession) {
+      const zh = language === 'zh-CN';
+      return [
+        {
+          group: zh ? '当前同事' : 'Teammate',
+          items: [
+            { kind: 'action', id: 'attach', cmd: '__attach_file', label: t('V2Slash.AttachFile') },
+            { kind: 'action', id: 'work', cmd: 'openWork', label: zh ? '工作记录' : 'Activity' },
+            { kind: 'action', id: 'files', cmd: 'openFiles', label: zh ? '云端文件' : 'Cloud files' },
+            { kind: 'action', id: 'routines', cmd: 'openRoutines', label: zh ? '巡检与定时任务' : 'Routines and schedules' },
+            { kind: 'action', id: 'skills', cmd: 'openSkills', label: zh ? '应用、技能与记忆' : 'Apps, skills and memory' },
+          ],
+        },
+        {
+          group: zh ? '我的团队' : 'My team',
+          items: [
+            { kind: 'action', id: 'inbox', cmd: 'openPendingInbox', label: zh ? '待我处理' : 'Pending inbox' },
+            { kind: 'action', id: 'deliverables', cmd: 'openDeliverables', label: zh ? '交付物' : 'Deliverables' },
+            { kind: 'action', id: 'apps', cmd: 'openIntegrations', label: zh ? '连接应用' : 'Connect apps' },
+          ],
+        },
+      ];
+    }
     // 内置命令元数据来自 packages/shared 的单一注册表（菜单与宿主拦截共用），
     // 按 UIHostContext 的 hostType 过滤（desktop 不显示 vscode-only 命令）。
     const visibleBuiltins = hostType === 'desktop'
@@ -235,7 +258,7 @@ function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChang
         ],
       },
     ];
-  }, [t, hostType, residentSession, slashCommands, skillItems, modelLabel, effort]);
+  }, [t, language, hostType, residentSession, slashCommands, skillItems, modelLabel, effort]);
 
   // 过滤：command 项匹配命令名 / 详情，action 项匹配 id / 本地化 label / hint。
   // action 必须带上 id（如 help），否则 zh-CN 下输入 /help 零匹配。
@@ -508,7 +531,7 @@ function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChang
           </div>
         )}
       </div>
-      <div
+      {!residentSession && <div
         id="slash-foot"
         data-slot="slash-foot"
         className="flex items-center border-t border-border px-3.5 py-1.5 text-xs text-muted-foreground"
@@ -521,7 +544,7 @@ function SlashList({ searchQuery, showFilter, onSelect, onClose, onHasItemsChang
           {t('V2Slash.ReportAProblem')}
         </span>
         {version && <span data-slot="slash-foot-version" className="ml-auto font-mono text-xs">v{version}</span>}
-      </div>
+      </div>}
     </>
   );
 }

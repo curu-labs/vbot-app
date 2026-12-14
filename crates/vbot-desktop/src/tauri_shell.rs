@@ -54,6 +54,8 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             let popup_app = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("VBot")
+                // Let the HTML composer receive file drops, including on WebView2.
+                .disable_drag_drop_handler()
                 .inner_size(1360.0, 860.0)
                 .min_inner_size(900.0, 600.0)
                 .on_navigation(move |target| {

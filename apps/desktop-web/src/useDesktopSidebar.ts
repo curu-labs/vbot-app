@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { loadPersistedState, savePersistedState } from '@vbot/ui/utils/persist';
 
-const COMPACT_SIDEBAR_QUERY = '(max-width: 1024px)';
+const COMPACT_SIDEBAR_QUERY = '(width < 806px)';
 
-/** Narrow windows temporarily use the rail without changing the saved desktop layout. */
+/** Narrow windows temporarily use an overlay without changing the saved desktop layout. */
 export function useDesktopSidebar() {
   const [preferredCollapsed, setPreferredCollapsed] = useState(
     () => loadPersistedState().sidebarCollapsed ?? false,
@@ -40,5 +40,7 @@ export function useDesktopSidebar() {
     setCompactExpanded(false);
   }, []);
 
-  return { collapsed: compact ? !compactExpanded : preferredCollapsed, toggle, expand, reset };
+  const dismissCompact = useCallback(() => setCompactExpanded(false), []);
+
+  return { compact, dismissCompact, collapsed: compact ? !compactExpanded : preferredCollapsed, toggle, expand, reset };
 }

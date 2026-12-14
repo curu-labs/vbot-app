@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ExternalLink, Eye, Hand, Monitor, X } from 'lucide-react';
+import { CheckCircle2, Eye, Hand, Monitor, X } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
 import { Button } from '@vbot/ui/components/button';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -32,6 +33,9 @@ export function DesktopTakeoverModal({
   onClose,
   onReleased,
 }: DesktopTakeoverModalProps) {
+  const botId = bot?.bot_id;
+  const autoAcquired = useRef<string | null>(null);
+  const version = useRef(0);
   const connIdRef = useRef<string>(`desk_${Math.random().toString(36).slice(2, 10)}`);
   const lastTouchRef = useRef<number>(0);
   const [lease, setLease] = useState<TakeoverLeaseInfo | null>(null);
@@ -44,54 +48,68 @@ export function DesktopTakeoverModal({
   const [editingVnc, setEditingVnc] = useState(false);
   const [releaseNote, setReleaseNote] = useState('');
 
-  const isController = Boolean(lease?.active && lease.conn_id === connIdRef.current);
+  useEffect(() => {
+    if (!open) autoAcquired.current = null;
+    setLease(null);
+    setErrMsg(null);
+    setReleaseNote('');
+    setEditingVnc(false);
+    return () => { version.current++; };
+  }, [open, botId]);
+
+  const isController = Boolean(lease?.active && lease.bot_id === botId && lease.conn_id === connIdRef.current);
   // This window took the latest lease: it can hand back even after the lease
   // lapsed while idle (C2 takeover.release).
-  const canHandBack = Boolean(lease && lease.conn_id === connIdRef.current);
+  const canHandBack = Boolean(lease && lease.bot_id === botId && lease.conn_id === connIdRef.current);
   const lapsed = canHandBack && !isController;
 
   const fetchStatus = useCallback(async () => {
-    if (!bot) return;
+    if (!botId) return;
+    const request = version.current;
     try {
       const res = await controller.callCloudRpc<TakeoverLeaseInfo>('takeover.status', {
-        bot_id: bot.bot_id,
+        bot_id: botId,
       });
-      setLease(res);
+      if (request === version.current) setLease(res);
     } catch {
       // ignore transient poll error
     }
-  }, [bot, controller]);
+  }, [botId, controller]);
 
   const acquireControl = useCallback(async () => {
-    if (!bot) return;
+    if (!botId) return;
+    const request = version.current;
     setBusy(true);
     setErrMsg(null);
     try {
       const res = await controller.callCloudRpc<TakeoverLeaseInfo>('takeover.acquire', {
-        bot_id: bot.bot_id,
+        bot_id: botId,
         conn_id: connIdRef.current,
         target_url: initialTargetUrl ?? '',
       });
+      if (request !== version.current) return;
       setLease(res);
       lastTouchRef.current = Date.now();
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      if (request === version.current) setErrMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, [bot, controller, initialTargetUrl]);
+  }, [botId, controller, initialTargetUrl]);
 
   const releaseControl = useCallback(
-    async (closeAfter = false) => {
-      if (!bot) return;
+    async () => {
+      if (!botId || !canHandBack) return;
+      const request = version.current;
       setBusy(true);
       setErrMsg(null);
       try {
         const res = await controller.callCloudRpc<{ released: boolean; resolved_action_ids: string[] }>('takeover.release', {
-          bot_id: bot.bot_id,
+          bot_id: botId,
           conn_id: connIdRef.current,
           ...(releaseNote.trim() ? { note: releaseNote.trim() } : {}),
         });
+        if (request !== version.current) return;
         if (!res?.released) {
           // Another window took the desktop since: nothing was handed back.
           setErrMsg('交还没有生效：这个窗口已不再持有接管（可能已在其他窗口接管）。请重新接管后再交还。');
@@ -100,28 +118,31 @@ export function DesktopTakeoverModal({
         }
         setReleaseNote('');
         setLease({
-          bot_id: bot.bot_id,
+          bot_id: botId,
           conn_id: '',
           active: false,
           taken_at_ms: 0,
           last_touch_ms: 0,
         });
         onReleased?.();
-        if (closeAfter) onClose();
+        onClose();
       } catch (e) {
-        setErrMsg(e instanceof Error ? e.message : String(e));
+        if (request === version.current) setErrMsg(e instanceof Error ? e.message : String(e));
       } finally {
         setBusy(false);
       }
     },
-    [bot, controller, fetchStatus, onClose, onReleased, releaseNote],
+    [botId, canHandBack, controller, fetchStatus, onClose, onReleased, releaseNote],
   );
 
   useEffect(() => {
-    if (!open || !bot) return;
-    void fetchStatus();
-    if (autoAcquire) {
+    if (!open || !botId) return;
+    // A roster refresh replaces the bot object. Never take the lease a second time.
+    if (autoAcquire && autoAcquired.current !== botId) {
+      autoAcquired.current = botId;
       void acquireControl();
+    } else {
+      void fetchStatus();
     }
     const timer = setInterval(() => {
       void fetchStatus();
@@ -129,22 +150,22 @@ export function DesktopTakeoverModal({
     // desktop_taken / desktop_released / takeover_resolved change the lease at once.
     const off = controller.onSessionEvent((evt) => {
       if (evt.kind !== 'desktop_taken' && evt.kind !== 'desktop_released' && evt.kind !== 'takeover_resolved') return;
-      if (evt.payload?.bot_id === bot.bot_id) void fetchStatus();
+      if (evt.payload?.bot_id === botId) void fetchStatus();
     });
     return () => {
       clearInterval(timer);
       off();
     };
-  }, [open, bot, autoAcquire, acquireControl, controller, fetchStatus]);
+  }, [open, botId, autoAcquire, acquireControl, controller, fetchStatus]);
 
   const handleUserInteraction = useCallback(() => {
-    if (!isController || !bot) return;
+    if (!isController || !botId) return;
     const now = Date.now();
     if (now - lastTouchRef.current < 15_000) return;
     lastTouchRef.current = now;
     void controller
       .callCloudRpc<{ ok: boolean; lease_until_ms: number }>('takeover.touch', {
-        bot_id: bot.bot_id,
+        bot_id: botId,
         conn_id: connIdRef.current,
       })
       .then((res) => {
@@ -154,26 +175,23 @@ export function DesktopTakeoverModal({
         void fetchStatus();
       })
       .catch(() => undefined);
-  }, [bot, controller, fetchStatus, isController]);
+  }, [botId, controller, fetchStatus, isController]);
 
   if (!open || !bot) return null;
 
   const targetPage = initialTargetUrl || lease?.target_url || '';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-    >
-      <div
-        className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-pop"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[84vh] flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-pop sm:max-w-[min(1024px,94vw)]"
         onMouseMove={handleUserInteraction}
         onKeyDown={handleUserInteraction}
       >
-        {/* Top Control Banner (`0007` §2.1 - §2.3) */}
         <div
           className={cn(
-            'flex items-center justify-between border-b px-5 py-3 transition-colors',
+            'flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 transition-colors',
             isController
               ? 'border-emerald-500/30 bg-emerald-500/12'
               : 'border-border bg-muted/40',
@@ -184,8 +202,8 @@ export function DesktopTakeoverModal({
               className={cn('size-4', isController ? 'text-emerald-500' : 'text-muted-foreground')}
             />
             <div>
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <span>{bot.name} 的持久云电脑桌面</span>
+              <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                <DialogTitle className="text-sm">{bot.name} 的云电脑</DialogTitle>
                 <span
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium',
@@ -196,32 +214,32 @@ export function DesktopTakeoverModal({
                 >
                   {isController ? (
                     <>
-                      <Hand className="size-3" /> 你正在亲自操作（AI 屏幕指令已暂停避让）
+                      <Hand className="size-3" /> 正在接管
                     </>
                   ) : lapsed ? (
                     <>
-                      <Hand className="size-3" /> 接管因闲置已暂停，可交还或重新接管
+                      <Hand className="size-3" /> 接管已暂停
                     </>
                   ) : (
                     <>
-                      <Eye className="size-3" /> 观看中（只读模式）
+                      <Eye className="size-3" /> 只读
                     </>
                   )}
                 </span>
               </div>
               <div className="text-2xs text-muted-foreground">
-                接管期间仅暂停该同事的浏览器屏幕指令（browser_*），终端与记忆整理不受影响；3 分钟无操作会暂停接管（不算交还），点「交还」后同事才会继续。
+                关闭窗口会保留待办。确认交还后，{bot.name} 的所有接管待办将一并完成。
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setEditingVnc((v) => !v)}
               className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             >
-              noVNC 地址
+              桌面连接设置
             </button>
 
             {canHandBack && (
@@ -245,10 +263,10 @@ export function DesktopTakeoverModal({
                 size="sm"
                 variant="default"
                 disabled={busy}
-                onClick={() => void releaseControl(true)}
+                onClick={() => void releaseControl()}
               >
                 <CheckCircle2 className="mr-1 size-3.5" />
-                已完成并交还给 {bot.name}
+                已完成并交还
               </Button>
             ) : (
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => void acquireControl()}>
@@ -259,15 +277,10 @@ export function DesktopTakeoverModal({
 
             <button
               type="button"
-              onClick={() => {
-                if (isController) {
-                  void releaseControl(true);
-                } else {
-                  onClose();
-                }
-              }}
+              onClick={onClose}
+              title="仅关闭窗口，保留待办"
               className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label="关闭云电脑桌面"
+              aria-label="关闭云电脑桌面，保留待办"
             >
               <X className="size-4" />
             </button>
@@ -321,31 +334,22 @@ export function DesktopTakeoverModal({
             <div className="max-w-lg space-y-4 p-8 text-center">
               <Monitor className="mx-auto size-10 text-zinc-400" />
               <h3 className="m-0 text-base font-semibold text-white">
-                {isController ? '已进入人工接管保护态' : '持久云电脑远程桌面视图'}
+                尚未连接到云电脑画面
               </h3>
               <p className="m-0 text-xs leading-relaxed text-zinc-400">
-                在容器化云电脑镜像（<code>deploy/machine.Dockerfile</code>）中，<code>Xvnc :10</code> 与{' '}
-                <code>noVNC</code> 提供完整图形浏览器画面；在本地轻量 Runner 模式下，可直接在本机浏览器完成目标站点登录或验证，然后点击右上角「已完成并交还」让{' '}
-                {bot.name} 自动恢复执行。
+                请在「桌面连接设置」中填写云电脑的 noVNC 地址，在云电脑内完成登录或验证。也可以关闭窗口，稍后从待办继续。
               </p>
+              <Button size="sm" variant="secondary" onClick={() => setEditingVnc(true)}>设置桌面连接</Button>
               {targetPage && (
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-xs">
-                  <div className="mb-1 text-zinc-400">待处理目标页面：</div>
-                  <a
-                    href={targetPage}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-mono text-primary hover:underline"
-                  >
-                    <span>{targetPage}</span>
-                    <ExternalLink className="size-3" />
-                  </a>
+                  <div className="mb-1 text-zinc-400">云电脑中的目标页面</div>
+                  <div className="break-all font-mono">{targetPage}</div>
                 </div>
               )}
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

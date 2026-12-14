@@ -36,15 +36,24 @@ const LOAD_EARLIER_THRESHOLD_PX = 80;
 const EMPTY_TOOLS: ToolCall[] = [];
 
 
+interface MessageStreamProps {
+  messages: ChatMessage[];
+  subagentRuns: AgentRunInfo[];
+  childToolCalls: Map<string, ToolCall[]>;
+  jumpTo?: { messageId: string };
+  onJumped?: () => void;
+  /** Optional host chrome around a message, inside its existing scroll anchor. */
+  renderRow?: (message: ChatMessage, previous: ChatMessage | undefined, body: React.ReactNode) => React.ReactNode;
+}
+
 export function MessageStreamInner({
   messages,
   subagentRuns,
   childToolCalls: childToolCallsProp,
-}: {
-  messages: ChatMessage[];
-  subagentRuns: AgentRunInfo[];
-  childToolCalls: Map<string, ToolCall[]>;
-}) {
+  renderRow,
+  jumpTo,
+  onJumped,
+}: MessageStreamProps) {
   // 按字段精确订阅：整 store 订阅会让 Composer 按键也重渲染整条消息流
   const currentSessionId = useStore((s) => s.currentSessionId);
   const isLoading = useStore((s) => s.isLoading);
@@ -102,6 +111,19 @@ export function MessageStreamInner({
     scrollToEnd({ behavior: 'auto' });
   }, [currentSessionId, scrollToEnd]);
 
+  // Measure the real row heights for a search jump. The usual off-screen
+  // estimates shrink during a session switch, otherwise moving the target.
+  const jumping = !!jumpTo && messages.some(m => m.id === jumpTo.messageId);
+  const measured = jumping ? '[content-visibility:visible]' : undefined;
+  useLayoutEffect(() => {
+    if (!jumpTo || !jumping) return;
+    const frame = requestAnimationFrame(() => {
+      scrollToMessage(jumpTo.messageId, { align: 'start', behavior: 'auto' });
+      onJumped?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [jumpTo, jumping, scrollToMessage, onJumped]);
+
   const navTurns = useMemo(() => {
     const out: TurnNavEntry[] = [];
     for (const m of messages) {
@@ -150,31 +172,30 @@ export function MessageStreamInner({
             aria-atomic="false"
             aria-busy={isLoading}
           >
-            {messages.map((m) => {
-              if (m.role === 'user') {
-                return (
-                  <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor>
-                    <UserMessage msg={m} sessionId={currentSessionId ?? ''} />
-                  </MessageScrollerItem>
-                );
-              }
+            {messages.map((m, index) => {
               if (m.role === 'system') {
                 // 压缩摘要是给模型看的上下文，界面只显示一行标记，不展示摘要正文。
                 const text = m.systemEvent?.type === 'context_compacted' ? t('Common.ContextCompacted') : m.content;
                 return (
-                  <MessageScrollerItem key={m.id} messageId={m.id}>
+                  <MessageScrollerItem key={m.id} messageId={m.id} className={measured}>
                     <ResultLine text={text} />
                   </MessageScrollerItem>
                 );
               }
+              const body = m.role === 'user' ? (
+                <UserMessage msg={m} sessionId={currentSessionId ?? ''} renderOwnAttachments={!renderRow} />
+              ) : (
+                <AssistantMessage
+                  msg={m}
+                  plain={!!renderRow}
+                  agentRunByToolId={agentRunByToolId}
+                  childToolCalls={childToolCalls}
+                  regenerateUserMessage={m.id === regenerationTarget?.assistantMessageId ? regenerationTarget.userMessage : undefined}
+                />
+              );
               return (
-                <MessageScrollerItem key={m.id} messageId={m.id}>
-                  <AssistantMessage
-                    msg={m}
-                    agentRunByToolId={agentRunByToolId}
-                    childToolCalls={childToolCalls}
-                    regenerateUserMessage={m.id === regenerationTarget?.assistantMessageId ? regenerationTarget.userMessage : undefined}
-                  />
+                <MessageScrollerItem key={m.id} messageId={m.id} className={measured} scrollAnchor={m.role === 'user'}>
+                  {renderRow ? renderRow(m, messages[index - 1], body) : body}
                 </MessageScrollerItem>
               );
             })}
@@ -198,22 +219,18 @@ export function MessageStreamInner({
           onSelect={selectTurn}
         />
       </MessageScroller>
-      <div data-slot="turn-nav-wrapper">
+      {navTurns.length > 1 && <div data-slot="turn-nav-wrapper">
         <TurnNav
           turns={navTurns}
           currentMessageId={currentAnchorId}
           onSelectMessage={selectTurn}
         />
-      </div>
+      </div>}
     </div>
   );
 }
 
-export function MessageStream(props: {
-  messages: ChatMessage[];
-  subagentRuns: AgentRunInfo[];
-  childToolCalls: Map<string, ToolCall[]>;
-}) {
+export function MessageStream(props: MessageStreamProps) {
   return (
     <MessageScrollerProvider autoScroll>
       <MessageStreamInner {...props} />

@@ -253,6 +253,12 @@ export const createMessagesSlice: SliceCreator<MessagesSlice> = (set, get) => ({
         const confirmationId = approval?.confirmationId;
         const generation = approval?.generation;
         const targetSessionId = sessionId ?? approval?.sessionId;
+        if (approval?.response) {
+            if (!approval.response.submitting) {
+                postMessage({ type: 'confirmTool', toolCallId, confirmed, options, sessionId: targetSessionId, confirmationId, generation });
+            }
+            return;
+        }
         set((state) =>
             mutateMessages(state, targetSessionId, (messages) => {
                 for (let i = 0; i < messages.length; i++) {
@@ -303,6 +309,12 @@ export const createMessagesSlice: SliceCreator<MessagesSlice> = (set, get) => ({
         const targetSessionId = sessionId ?? approval?.sessionId ?? approvalSessionId;
         const generation = approval?.generation;
         const confirmationId = approval?.confirmationId;
+        if (approval?.response) {
+            if (!approval.response.submitting) {
+                postMessage({ type: 'answerQuestion', toolCallId, answer, sessionId: targetSessionId, confirmationId, generation });
+            }
+            return;
+        }
         // 工具应答不是新的用户输入；仅更新工具状态并回传宿主，不追加普通用户消息。
         set((state) =>
             mutateMessages(state, targetSessionId, (messages) => {
@@ -347,7 +359,7 @@ export const createMessagesSlice: SliceCreator<MessagesSlice> = (set, get) => ({
             const idx = state.pendingApprovals.findIndex((a) =>
                 a.toolCallId === approval.toolCallId && a.sessionId === approval.sessionId);
             if (idx !== -1) {
-                if (state.pendingApprovals[idx].confirmationId === approval.confirmationId) return {};
+                if (state.pendingApprovals[idx].confirmationId === approval.confirmationId && !approval.response) return {};
                 const next = [...state.pendingApprovals];
                 next[idx] = approval;
                 return { pendingApprovals: next };

@@ -7,7 +7,7 @@
  *   ← [☑ 任务类型][☐ 技术栈][✓ 提交] →
  *   问题文本
  *   1. 选项…  n+1. 其他（展开自定义输入）
- *   提示行：数字键选择 · Tab/←→ 切换 · Esc 跳过
+ *   提示行：数字键选择 · Tab/←→ 切换 · Esc 仅可跳过选答题组
  * 只有一道题（多选除外）时隐藏提交页与箭头，选中 / 填好即提交（CLI 的 hideSubmitTab 行为）。
  *
  * 题型取自题目显式的 inputType（C2 QuestionSpec.input_type），不再按题干猜测。
@@ -87,19 +87,21 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
     return result;
   }, [questions, valueFor]);
 
-  // 有必答题时只要求必答题已答；否则沿用「全部作答」。
+  // 可选问题允许留空，跳过整组仅适用于没有必答题的情况。
+  const submitting = !!approval.response?.submitting;
   const hasRequired = questions.some((q) => q.required);
-  const allAnswered = questions.length > 0 && questions.every((q, i) => (hasRequired && !q.required) || valueFor(i).length > 0);
+  const allAnswered = Object.keys(answers).length > 0 && questions.every((q) => !q.required || !!answers[q.key]);
 
   const submit = useCallback((override?: Record<string, string>) => {
     const payload = override ?? answers;
-    if (Object.keys(payload).length === 0) return;
+    if (submitting || !Object.keys(payload).length || questions.some((q) => q.required && !payload[q.key])) return;
     answerQuestion(approval.toolCallId, JSON.stringify(payload), approval.sessionId);
-  }, [answerQuestion, answers, approval.toolCallId, approval.sessionId]);
+  }, [answerQuestion, answers, approval.toolCallId, approval.sessionId, questions, submitting]);
 
   const skip = useCallback(() => {
+    if (hasRequired || submitting) return;
     answerQuestion(approval.toolCallId, '', approval.sessionId);
-  }, [answerQuestion, approval.toolCallId, approval.sessionId]);
+  }, [answerQuestion, approval.toolCallId, approval.sessionId, hasRequired, submitting]);
 
   const advance = useCallback(() => {
     setIndex((prev) => Math.min(prev + 1, maxIndex));
@@ -148,7 +150,9 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (submitting || e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (e.target instanceof Element && e.target.closest('button, a, select') && e.key !== 'Escape') return;
       const typing = isTypingTarget(e.target);
       // 日期弹层打开时，Esc / Enter / 方向键归日历自己（Esc 只关弹层），卡片不抢。
       if (document.querySelector('[data-slot="popover-content"]')) return;
@@ -161,7 +165,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
           setCustomOpen((prev) => ({ ...prev, [index]: false }));
           return;
         }
-        skip();
+        if (!hasRequired) skip();
         return;
       }
 
@@ -200,7 +204,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [allAnswered, commit, current, customOpen, hideSubmitTab, inSubmitView, index, maxIndex, questions.length, selectOption, skip, submit, valueFor]);
+  }, [allAnswered, commit, current, customOpen, hasRequired, submitting, hideSubmitTab, inSubmitView, index, maxIndex, questions.length, selectOption, skip, submit, valueFor]);
 
   if (questions.length === 0) return null;
 
@@ -213,6 +217,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
   return (
     <div
       data-slot="question-card"
+      aria-busy={submitting}
       className="mx-3 mb-3 overflow-hidden rounded-3xl border border-border bg-secondary p-0 shadow-card animate-rise-in data-[flash]:animate-vc-flash motion-reduce:animate-none"
     >
       {/* 头部带：对话气泡图标（询问语义）+ 点阵纹理，与权限卡、composer-workspace 同一语言 */}
@@ -224,12 +229,14 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
           <MessageSquareText aria-hidden="true" />
         </span>
         {t('Agent.QuestionTitle')}
+        {submitting && <span role="status">{t('V2.PermCard.Submitting')}</span>}
       </div>
 
       {/* 内容区：与权限卡一致，直接置于卡片底色上，不再包内嵌白框 */}
-      <div
+      <fieldset
         data-slot="question-shell"
-        className="px-3 pt-1 pb-2"
+        disabled={submitting}
+        className="m-0 min-w-0 border-0 px-3 pt-1 pb-2"
       >
         {/* 标签导航（对齐 cli QuestionNavigationBar）：单题单选时只留标签，不显示箭头与提交页。 */}
         <div
@@ -571,50 +578,60 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
                   {t('V2.PermCard.QuestionSubmitAnswers')}
                 </span>
               </button>
-              <button
-                type="button"
-                data-slot="question-opt"
-                data-act="skip"
-                className={cn(QUESTION_OPT_BASE, 'bg-transparent text-secondary-foreground')}
-                style={{ ['--row-i' as string]: 1 }}
-                onClick={skip}
-              >
-                <span data-slot="question-opt-ptr" className="mt-0.5 inline-flex shrink-0 items-center text-muted-foreground group-hover/qopt:text-primary [&_svg]:size-3">
-                  <ChevronRight size={12} aria-hidden="true" />
-                </span>
-                <span data-slot="question-opt-idx" className="shrink-0 font-mono text-xs text-muted-foreground group-hover/qopt:text-primary">
-                  2.
-                </span>
-                <span data-slot="question-opt-label" className="font-medium">
-                  {t('Agent.Cancel')}
-                </span>
-              </button>
+              {!hasRequired && (
+                <button
+                  type="button"
+                  data-slot="question-opt"
+                  data-act="skip"
+                  className={cn(QUESTION_OPT_BASE, 'bg-transparent text-secondary-foreground')}
+                  style={{ ['--row-i' as string]: 1 }}
+                  onClick={skip}
+                >
+                  <span data-slot="question-opt-ptr" className="mt-0.5 inline-flex shrink-0 items-center text-muted-foreground group-hover/qopt:text-primary [&_svg]:size-3">
+                    <ChevronRight size={12} aria-hidden="true" />
+                  </span>
+                  <span data-slot="question-opt-idx" className="shrink-0 font-mono text-xs text-muted-foreground group-hover/qopt:text-primary">
+                    2.
+                  </span>
+                  <span data-slot="question-opt-label" className="font-medium">
+                    {t('Agent.QuestionSkip')}
+                  </span>
+                </button>
+              )}
             </div>
+          </div>
+        )}
+
+        {approval.response?.error && (
+          <div role="alert" className="mt-2 rounded-lg bg-warning-subtle px-2.5 py-2 text-xs text-warning-subtle-foreground">
+            {approval.response.error}
           </div>
         )}
 
         {/* 底部动作行：提示居左、按钮居右（对齐 composer-foot 的左右分布） */}
         <div data-slot="question-foot" className="mt-2 flex items-center gap-2">
           <span data-slot="question-note" className="m-0 min-w-0 flex-1 text-2xs leading-snug text-pretty text-muted-foreground">
-            {hint}
+            {hint}{!hasRequired && t('V2.PermCard.QuestionHintSkip')}
           </span>
           {!inSubmitView && (
             <div data-slot="question-actions" className="flex shrink-0 items-center justify-end gap-1">
-              <button
-                type="button"
-                data-slot="question-skip-btn"
-                data-variant="ghost"
-                className="inline-flex cursor-pointer items-center gap-[5px] rounded-xl border border-border bg-muted px-3 py-1.5 font-sans text-sm font-medium text-foreground transition-all duration-150 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
-                onClick={skip}
-              >
-                {t('Agent.QuestionSkip')}
-              </button>
+              {!hasRequired && (
+                <button
+                  type="button"
+                  data-slot="question-skip-btn"
+                  data-variant="ghost"
+                  className="inline-flex cursor-pointer items-center gap-[5px] rounded-xl border border-border bg-muted px-3 py-1.5 font-sans text-sm font-medium text-foreground transition-all duration-150 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
+                  onClick={skip}
+                >
+                  {t('Agent.QuestionSkip')}
+                </button>
+              )}
               <button
                 type="button"
                 data-slot="question-submit-btn"
                 data-variant="primary"
                 className="inline-flex cursor-pointer items-center gap-[5px] rounded-xl border border-transparent bg-primary px-3 py-1.5 font-sans text-sm font-medium text-primary-foreground transition-all duration-150 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 [&_svg]:size-3"
-                disabled={!valueFor(index)}
+                disabled={(hideSubmitTab || current?.required) && !valueFor(index)}
                 onClick={() => commit(index, valueFor(index))}
               >
                 <ArrowUp size={12} aria-hidden="true" />
@@ -623,7 +640,7 @@ export function QuestionCard({ approval }: { approval: PendingApproval }) {
             </div>
           )}
         </div>
-      </div>
+      </fieldset>
     </div>
   );
 }

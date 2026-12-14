@@ -152,7 +152,9 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
         }
 
         currentSessionId = currentSessionId ?? targetSessionId;
-        if (shouldUpdateActivityForEvent(type, targetSessionId)) {
+        // A resident employee's pending action survives the turn that created it.
+        if (!(event.type === 'confirmation_request' && event.request.response)
+            && shouldUpdateActivityForEvent(type, targetSessionId)) {
             get().updateActivity(targetSessionId, marksSessionRunning(event));
         }
 
@@ -226,6 +228,8 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                         content: m.role === 'user' ? (stripEditorContext(m.content) || m.content) : m.content,
                         contentBlocks: undefined,
                         isComplete: true,
+                        attachments: m.attachments,
+                        deliverables: m.deliverables,
                         ...(m.timestamp ? { timestamp: m.timestamp } : {}),
                     };
                     return messages;
@@ -400,7 +404,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                     }, targetSessionId);
                 }
 
-                let toolName: string = request.confirmationType;
+                let toolName = request.toolName || request.confirmationType;
                 let parentToolUseId: string | undefined;
                 const updatedSessionState = get().sessionStates.get(targetSessionId);
                 if (updatedSessionState) {
@@ -418,6 +422,8 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
 
                 get().enqueueApproval({
                     id: request.id,
+                    response: request.response,
+                    canRemember: request.canRemember,
                     ...(request.confirmationId ? { confirmationId: request.confirmationId } : {}),
                     toolCallId: request.toolCallId,
                     toolName,
@@ -678,6 +684,19 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             }
             case 'session_complete': {
                 const e = event as import('@vbot/shared').SessionCompleteEvent;
+                // Restore the sending session only, and never overwrite a newer draft.
+                if (e.reason === 'error' && e.failedSend) {
+                    const { messageId, text } = e.failedSend;
+                    const session = get().sessionStates.get(targetSessionId);
+                    const draft = session?.composerDraft;
+                    const files = session?.messages.find((m) => m.id === messageId)?.attachments;
+                    if (!draft?.text && !draft?.attachments?.length && files?.length) {
+                        get().updateComposerDraft(targetSessionId, {
+                            text,
+                            attachments: files.map((file) => ({ ...file, name: file.name || 'attachment' })),
+                        });
+                    }
+                }
                 // A turn that ended without writing to its waiting draft (the
                 // employee chose not to reply) leaves no empty bubble behind.
                 const lastMessage = (get().sessionStates.get(targetSessionId)?.messages ?? []).at(-1);

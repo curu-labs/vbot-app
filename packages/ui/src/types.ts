@@ -145,6 +145,7 @@ export interface ChatMessage {
     id: string;
     role: 'user' | 'assistant' | 'system';
     content: string;
+    deliverables?: HistoryChatMessage['deliverables'];
     /** ISO timestamp for message metadata display. */
     timestamp?: string;
     /** True when the original user turn contains attachments or structured references. */
@@ -292,6 +293,8 @@ export interface ConfirmationData {
 export interface PendingApproval {
     /** Confirmation request ID */
     id: string;
+    response?: import('@vbot/shared').ConfirmationRequestEvent['request']['response'];
+    canRemember?: boolean;
     /** Host nonce for this prompt; echoed on confirmTool */
     confirmationId?: string;
     /** Related tool call ID */
@@ -478,6 +481,8 @@ export interface AppState {
     activeTeams: Map<string, { teamName: string; description?: string; leadSessionId: string; members: TeamMemberInfo[] }>;
     // Approval queue for FloatingApprovalCard
     pendingApprovals: PendingApproval[];
+    /** The inbox can target a specific card before its session history has loaded. */
+    preferredApprovalId?: string;
     // Current session's message queue: a view of the host's `queue_changed` snapshot
     queuedMessages: QueueItemView[];
     // Task center navigation: when set, navigates to this agent run's detail view

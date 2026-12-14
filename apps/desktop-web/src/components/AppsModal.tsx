@@ -1,529 +1,549 @@
-/** 「连接应用」：账号级的应用连接中心。目录 → 应用详情；目录 → 已连接 → 应用详情。授权给哪个同事在同事详情里设置。 */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, ExternalLink, KeyRound, Plus, Search, Trash2 } from 'lucide-react';
+/** Connecting an account and granting a teammate access are separate operations. */
+import { useEffect, useEffectEvent, useState } from 'react';
+import { ArrowLeft, Check, ChevronRight, ExternalLink, KeyRound, Plug, Plus, Search, ShieldCheck, Unlink2, UsersRound } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Alert, AlertDescription } from '@vbot/ui/components/alert';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@vbot/ui/components/dialog';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
-  AppConnectionItem,
-  BotSummary,
-  CatalogAppItem,
-  DeviceFlowStatusInfo,
-  RemoteMcpToolItem,
+  AppConnectionItem, BotGrantViewItem, BotSummary, CatalogAppItem, DeviceFlowStatusInfo, RemoteMcpToolItem,
 } from '../botClient.ts';
+import { AppMark } from './AppMark';
+import { BotAvatar } from './BotAvatar.tsx';
+import { botRoleLabel } from './botIdentity.ts';
+import { ConfirmAction } from './ConfirmAction';
 import { CustomMcpDialog } from './CustomMcpDialog.tsx';
+import { connectionAccess, connectionPayload, grantConfirmation, grantPayload, type GrantsByBot } from './appPermissions.ts';
 
 interface AppsModalProps {
   open: boolean;
   controller: CloudBotBridgeController;
-  /** 当前同事：新连接的应用会自动授权给它；为空则只连接不授权。 */
-  bot: BotSummary | null;
+  bots: BotSummary[];
   onClose: () => void;
-  /** 连接、删除等变动后通知外部刷新。 */
   onChanged: () => void;
 }
 
-type View = { page: 'catalog' } | { page: 'connected' } | { page: 'app'; slug: string; from: 'catalog' | 'connected' };
+const errMessage = (e: unknown) => e instanceof Error ? e.message : String(e);
+const row = 'flex w-full min-w-0 items-center gap-3 py-3.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
+const section = 'mb-1 text-sm font-medium text-muted-foreground';
+const note = 'text-sm leading-relaxed text-muted-foreground';
+const names = (bots: BotSummary[], zh: boolean) => bots.map((b) => b.name).join(zh ? '、' : ', ');
 
-const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** 应用图标：有内嵌 SVG 就显示图片（浅色底，深色 logo 在深色主题下也看得见），没有或加载失败回退首字母；失效的叠一个红点。 */
-function AppMark({ name, icon, size = 'md', alert }: { name: string; icon?: string; size?: 'md' | 'lg'; alert?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  // icon 换了（例如 hub 更新了 logo）要重新尝试加载。
-  useEffect(() => setFailed(false), [icon]);
-  const showImage = !!icon && !failed;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'relative inline-flex shrink-0 items-center justify-center rounded-lg font-semibold',
-        showImage ? 'bg-white p-1.5 ring-1 ring-border' : 'bg-secondary text-secondary-foreground',
-        size === 'lg' ? 'size-12 text-lg' : 'size-9 text-sm',
-      )}
-    >
-      {showImage ? (
-        <img src={icon} alt="" draggable={false} className="size-full object-contain" onError={() => setFailed(true)} />
-      ) : (
-        Array.from(name)[0]?.toUpperCase()
-      )}
-      {alert && <i className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-destructive ring-2 ring-popover" />}
-    </span>
-  );
+function endpointLabel(url?: string) {
+  if (!url) return '';
+  try {
+    // User-provided MCP URLs may contain credentials in the query or userinfo.
+    const endpoint = new URL(url);
+    return endpoint.host;
+  } catch {
+    return '';
+  }
 }
 
-export function AppsModal({ open, controller, bot, onClose, onChanged }: AppsModalProps) {
-  const [view, setView] = useState<View>({ page: 'catalog' });
-  const [catalog, setCatalog] = useState<CatalogAppItem[]>([]);
-  const [connections, setConnections] = useState<AppConnectionItem[]>([]);
-  const [toolsByConn, setToolsByConn] = useState<Record<string, RemoteMcpToolItem[]>>({});
-  const [query, setQuery] = useState('');
-  const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [errMsg, setErrMsg] = useState<string | null>(null);
-  const [customOpen, setCustomOpen] = useState(false);
-
-  // 目录应用的凭据表单
-  const [formFor, setFormFor] = useState<string | null>(null);
-  const [endpoint, setEndpoint] = useState('');
+function ConnectForm({ controller, app, onConnected, zh }: {
+  controller: CloudBotBridgeController;
+  app: CatalogAppItem;
+  onConnected: (connectionId?: string) => void;
+  zh: boolean;
+}) {
+  const [endpoint, setEndpoint] = useState(app.endpoint_url || '');
   const [token, setToken] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [device, setDevice] = useState<DeviceFlowStatusInfo | null>(null);
-
-  const reload = useCallback(async () => {
-    try {
-      const [cat, list] = await Promise.all([
-        controller.callCloudRpc<{ apps: CatalogAppItem[] }>('apps.catalog.list', {}),
-        controller.callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {}),
-      ]);
-      setCatalog(Array.isArray(cat?.apps) ? cat.apps : []);
-      setConnections(Array.isArray(list?.connections) ? list.connections : []);
-    } catch (e) {
-      setErrMsg(errMessage(e));
-    } finally {
-      setLoaded(true);
-    }
-    onChanged();
-  }, [controller, onChanged]);
+  const [oauthStarted, setOAuthStarted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const needsClient = app.auth_type === 'oauth' && (app.needs_user_client ?? !app.oauth_client_id);
+  const devicePending = device?.state === 'pending';
+  const completed = useEffectEvent(onConnected);
 
   useEffect(() => {
-    if (!open) return;
-    setView({ page: 'catalog' });
-    setQuery('');
-    setFormFor(null);
-    setStatusMsg(null);
-    setErrMsg(null);
-    setDevice(null);
-    void reload();
-    // 只在打开时重置并拉取；reload 依赖的 onChanged 不应触发重复拉取。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, controller]);
-
-  // GitHub 设备码登录：轮询到完成为止
-  useEffect(() => {
-    if (device?.state !== 'pending') return;
-    const t = setInterval(() => {
-      void controller
-        .callCloudRpc<DeviceFlowStatusInfo>('apps.device.status', { slug: 'github' })
-        .then(async (st) => {
-          setDevice(st);
-          if (st.state === 'done') {
-            setStatusMsg('GitHub 登录成功，凭据已加密保存');
-            await reload();
-          }
-        })
-        .catch(() => {});
+    if (!devicePending) return;
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const status = await controller.callCloudRpc<DeviceFlowStatusInfo>('apps.device.status', { slug: app.slug });
+        if (!current) return;
+        if (status?.state === 'done') completed(status.connection_id);
+        else if (status?.state === 'pending') setDevice(status);
+        else throw new Error(status?.error || (zh ? '设备码已失效，请重新登录。' : 'Device code expired. Sign in again.'));
+      } catch (e) {
+        if (!current) return;
+        setDevice(null);
+        setError(errMessage(e));
+      }
     }, 2000);
-    return () => clearInterval(t);
-  }, [controller, device?.state, reload]);
-
-  const customConnections = useMemo(() => {
-    const catalogIds = new Set(catalog.map((c) => c.connected?.connection_id).filter(Boolean));
-    return connections.filter((c) => !catalogIds.has(c.connection_id));
-  }, [catalog, connections]);
-  // 「已连接」列表项自己没有图标，按 slug 去目录里取。
-  const iconBySlug = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const a of catalog) if (a.icon) m.set(a.slug.toLowerCase(), a.icon);
-    return m;
-  }, [catalog]);
-  const connectedCount = connections.length;
-
-  const go = (next: View) => {
-    setErrMsg(null);
-    setStatusMsg(null);
-    setFormFor(null);
-    setView(next);
-  };
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [controller, app.slug, device, devicePending, zh]);
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
-    setErrMsg(null);
+    setError('');
     try {
       await task();
     } catch (e) {
-      setErrMsg(errMessage(e));
+      setError((zh ? '连接失败。' : 'Could not connect. ') + errMessage(e));
     } finally {
       setBusy(false);
     }
   };
 
-  const openForm = (app: CatalogAppItem) => {
-    setFormFor(app.slug);
-    setEndpoint(app.endpoint_url || '');
-    setToken('');
-    setClientId('');
-    setClientSecret('');
-  };
+  const connect = () => run(async () => {
+    if (!endpoint.trim()) throw new Error(zh ? '请填写服务地址。' : 'Enter the endpoint.');
+    if (app.auth_type !== 'none' && !token.trim()) throw new Error(zh ? '请填写访问令牌。' : 'Enter an access token.');
+    const result = await controller.callCloudRpc<AppConnectionItem>('apps.catalog.connect', connectionPayload(app.slug, endpoint, token));
+    if (!result?.connection_id) throw new Error(zh ? '未收到账号连接结果，请刷新。' : 'No connection ID returned. Refresh to check.');
+    onConnected(result.connection_id);
+  });
 
-  const connectApp = (app: CatalogAppItem) =>
-    run(async () => {
-      const url = endpoint.trim();
-      const tok = token.trim();
-      if (!url) throw new Error('请填写服务地址');
-      if (app.auth_type === 'token' && !tok) throw new Error(`请填写 ${app.title} 的访问令牌`);
-      if (app.auth_type === 'oauth' && !tok) throw new Error('请先点「网页授权」完成授权，或直接填写访问令牌');
-      await controller.callCloudRpc('apps.catalog.connect', {
-        slug: app.slug,
-        token: tok,
-        endpoint_url: url,
-        bot_id: bot?.bot_id || undefined,
-      });
-      setToken('');
-      setFormFor(null);
-      setStatusMsg(`已连接 ${app.title}${bot ? `，并授权给 ${bot.name}` : ''}`);
-      await reload();
-    });
-
-  const startOAuth = (app: CatalogAppItem) =>
-    run(async () => {
-      const needsClient = app.needs_user_client ?? !app.oauth_client_id;
-      if (needsClient && (!clientId.trim() || !clientSecret.trim())) {
-        throw new Error('请先填写 Client ID 与 Client Secret');
-      }
-      const res = await controller.callCloudRpc<{ authorize_url: string }>('apps.oauth.start', {
-        slug: app.slug,
-        ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
-        ...(clientSecret.trim() ? { client_secret: clientSecret.trim() } : {}),
-        return_origin: window.location.origin,
-      });
-      setClientSecret('');
-      if (res?.authorize_url) window.open(res.authorize_url, '_blank', 'noopener,noreferrer');
-    });
-
-  const startDevice = () =>
-    run(async () => {
-      setDevice(await controller.callCloudRpc<DeviceFlowStatusInfo>('apps.device.start', {}));
-    });
-
-  const removeConnection = (c: AppConnectionItem) => {
-    if (!window.confirm(`断开「${c.name}」？授权给同事的也会一并取消。`)) return;
-    void run(async () => {
-      await controller.callCloudRpc('ecosystem.connections.delete', { connection_id: c.connection_id });
-      setStatusMsg(`已断开 ${c.name}`);
-      await reload();
-    });
-  };
-
-  const loadTools = (connId: string) =>
-    run(async () => {
-      const res = await controller.callCloudRpc<{ tools: RemoteMcpToolItem[] }>('ecosystem.connections.tools', {
-        connection_id: connId,
-        refresh: true,
-      });
-      setToolsByConn((prev) => ({ ...prev, [connId]: Array.isArray(res?.tools) ? res.tools : [] }));
-    });
-
-  // ---- 页面片段 ----
-
-  const rowStatus = (app: CatalogAppItem) => {
-    const c = app.connected;
-    if (!c) return app.description;
-    return c.status === 'ok' ? '已连接' : '连接已失效，需要重新连接';
-  };
-
-  const appCard = (app: CatalogAppItem) => {
-    const c = app.connected;
-    const bad = !!c && c.status !== 'ok';
-    return (
-      <li key={app.slug} className="flex items-center gap-2 rounded-xl border border-border bg-card p-2">
-        <button
-          type="button"
-          onClick={() => go({ page: 'app', slug: app.slug, from: 'catalog' })}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <AppMark name={app.title} icon={app.icon} alert={bad} />
-          <span className="min-w-0">
-            <span className="block truncate text-sm font-medium">{app.title}</span>
-            <span className={cn('block truncate text-xs', bad ? 'text-destructive' : 'text-muted-foreground')} title={rowStatus(app)}>
-              {rowStatus(app)}
-            </span>
-          </span>
-        </button>
-        {c && !bad ? (
-          <span className="inline-flex shrink-0 items-center gap-1 pr-2 text-xs text-success">
-            <Check className="size-3.5" />
-            已连接
-          </span>
-        ) : (
-          <Button
-            size="sm"
-            variant={bad ? 'destructive-subtle' : 'secondary'}
-            onClick={() => {
-              go({ page: 'app', slug: app.slug, from: 'catalog' });
-              openForm(app);
-            }}
-          >
-            {bad ? '重新连接' : '连接'}
-          </Button>
-        )}
-      </li>
-    );
-  };
-
-  const connectionRow = (c: AppConnectionItem) => {
-    const ok = c.status === 'ok';
-    const tools = toolsByConn[c.connection_id];
-    return (
-      <li key={c.connection_id} className="space-y-2 rounded-xl border border-border bg-card p-2.5">
-        <div className="flex items-center gap-3">
-          <AppMark name={c.name} icon={iconBySlug.get(c.slug.toLowerCase())} alert={!ok} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">{c.name}</div>
-            <div className={cn('truncate text-xs', ok ? 'text-muted-foreground' : 'text-destructive')}>
-              {ok ? c.endpoint_url : '连接已失效，需要重新连接'}
-            </div>
-          </div>
-          <Button variant="ghost" size="icon-sm" aria-label={`断开 ${c.name}`} title="断开" disabled={busy} onClick={() => removeConnection(c)}>
-            <Trash2 />
-          </Button>
-        </div>
-        {c.kind === 'mcp_http' && (
-          <div className="border-t border-border pt-2">
-            <Button variant="link" size="xs" disabled={busy} onClick={() => void loadTools(c.connection_id)}>
-              {tools ? `刷新工具清单（${tools.length}）` : '查看工具清单'}
-            </Button>
-            {tools && tools.length > 0 && (
-              <ul className="m-0 mt-1.5 list-none space-y-1 p-0">
-                {tools.map((t) => (
-                  <li key={t.name} className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1 text-xs">
-                    <span className="truncate font-mono">{t.name}</span>
-                    <span className={cn('shrink-0', t.read_only ? 'text-success' : 'text-warning')}>
-                      {t.read_only ? '只读' : '会修改数据'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </li>
-    );
-  };
-
-  const kw = query.trim().toLowerCase();
-  const found = catalog.filter((a) => !kw || [a.slug, a.title, a.description].some((x) => (x || '').toLowerCase().includes(kw)));
-
-  const back = (to: View, label: string) => (
-    <Button variant="ghost" size="icon-sm" aria-label={label} onClick={() => go(to)}>
-      <ArrowLeft />
-    </Button>
-  );
-
-  let title = '连接应用';
-  let description = '连接一次，之后在每位同事的详情里选择授权给谁。凭据加密保存，不会进入云电脑或本地终端。';
-  let leading: React.ReactNode = null;
-  let body: React.ReactNode;
-
-  if (view.page === 'app') {
-    const app = catalog.find((a) => a.slug === view.slug);
-    leading = back({ page: view.from === 'connected' ? 'connected' : 'catalog' }, '返回');
-    if (!app) {
-      title = '连接应用';
-      description = '';
-      body = <p className="m-0 py-6 text-center text-sm text-muted-foreground">这个应用已下架。</p>;
-    } else {
-      const c = app.connected;
-      const bad = !!c && c.status !== 'ok';
-      title = app.title;
-      description = '';
-      const needsClient = app.auth_type === 'oauth' && (app.needs_user_client ?? !app.oauth_client_id);
-      body = (
-        <div className="space-y-5">
-          <div className="flex items-start gap-3">
-            <AppMark name={app.title} icon={app.icon} size="lg" />
-            <p className="m-0 text-sm leading-relaxed text-muted-foreground">{app.description || '尚未填写简介。'}</p>
-          </div>
-
-          <section className="space-y-3" aria-label="连接状态">
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5">
-              <span className="flex items-center gap-2 text-sm">
-                <i className={cn('size-2 rounded-full', c ? (bad ? 'bg-destructive' : 'bg-success') : 'bg-muted-foreground/40')} aria-hidden />
-                {!c ? '未连接' : bad ? '连接已失效，需要重新连接' : '已连接'}
-              </span>
-              <span className="flex items-center gap-1.5">
-                {c && (
-                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => removeConnection(c)}>
-                    断开
-                  </Button>
-                )}
-                {formFor !== app.slug && (!c || bad) && (
-                  <Button size="sm" disabled={busy} onClick={() => openForm(app)}>
-                    {bad ? '重新连接' : '连接'}
-                  </Button>
-                )}
-              </span>
-            </div>
-
-            {formFor === app.slug && (
-              <form
-                className="space-y-3 rounded-xl border border-border bg-muted/30 p-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void connectApp(app);
-                }}
-              >
-                <FieldGroup className="gap-3">
-                  <Field data-disabled={busy || undefined}>
-                    <FieldLabel htmlFor="app-endpoint">服务地址</FieldLabel>
-                    <Input id="app-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} disabled={busy} autoComplete="off" spellCheck={false} />
-                  </Field>
-                  {needsClient && (
-                    <>
-                      <Field data-disabled={busy || undefined}>
-                        <FieldLabel htmlFor="app-client-id">Client ID</FieldLabel>
-                        <Input id="app-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)} disabled={busy} autoComplete="off" spellCheck={false} />
-                      </Field>
-                      <Field data-disabled={busy || undefined}>
-                        <FieldLabel htmlFor="app-client-secret">Client Secret</FieldLabel>
-                        <Input id="app-client-secret" type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} disabled={busy} autoComplete="off" />
-                      </Field>
-                    </>
-                  )}
-                  {app.auth_type !== 'none' && (
-                    <Field data-disabled={busy || undefined}>
-                      <FieldLabel htmlFor="app-token">{app.auth_type === 'oauth' ? '访问令牌（已有时直接填写）' : '访问令牌'}</FieldLabel>
-                      <Input id="app-token" type="password" value={token} onChange={(e) => setToken(e.target.value)} disabled={busy} autoComplete="off" />
-                      {app.token_hint && <FieldDescription>{app.token_hint}</FieldDescription>}
-                    </Field>
-                  )}
-                </FieldGroup>
-
-                {device?.state === 'pending' && (
-                  <Alert>
-                    <KeyRound />
-                    <AlertDescription>
-                      在浏览器打开{' '}
-                      <a href={device.verification_uri} target="_blank" rel="noreferrer">
-                        {device.verification_uri}
-                      </a>
-                      ，输入设备码 <strong className="font-mono">{device.user_code}</strong>。完成后这里会自动更新。
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-2">
-                    {app.slug === 'github' && (
-                      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void startDevice()}>
-                        <KeyRound data-icon="inline-start" />
-                        设备码登录
-                      </Button>
-                    )}
-                    {app.auth_type === 'oauth' && (
-                      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void startOAuth(app)}>
-                        <ExternalLink data-icon="inline-start" />
-                        网页授权
-                      </Button>
-                    )}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setFormFor(null)}>
-                      取消
-                    </Button>
-                    <Button type="submit" size="sm" disabled={busy}>
-                      {busy ? '校验中…' : app.auth_type === 'oauth' ? '用令牌连接' : '验证并连接'}
-                    </Button>
-                  </span>
-                </div>
-              </form>
-            )}
-          </section>
-        </div>
-      );
+  const startOAuth = () => run(async () => {
+    if (needsClient && (!clientId.trim() || !clientSecret.trim())) {
+      throw new Error(zh ? '请先填写 Client ID 和 Client Secret。' : 'Enter the client ID and client secret.');
     }
-  } else if (view.page === 'connected') {
-    title = '已连接';
-    description = '';
-    leading = back({ page: 'catalog' }, '返回目录');
-    body =
-      connectedCount === 0 ? (
-        <p className="m-0 py-6 text-center text-sm text-muted-foreground">还没有连接任何应用。</p>
-      ) : (
-        <ul className="m-0 list-none space-y-2 p-0">{connections.map(connectionRow)}</ul>
-      );
-  } else {
-    body = (
-      <div className="space-y-5">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索应用" aria-label="搜索应用" className="pl-8" />
-          </div>
-          <Button variant="outline" disabled={connectedCount === 0} onClick={() => go({ page: 'connected' })}>
-            已连接 {connectedCount}
-            <ChevronRight data-icon="inline-end" />
-          </Button>
-        </div>
+    const result = await controller.callCloudRpc<{ authorize_url: string }>('apps.oauth.start', {
+      slug: app.slug,
+      ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
+      ...(clientSecret.trim() ? { client_secret: clientSecret.trim() } : {}),
+      return_origin: window.location.origin,
+    });
+    setClientSecret('');
+    if (!result?.authorize_url) throw new Error(zh ? '未收到登录地址。' : 'Missing sign-in link.');
+    window.open(result.authorize_url, '_blank', 'noopener,noreferrer');
+    setOAuthStarted(true);
+  });
 
-        {loaded && found.length === 0 ? (
-          <p className="m-0 py-6 text-center text-sm text-muted-foreground">
-            {catalog.length === 0 ? '管理员还没有上架任何应用。' : '没有匹配的应用。'}
-          </p>
-        ) : (
-          <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 sm:grid-cols-2">{found.map(appCard)}</ul>
-        )}
-
-        <section className="space-y-2" aria-label="自定义 MCP">
-          <div className="flex items-center justify-between">
-            <h3 className="m-0 text-sm font-medium">自定义 MCP</h3>
-            <Button size="sm" variant="outline" onClick={() => setCustomOpen(true)}>
-              <Plus data-icon="inline-start" />
-              添加自定义 MCP
-            </Button>
-          </div>
-          {customConnections.length === 0 ? (
-            <p className="m-0 text-xs text-muted-foreground">还没有自定义 MCP。可以添加自己的远程 MCP 服务，只有你的同事能用。</p>
-          ) : (
-            <ul className="m-0 list-none space-y-2 p-0">{customConnections.map(connectionRow)}</ul>
-          )}
-        </section>
-      </div>
-    );
-  }
+  const checkOAuth = () => run(async () => {
+    const result = await controller.callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {});
+    const saved = result?.connections?.find((c) => c.slug === app.slug && c.status === 'ok');
+    if (!saved) throw new Error(zh ? '尚未完成网页授权，请完成后重试。' : 'Finish signing in on the web and try again.');
+    onConnected(saved.connection_id);
+  });
 
   return (
-    <>
-      <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-h-[88vh] gap-3 overflow-hidden p-0 sm:max-w-2xl">
-        <DialogHeader className="px-4 pt-4 pr-12">
-          <div className="flex items-center gap-1.5">
-            {leading}
-            <DialogTitle className="text-base">{title}</DialogTitle>
-          </div>
-          {description ? <DialogDescription>{description}</DialogDescription> : <DialogDescription className="sr-only">{title}</DialogDescription>}
-        </DialogHeader>
-        <div className="max-h-[calc(88vh-6rem)] space-y-3 overflow-y-auto px-4 pb-4">
-          {errMsg && (
-            <Alert variant="destructive">
-              <AlertDescription className="[overflow-wrap:anywhere]">{errMsg}</AlertDescription>
-            </Alert>
-          )}
-          {statusMsg && (
-            <p role="status" className="m-0 rounded-lg bg-success/10 px-3 py-2 text-sm text-success">
-              {statusMsg}
-            </p>
-          )}
-          {body}
+    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void connect(); }}>
+      <FieldGroup className="gap-3">
+        <Field>
+          <FieldLabel htmlFor="app-endpoint">{zh ? '服务地址' : 'Endpoint'}</FieldLabel>
+          <Input id="app-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} disabled={busy}
+            autoComplete="off" spellCheck={false} />
+        </Field>
+        {needsClient && (
+          <>
+            <Field>
+              <FieldLabel htmlFor="app-client-id">Client ID</FieldLabel>
+              <Input id="app-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)}
+                disabled={busy} autoComplete="off" spellCheck={false} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="app-client-secret">Client Secret</FieldLabel>
+              <Input id="app-client-secret" type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)}
+                disabled={busy} autoComplete="off" />
+            </Field>
+          </>
+        )}
+        {app.auth_type !== 'none' && (
+          <Field>
+            <FieldLabel htmlFor="app-token">{zh ? '访问令牌' : 'Access token'}</FieldLabel>
+            <Input id="app-token" type="password" value={token} onChange={(e) => setToken(e.target.value)}
+              disabled={busy} autoComplete="off" />
+            {app.token_hint && <FieldDescription>{app.token_hint}</FieldDescription>}
+          </Field>
+        )}
+      </FieldGroup>
+      {devicePending && (
+        <Alert>
+          <KeyRound />
+          <AlertDescription className="block wrap-anywhere">
+            {zh ? '在浏览器打开 ' : 'Open '}
+            <a href={device.verification_uri} target="_blank" rel="noreferrer">{device.verification_uri}</a>
+            {zh ? '，输入设备码 ' : ' and enter '}<strong className="font-mono">{device.user_code}</strong>
+          </AlertDescription>
+        </Alert>
+      )}
+      {oauthStarted && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className={note}>{zh ? '网页授权后，返回这里检查连接。' : 'Once signed in, check the connection here.'}</p>
+          <Button type="button" size="sm" disabled={busy} onClick={() => void checkOAuth()}>
+            {zh ? '检查连接' : 'Check connection'}
+          </Button>
         </div>
-      </DialogContent>
-      </Dialog>
-      <CustomMcpDialog
-        open={customOpen}
-        controller={controller}
-        bot={bot}
-        onClose={() => setCustomOpen(false)}
-        onSaved={() => {
-          setStatusMsg('已保存自定义 MCP');
-          void reload();
-        }}
-      />
+      )}
+      {error && <p className="text-sm wrap-anywhere text-destructive" role="alert">{error}</p>}
+      {devicePending && (
+        <Button type="button" variant="outline" size="sm" disabled={busy}
+          onClick={() => void run(async () => {
+            const result = await controller.callCloudRpc<{ cancelled: boolean }>('apps.device.cancel', { slug: app.slug });
+            if (result?.cancelled) setDevice(null);
+          })}>
+          {zh ? '取消设备码登录' : 'Cancel device sign-in'}
+        </Button>
+      )}
+      <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+        {app.slug === 'github' && (
+          <Button type="button" size="sm" variant="outline" disabled={busy || devicePending} onClick={() => void run(async () => {
+            const status = await controller.callCloudRpc<DeviceFlowStatusInfo>('apps.device.start', clientId.trim() ? { client_id: clientId.trim() } : {});
+            if (status?.state === 'done') onConnected(status.connection_id);
+            else if (status?.state === 'pending') setDevice(status);
+            else throw new Error(status?.error || (zh ? '未收到设备码。' : 'Missing device code.'));
+          })}>
+            <KeyRound />{zh ? '设备码登录' : 'Device code'}
+          </Button>
+        )}
+        {app.auth_type === 'oauth' && (
+          <Button type="button" size="sm" variant="outline" disabled={busy || devicePending} onClick={() => void startOAuth()}>
+            <ExternalLink />{zh ? '网页授权' : 'Sign in on web'}
+          </Button>
+        )}
+        <Button className="ml-auto" type="submit" size="sm" disabled={busy || devicePending}>
+          {busy ? (zh ? '验证中…' : 'Checking…') : (zh ? '仅连接账号' : 'Connect account only')}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+type View = { slug: string; id?: string; choose?: boolean; reconnect?: boolean };
+type Action = { type: 'grant'; bot: BotSummary; grant: BotGrantViewItem } | { type: 'disconnect' };
+type Directory = { apps: CatalogAppItem[]; connections: AppConnectionItem[]; catalogError?: string };
+
+export function AppsModal({ open, ...props }: AppsModalProps) {
+  return open ? <AppConnections {...props} /> : null;
+}
+
+function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModalProps, 'open'>) {
+  const zh = useI18n().language.startsWith('zh');
+  const [view, setView] = useState<View | null>(null);
+  const [query, setQuery] = useState('');
+  const [directory, setDirectory] = useState<Directory | null>(null);
+  const [grants, setGrants] = useState<GrantsByBot>({});
+  const [tools, setTools] = useState<RemoteMcpToolItem[]>();
+  const [revision, setRevision] = useState(0);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [confirm, setConfirm] = useState<Action | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const roster = JSON.stringify(bots.map((b) => b.bot_id).sort());
+
+  useEffect(() => {
+    let current = true;
+    void Promise.allSettled([
+      controller.callCloudRpc<{ apps: CatalogAppItem[] }>('apps.catalog.list', {}),
+      controller.callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {}),
+    ]).then(([catalog, list]) => {
+      if (!current) return;
+      if (list.status === 'rejected' || !Array.isArray(list.value?.connections)) {
+        setError((zh ? '无法读取账号连接。' : 'Could not load account connections. ') +
+          (list.status === 'rejected' ? errMessage(list.reason) : ''));
+        return;
+      }
+      const apps = catalog.status === 'fulfilled' && catalog.value?.apps;
+      setDirectory({
+        connections: list.value.connections,
+        apps: Array.isArray(apps) ? apps : [],
+        catalogError: Array.isArray(apps) ? undefined : (zh ? '无法读取应用目录。' : 'Could not load the catalog. ') +
+          (catalog.status === 'rejected' ? errMessage(catalog.reason) : ''),
+      });
+    });
+    return () => { current = false; };
+  }, [controller, revision, zh]);
+
+  useEffect(() => {
+    if (!directory?.connections.length) return;
+    let current = true;
+    setGrants({});
+    for (const id of JSON.parse(roster) as string[]) {
+      void controller.callCloudRpc<{ grants: BotGrantViewItem[] }>('bot.grants.list', { bot_id: id })
+        .then((res) => {
+          if (current) setGrants((prev) => ({ ...prev, [id]: Array.isArray(res?.grants) ? res.grants : null }));
+        })
+        .catch(() => {
+          if (current) setGrants((prev) => ({ ...prev, [id]: null }));
+        });
+    }
+    return () => { current = false; };
+  }, [controller, roster, directory]);
+
+  const loadingGrants = bots.some((bot) => grants[bot.bot_id] === undefined);
+  const apps = directory?.apps ?? [];
+  const connections = directory?.connections ?? [];
+  const app = apps.find((a) => a.slug === view?.slug);
+  const connection = view && connections.find((c) => view.id ? c.connection_id === view.id : c.slug === view.slug);
+  const access = connection ? connectionAccess(connection.connection_id, bots, grants) : null;
+  const bad = connection && connection.status !== 'ok';
+  const title = connection?.name || app?.title || view?.slug || (zh ? '应用连接' : 'App connections');
+  const description = !view ? (zh ? '连接账号后，只有你明确授权的同事才能使用。' : 'Only teammates you explicitly authorize can use a connected account.')
+    : !connection ? (zh ? '只连接账号，暂不授权任何同事。' : 'Connecting an account will not grant any teammate access.')
+    : bad ? (zh ? '连接已失效。重新连接后，原有授权可能恢复。' : 'Connection expired. Reconnecting may restore existing grants.')
+    : (zh ? '账号已连接。可单独管理每位同事的权限。' : 'Account connected. Manage access for each teammate separately.');
+
+  const go = (next: View | null) => {
+    setView(next);
+    setStatus('');
+    setError('');
+    setTools(undefined);
+  };
+
+  const reload = () => {
+    setError('');
+    setGrants({});
+    setDirectory(null);
+    setRevision((n) => n + 1);
+  };
+
+  const changed = (message: string, next: View | null) => {
+    go(next);
+    setStatus(message);
+    reload();
+    onChanged();
+  };
+
+  const run = async (label: string, task: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    setConfirm(null);
+    try {
+      await task();
+    } catch (e) {
+      setError(label + errMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveGrant = (bot: BotSummary, grant: BotGrantViewItem) => run(
+    zh ? '未能更新授权。' : 'Could not change access. ', async () => {
+      const enabled = !grant.enabled;
+      const result = await controller.callCloudRpc<{ ok: boolean }>('bot.grants.save', grantPayload(bot.bot_id, grant, enabled));
+      if (!result?.ok) throw new Error(zh ? '未收到确认，请重新检查。' : 'No confirmation. Refresh to check.');
+      setGrants((prev) => ({
+        ...prev,
+        [bot.bot_id]: (prev[bot.bot_id] ?? []).map((g) => g === grant ? { ...g, enabled } : g),
+      }));
+      setStatus(enabled ? (zh ? `已授权 ${bot.name} 使用 ${title}。` : `${bot.name} can now use ${title}.`)
+        : (zh ? `已撤销 ${bot.name} 的 ${title} 授权。` : `Revoked ${bot.name}’s access to ${title}.`));
+      onChanged();
+    });
+
+  const disconnect = (id: string) => run(zh ? '断开连接失败。' : 'Could not disconnect. ', async () => {
+    const result = await controller.callCloudRpc<{ deleted: boolean }>('ecosystem.connections.delete', { connection_id: id });
+    if (!result?.deleted) throw new Error(zh ? '未收到确认，请重新检查。' : 'No confirmation. Refresh to check.');
+    changed(zh ? `已断开 ${title} 并撤销相关授权。` : `Disconnected ${title} and revoked related grants.`, null);
+  });
+
+  const loadTools = (id: string) => run(zh ? '读取工具失败。' : 'Could not load tools. ', async () => {
+    const result = await controller.callCloudRpc<{ tools: RemoteMcpToolItem[] }>('ecosystem.connections.tools', {
+      connection_id: id, refresh: true,
+    });
+    if (!Array.isArray(result?.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
+    setTools(result.tools);
+  });
+
+  const match = (...values: (string | undefined)[]) => values.some((s) => s?.toLowerCase().includes(query.trim().toLowerCase()));
+  const connected = connections.filter((c) => match(c.name, c.slug, endpointLabel(c.endpoint_url)));
+  const available = apps.filter((a) => !connections.some((c) => c.slug === a.slug) && match(a.title, a.slug, a.description));
+  const retry = <Button size="sm" variant="outline" disabled={busy} onClick={reload}>{zh ? '重试' : 'Retry'}</Button>;
+  const catalog = (
+    <>
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8"
+          placeholder={zh ? '搜索应用' : 'Search apps'} aria-label={zh ? '搜索应用' : 'Search apps'} />
+      </div>
+      <section>
+        <h3 className={section}>{zh ? '已连接' : 'Connected'}</h3>
+        {!connected.length && <p className={note}>{query ? (zh ? '没有匹配的连接。' : 'No matching connections.')
+          : (zh ? '还没有连接应用。' : 'No accounts connected yet.')}</p>}
+        <div className="divide-y divide-border">
+          {connected.map((c) => {
+            const item = apps.find((a) => a.slug === c.slug);
+            const { granted, unknown } = connectionAccess(c.connection_id, bots, grants);
+            const invalid = c.status !== 'ok';
+            return (
+              <button type="button" className={row} key={c.connection_id} onClick={() => go({ id: c.connection_id, slug: c.slug })}>
+                <AppMark name={c.name} slug={c.slug} icon={item?.icon} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-base font-semibold">{c.name}</span>
+                  <span className={cn('block truncate text-sm', invalid ? 'text-destructive' : 'text-muted-foreground')}>
+                    {invalid ? (zh ? '连接失效，请重新连接' : 'Expired. Reconnect to continue.')
+                      : endpointLabel(c.endpoint_url) || item?.description || (zh ? '账号已连接' : 'Account connected')}
+                  </span>
+                </span>
+                <span className="shrink-0 text-sm text-muted-foreground">
+                  {loadingGrants ? '…' : unknown.length ? (zh ? '授权待核对' : 'Check access')
+                    : zh ? `${granted.length} 位同事` : `${granted.length} teammate${granted.length === 1 ? '' : 's'}`}
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+              </button>
+            );
+          })}
+        </div>
+      </section>
+      {available.length > 0 && (
+        <section>
+          <h3 className={section}>{zh ? '可连接' : 'Available'}</h3>
+          <div className="divide-y divide-border">
+            {available.map((a) => (
+              <button key={a.slug} type="button" className={row} onClick={() => go({ slug: a.slug })}>
+                <AppMark name={a.title || a.slug} slug={a.slug} icon={a.icon} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-base font-semibold">{a.title || a.slug}</span>
+                  <span className="block truncate text-sm text-muted-foreground">{a.description || (zh ? '未连接' : 'Not connected')}</span>
+                </span>
+                <Plus className="size-4 shrink-0 text-muted-foreground" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      <div className="border-t pt-3">
+        <Button variant="ghost" size="sm" onClick={() => setCustomOpen(true)}>
+          <Plus />{zh ? '添加自定义 MCP' : 'Add custom MCP'}
+        </Button>
+      </div>
     </>
+  );
+
+  const details = view && connection && access && (
+    <>
+      <section>
+        <h3 className={section}>{view.choose ? (zh ? '选择同事' : 'Choose teammates') : (zh ? '已授权同事' : 'Authorized teammates')}</h3>
+        {loadingGrants && <p className={note}>{zh ? '正在检查授权…' : 'Checking access…'}</p>}
+        {!loadingGrants && access.unknown.length > 0 && (
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs wrap-anywhere text-warning">
+              {zh ? '无法核对以下同事的权限　' : 'Could not check access for '}{names(access.unknown, zh)}
+            </p>
+            {retry}
+          </div>
+        )}
+        {!loadingGrants && !access.granted.length && !access.unknown.length && (!view.choose || !bots.length) && (
+          <p className={note}>{zh ? '暂无已授权同事。' : 'No teammates have access.'}</p>
+        )}
+        <div className="divide-y divide-border">
+          {access.members.map(({ bot, grant }) => grant && (view.choose || grant.enabled) && (
+            <button key={bot.bot_id} type="button" className={row} disabled={busy || (!!bad && !grant.enabled)}
+              onClick={() => setConfirm({ type: 'grant', bot, grant })}>
+              <BotAvatar bot={bot} size={28} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-base font-semibold">{bot.name}</span>
+                <span className={cn(note, 'block truncate')}>{botRoleLabel(bot, zh)}</span>
+              </span>
+              {grant.enabled
+                ? <span className="flex items-center gap-1 text-sm text-muted-foreground"><Check className="size-3.5 text-success" />{zh ? '撤销授权' : 'Revoke access'}</span>
+                : <span className="flex items-center gap-1 text-sm text-link"><Plus className="size-3.5" />{zh ? '授权' : 'Grant'}</span>}
+            </button>
+          ))}
+        </div>
+      </section>
+      {!view.choose && connection.kind === 'mcp_http' && !bad && (
+        <section className="space-y-2">
+          <Button variant="link" className="px-0" size="sm" disabled={busy} onClick={() => void loadTools(connection.connection_id)}>
+            {tools ? (zh ? `刷新工具清单（${tools.length}）` : `Refresh tools (${tools.length})`) : (zh ? '查看工具清单' : 'View tools')}
+          </Button>
+          {tools?.map((t) => (
+            <div key={t.name} className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate font-mono">{t.name}</span>
+              <span className={cn('shrink-0', t.read_only ? 'text-success' : 'text-warning')}>
+                {t.read_only ? (zh ? '只读' : 'Read-only') : (zh ? '会修改数据' : 'May write data')}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
+
+    </>
+  );
+
+  return (
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop sm:max-w-lg [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-3">
+        <DialogHeader className="h-14 shrink-0 justify-center border-b px-5 pr-12">
+          <div className="flex min-w-0 items-center gap-2">
+            {view ? (
+              <Button size="icon-sm" variant="ghost" aria-label={zh ? '返回' : 'Back'} disabled={busy}
+                onClick={() => go(view.choose || view.reconnect ? { slug: view.slug, id: view.id } : null)}>
+                <ArrowLeft />
+              </Button>
+            ) : <Plug className="size-4 text-muted-foreground" />}
+            <DialogTitle className="truncate text-lg font-semibold">
+              {view?.choose && (zh ? '授权给同事 · ' : 'Teammate access · ')}{title}
+            </DialogTitle>
+          </div>
+          <DialogDescription className="sr-only">{description}</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 space-y-4 overflow-y-auto p-5">
+          {error && <p role="alert" className="wrap-anywhere text-destructive">{error}</p>}
+          {directory?.catalogError && <div className="flex items-center justify-between gap-2">
+            <p className="text-xs wrap-anywhere text-warning">{directory.catalogError}</p>{retry}
+          </div>}
+          {status && <p role="status" className="text-xs wrap-anywhere text-success">{status}</p>}
+          {!directory ? error ? retry : <p className={note}>{zh ? '正在读取账号连接…' : 'Loading connections…'}</p> : (
+            <>
+              {view && (
+                <div className="flex items-center gap-3">
+                  <AppMark slug={view.slug} icon={app?.icon} name={title} />
+                  <div className="min-w-0">
+                    <h3 className="truncate font-medium">{title}</h3>
+                    <p className={cn(note, 'wrap-anywhere')}>{endpointLabel(connection?.endpoint_url) || app?.description}</p>
+                  </div>
+                </div>
+              )}
+              <div className={cn('flex items-start gap-2 rounded-lg px-3 py-3 text-sm leading-relaxed', bad ? 'bg-warning/10' : 'bg-primary/10')}>
+                <ShieldCheck className={cn('mt-0.5 size-4 shrink-0', bad ? 'text-warning' : 'text-link')} />
+                {description}
+              </div>
+              {!view ? catalog : connection && !view.reconnect ? details : app ? (
+                <ConnectForm key={app.slug} controller={controller} app={app} zh={zh}
+                  onConnected={(id) => changed(zh ? `已连接 ${title}，未新增同事授权。` : `Connected ${title}. No new access granted.`, { slug: app.slug, id })} />
+              ) : <p className={note}>{zh ? '这个应用已不可用。' : 'App unavailable.'}</p>}
+            </>
+          )}
+        </div>
+        {view && connection && access && !view.reconnect && (
+          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 border-t px-5 py-3">
+            <Button variant="ghost" size="sm" disabled={busy || loadingGrants} onClick={() => setConfirm({ type: 'disconnect' })}>
+              <Unlink2 />{zh ? '断开连接' : 'Disconnect'}
+            </Button>
+            {bad ? app && <Button disabled={busy} onClick={() => go({ ...view, reconnect: true })}>{zh ? '重新连接' : 'Reconnect'}</Button>
+              : view.choose ? <Button disabled={busy} onClick={() => go({ ...view, choose: false })}>{zh ? '完成' : 'Done'}</Button>
+              : <Button disabled={busy || !bots.length} onClick={() => go({ ...view, choose: true })}>
+                <UsersRound />{zh ? '选择同事' : 'Choose teammates'}
+              </Button>}
+          </div>
+        )}
+      </DialogContent>
+      <CustomMcpDialog open={customOpen} controller={controller} bot={null}
+        onClose={() => setCustomOpen(false)} onSaved={() => {
+          setCustomOpen(false);
+          setQuery('');
+          changed(zh ? '已保存自定义 MCP，未新增同事授权。' : 'Custom MCP saved. No new access granted.', null);
+        }} />
+      {confirm?.type === 'grant' && (
+        <ConfirmAction
+          {...grantConfirmation(confirm.bot, confirm.grant, zh)}
+          onClose={() => setConfirm(null)}
+          onConfirm={() => void saveGrant(confirm.bot, confirm.grant)} />
+      )}
+      {confirm?.type === 'disconnect' && connection && access && (
+        <ConfirmAction title={zh ? `断开 ${title} 连接？` : `Disconnect ${title}?`}
+          description={[
+            zh ? '这会撤销所有同事对该账号的授权。重新连接后需要重新授权。'
+              : 'All access to this account will be revoked. Grant access again after reconnecting.',
+            (zh ? '受影响的同事　' : 'Affected teammates · ') +
+              (names(access.granted, zh) || (access.unknown.length ? (zh ? '待核对' : 'Unknown') : (zh ? '无' : 'None'))),
+            access.unknown.length ? (zh ? '授权状态未知　' : 'Access unverified · ') + names(access.unknown, zh) : '',
+          ].filter(Boolean).join('\n')}
+          confirmLabel={zh ? '断开连接' : 'Disconnect'} onClose={() => setConfirm(null)}
+          onConfirm={() => void disconnect(connection.connection_id)} />
+      )}
+    </Dialog>
   );
 }

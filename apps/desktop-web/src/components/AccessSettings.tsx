@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Laptop, RefreshCw, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { FolderOpen, Laptop, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Input } from '@vbot/ui/components/input';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { DeviceView, DeviceGrant } from '../transport/c2.ts';
+import { getRustDesktopController } from '../rustDesktopBridge';
 import type { BotGrantViewItem } from '../botClient.ts';
 
 type Props = { controller: CloudBotBridgeController };
@@ -66,6 +67,9 @@ function DesktopCard({ device, update, busy }: {
 }
 
 export function DeviceSettings({ controller }: Props) {
+  const desktop = getRustDesktopController();
+  const subscribe = useCallback((notify: () => void) => desktop?.subscribe(notify) ?? (() => {}), [desktop]);
+  const directory = useSyncExternalStore(subscribe, () => desktop?.getSnapshot().localBot?.workspace_root);
   const [devices, setDevices] = useState<DeviceView[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -94,6 +98,27 @@ export function DeviceSettings({ controller }: Props) {
         </Button>
       </div>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {desktop && (
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h4 className="text-sm">本机可访问目录</h4>
+            <p title={directory} className="truncate font-mono text-xs text-muted-foreground">{directory || '尚未选择'}</p>
+          </div>
+          <Button variant="outline" size="sm" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try {
+              await desktop.chooseDeviceFolder();
+              await refresh();
+            } catch (err) {
+              setError(String(err));
+            } finally {
+              setBusy(false);
+            }
+          }}>
+            <FolderOpen className="size-3" />选择目录
+          </Button>
+        </div>
+      )}
       {devices?.length === 0 && <p className="py-6 text-center text-sm">尚未登记电脑。请先在桌面端选择本机工作目录。</p>}
       {devices?.map(d => <DesktopCard key={d.runner_id + ':' + d.name} device={d} update={refresh} busy={busy} />)}
     </div>

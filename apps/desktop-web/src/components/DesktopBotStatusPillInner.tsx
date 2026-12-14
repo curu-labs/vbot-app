@@ -1,6 +1,6 @@
-/** 桌面端右上角「云端连接」：连接状态、服务地址与登录。执行环境在输入框底栏，持久云电脑在同事详情。 */
+/** 云端状态取自当前连接。桌面宿主另提供账号与服务地址管理。 */
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
-import { CircleAlert, Cloud, LoaderCircle, RefreshCw } from 'lucide-react';
+import { ChevronDown, CircleAlert, CloudCheck, CloudOff, LoaderCircle, RefreshCw } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Alert, AlertDescription, AlertTitle } from '@vbot/ui/components/alert';
 import { Field, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
@@ -9,10 +9,11 @@ import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitl
 import { Separator } from '@vbot/ui/components/separator';
 import { cn } from '@vbot/ui/lib/utils';
 import { useStore } from '@vbot/ui/store/useStore';
-import { getRustDesktopController, type RustDesktopHostController } from '../rustDesktopBridge.ts';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { getRustDesktopController } from '../rustDesktopBridge.ts';
+import { getCloudBotBridge } from '../cloudBotBridge.ts';
 import { OPEN_CONNECTION_EVENT } from './DesktopBotStatusPill.tsx';
 
-// 状态只用颜色表达：绿=已连接，黄=连接/重连中，红=未连接或未配置。
 type Tone = 'ok' | 'warn' | 'bad';
 const TONE_TEXT: Record<Tone, string> = {
   ok: 'text-success',
@@ -25,21 +26,18 @@ const TONE_BG: Record<Tone, string> = {
   bad: 'bg-destructive',
 };
 
-export default function DesktopBotStatusPillLoaded() {
-  const controller = getRustDesktopController();
-  if (!controller) return null;
-  return <DesktopBotStatusPillInner controller={controller} />;
-}
-
-function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHostController }) {
+export default function DesktopBotStatusPillInner() {
   const id = useId();
+  const zh = useI18n().language.startsWith('zh');
+  const controller = getRustDesktopController();
+  const cloud = controller?.cloud ?? getCloudBotBridge();
   const snap = useSyncExternalStore(
-    useCallback((cb) => controller.subscribe(cb), [controller]),
-    useCallback(() => controller.getSnapshot(), [controller]),
+    useCallback((cb) => cloud.subscribe(cb), [cloud]),
+    useCallback(() => cloud.getSnapshot(), [cloud]),
   );
   const [open, setOpen] = useState(false);
-  const [draftUrl, setDraftUrl] = useState(snap.cloud.config.serverUrl);
-  const [draftToken, setDraftToken] = useState(snap.cloud.config.authToken);
+  const [draftUrl, setDraftUrl] = useState(snap.config.serverUrl);
+  const [draftToken, setDraftToken] = useState(snap.config.authToken);
   const [authMode, setAuthMode] = useState<'account' | 'token'>('account');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -48,33 +46,33 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
   const [urlInvalid, setUrlInvalid] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  const connection = snap.cloud.connectionStatus;
-  const configured = Boolean(snap.cloud.config.serverUrl);
+  const connection = snap.connectionStatus;
+  const configured = Boolean(snap.config.serverUrl);
   const cloudConnected = connection === 'connected';
   const working = connection === 'connecting' || connection === 'reconnecting';
   const cloudLabel = !configured
-    ? '待配置'
+    ? (zh ? '待配置' : 'Not configured')
     : cloudConnected
-      ? '已连接'
+      ? (zh ? '云端在线' : 'Cloud online')
       : connection === 'connecting'
-        ? '连接中'
+        ? (zh ? '连接中' : 'Connecting')
         : connection === 'reconnecting'
-          ? '正在重连'
-          : '未连接';
+          ? (zh ? '正在重连' : 'Reconnecting')
+          : (zh ? '云端离线' : 'Cloud offline');
   const tone: Tone = cloudConnected ? 'ok' : working ? 'warn' : 'bad';
-  const hint = configured ? `云端${cloudLabel}` : '云端未配置，点击填写服务地址';
-  const StatusIcon = working ? LoaderCircle : Cloud;
-  const error = actionError || (configured && !cloudConnected ? snap.cloud.lastError : null);
+  const StatusIcon = working ? LoaderCircle : cloudConnected ? CloudCheck : CloudOff;
+  const panelLabel = zh ? '云端连接' : 'Cloud connection';
+  const error = actionError || (configured && !cloudConnected ? snap.lastError : null);
 
   const resetDrafts = useCallback(() => {
-    const config = controller.getSnapshot().cloud.config;
+    const config = cloud.getSnapshot().config;
     setDraftUrl(config.serverUrl);
     setDraftToken(config.authToken);
     setPassword('');
     setActionError(null);
     setUrlInvalid(false);
     setSaved(false);
-  }, [controller]);
+  }, [cloud]);
 
   const handleOpenChange = (next: boolean) => {
     if (next) resetDrafts();
@@ -91,13 +89,14 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
   }, [resetDrafts]);
 
   const applyConnection = async (serverUrl: string, authToken: string) => {
+    if (!controller) return;
     const state = useStore.getState();
-    const changingConnection = serverUrl !== snap.cloud.config.serverUrl || authToken !== snap.cloud.config.authToken;
+    const changingConnection = serverUrl !== snap.config.serverUrl || authToken !== snap.config.authToken;
     const running = state.isLoading || state.sessionStatus === 'active'
       || [...state.sessionStates.values()].some((session) => session.sessionStatus === 'active');
     if (changingConnection && running) {
       setSaved(false);
-      setActionError('请先停止或完成正在运行的任务，再切换服务或账号。');
+      setActionError(zh ? '请先停止或完成正在运行的任务，再切换服务或账号。' : 'Finish or stop active tasks before switching servers or accounts.');
       return;
     }
     setBusy(true);
@@ -105,13 +104,13 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
     setSaved(false);
     try {
       await controller.updateCloudConnection({ serverUrl, authToken });
-      const config = controller.getSnapshot().cloud.config;
+      const config = cloud.getSnapshot().config;
       setDraftUrl(config.serverUrl);
       setDraftToken(config.authToken);
       setPassword('');
       setSaved(true);
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '连接设置保存失败，请重试。');
+      setActionError(cause instanceof Error ? cause.message : (zh ? '连接设置保存失败，请重试。' : 'Could not save the connection. Please retry.'));
     } finally {
       setBusy(false);
     }
@@ -125,7 +124,7 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
       body: JSON.stringify({ username: username.trim(), password }),
     });
     const body = (await resp.json().catch(() => ({}))) as { token?: string; error?: string };
-    if (!resp.ok || !body.token) throw new Error(body.error || '用户名或密码错误');
+    if (!resp.ok || !body.token) throw new Error(body.error || (zh ? '用户名或密码错误' : 'Incorrect username or password'));
     return body.token;
   };
 
@@ -138,7 +137,7 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
       if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) throw new Error('protocol');
     } catch {
       setUrlInvalid(true);
-      setActionError('请输入有效的 HTTP(S) 或 WS(S) 服务地址。');
+      setActionError(zh ? '请输入有效的 HTTP(S) 或 WS(S) 服务地址。' : 'Enter a valid HTTP(S) or WS(S) server address.');
       return;
     }
     setUrlInvalid(false);
@@ -148,7 +147,7 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
       return;
     }
     if (!username.trim() || !password) {
-      setActionError('请输入本地账号的用户名与密码。');
+      setActionError(zh ? '请输入本地账号的用户名与密码。' : 'Enter your local account username and password.');
       return;
     }
     setBusy(true);
@@ -159,7 +158,7 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
       await applyConnection(serverUrl, token);
     } catch (cause) {
       setBusy(false);
-      setActionError(cause instanceof Error ? cause.message : '登录失败，请重试。');
+      setActionError(cause instanceof Error ? cause.message : (zh ? '登录失败，请重试。' : 'Sign-in failed. Please retry.'));
     }
   };
 
@@ -180,90 +179,106 @@ function DesktopBotStatusPillInner({ controller }: { controller: RustDesktopHost
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
-        render={<Button variant="ghost" size="icon" className={cn('rounded-full', TONE_TEXT[tone])} />}
+        render={<Button variant="ghost" className="h-[30px] max-w-full gap-1.5 rounded-md px-1.5 text-sm font-normal text-muted-foreground @max-[670px]/desktop-stage:w-[30px] @max-[670px]/desktop-stage:px-0" />}
         data-testid="desktop-bot-status-pill"
         data-tone={tone}
-        aria-label={`云端连接：${hint}`}
-        title={`云端连接：${hint}`}
+        aria-label={panelLabel + ' · ' + cloudLabel}
+        title={panelLabel + ' · ' + cloudLabel}
       >
-        <StatusIcon className={cn(working && 'motion-safe:animate-spin')} />
+        <StatusIcon className={cn('stroke-[1.65]', TONE_TEXT[tone], working && 'motion-safe:animate-spin')} />
+        <span className="truncate @max-[670px]/desktop-stage:hidden">{cloudLabel}</span>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={8} className="w-90 max-w-[calc(100vw-16px)] max-h-[var(--available-height)] overflow-x-hidden overflow-y-auto p-4">
+      <PopoverContent align="start" sideOffset={8} className="w-90 max-w-[calc(100vw-16px)] max-h-[var(--available-height)] overflow-x-hidden overflow-y-auto p-4">
         <PopoverHeader>
-          <PopoverTitle>云端连接</PopoverTitle>
-          <PopoverDescription>{configured
-            ? '连接远程 Agent 服务并登录账号。'
-            : '填写远程 Agent 服务地址后即可开始对话。本地文件与终端仍可使用。'}</PopoverDescription>
+          <PopoverTitle className="flex items-center gap-2 text-base">
+            {panelLabel}
+            <span className="ml-auto inline-flex items-center gap-1.5 text-sm font-normal" aria-live="polite">
+              <i className={cn('size-1.5 rounded-full', TONE_BG[tone])} />
+              {cloudLabel}
+            </span>
+          </PopoverTitle>
+          <PopoverDescription className="mt-1 leading-relaxed">
+            {cloudConnected
+              ? (zh ? '关闭 App 后，已接收的云端工作会继续。需要使用本机文件时，同事会等待设备上线。'
+                : 'Cloud work continues when you close the app. Access to local files waits for this device to come online.')
+              : (zh ? '连接云端后可以查看最新进展和待办。' : 'Connect to see the latest progress and pending actions.')}
+          </PopoverDescription>
         </PopoverHeader>
-        <dl className="m-0 flex items-center justify-between gap-3 text-xs" aria-live="polite">
-          <dt className="text-muted-foreground">连接状态</dt>
-          <dd className="m-0 inline-flex items-center" title={cloudLabel}>
-            <i className={cn('size-2 rounded-full', TONE_BG[tone])} />
-            <span className="sr-only">{cloudLabel}</span>
-          </dd>
-        </dl>
         {error && (
           <Alert variant="destructive">
             <CircleAlert />
-            <AlertTitle>需要处理</AlertTitle>
+            <AlertTitle>{zh ? '需要处理' : 'Needs attention'}</AlertTitle>
             <AlertDescription className="min-w-0 [overflow-wrap:anywhere]">{error}</AlertDescription>
           </Alert>
         )}
         {configured && !cloudConnected && (
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setActionError(null); controller.cloud.connect(); }}>
+          <Button variant="outline" size="sm" disabled={busy || working} onClick={() => {
+            setActionError(null);
+            if (!controller && snap.auth.ssoEnabled && !snap.config.authToken) cloud.loginWithSso();
+            else cloud.connect();
+          }}>
             <RefreshCw data-icon="inline-start" />
-            立即重连
+            {!controller && snap.auth.ssoEnabled && !snap.config.authToken
+              ? (zh ? '登录并连接' : 'Sign in') : (zh ? '立即重连' : 'Reconnect')}
           </Button>
         )}
-        <Separator />
-        <form onSubmit={(event) => void handleSaveCloud(event)} className="flex flex-col gap-3">
-          <FieldGroup className="gap-3">
-            <Field data-invalid={urlInvalid || undefined} data-disabled={busy || undefined}>
-              <FieldLabel htmlFor={`${id}-url`}>云端服务地址</FieldLabel>
-              <Input id={`${id}-url`} value={draftUrl} onChange={(event) => { setDraftUrl(event.target.value); setUrlInvalid(false); setSaved(false); }} disabled={busy} aria-invalid={urlInvalid} placeholder="https://agent.example.com" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-            </Field>
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5">
-              {tab('account', '账号密码登录')}
-              {tab('token', '令牌连接')}
-            </div>
-            {authMode === 'account' ? (
-              <>
-                <Field data-disabled={busy || undefined}>
-                  <FieldLabel htmlFor={`${id}-user`}>用户名</FieldLabel>
-                  <Input id={`${id}-user`} value={username} onChange={(event) => { setUsername(event.target.value); setSaved(false); }} disabled={busy} autoComplete="username" autoCapitalize="none" spellCheck={false} />
+        {controller && <>
+          <Separator />
+          <details open={!cloudConnected} className="group/cloud">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-1 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+              {zh ? '连接设置' : 'Connection settings'}
+              <ChevronDown className="ml-auto size-3.5 -rotate-90 group-open/cloud:rotate-0" />
+            </summary>
+            <form onSubmit={(event) => void handleSaveCloud(event)} className="mt-2 flex flex-col gap-3">
+              <FieldGroup className="gap-3">
+                <Field data-invalid={urlInvalid || undefined} data-disabled={busy || undefined}>
+                  <FieldLabel htmlFor={`${id}-url`}>{zh ? '云端服务地址' : 'Cloud server address'}</FieldLabel>
+                  <Input id={`${id}-url`} value={draftUrl} onChange={(event) => { setDraftUrl(event.target.value); setUrlInvalid(false); setSaved(false); }} disabled={busy} aria-invalid={urlInvalid} placeholder="https://agent.example.com" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
                 </Field>
-                <Field data-disabled={busy || undefined}>
-                  <FieldLabel htmlFor={`${id}-pwd`}>密码</FieldLabel>
-                  <Input id={`${id}-pwd`} type="password" value={password} onChange={(event) => { setPassword(event.target.value); setSaved(false); }} disabled={busy} autoComplete="current-password" />
-                </Field>
-              </>
-            ) : (
-              <Field data-disabled={busy || undefined}>
-                <FieldLabel htmlFor={`${id}-token`}>访问令牌（可选）</FieldLabel>
-                <Input id={`${id}-token`} type="password" value={draftToken} onChange={(event) => { setDraftToken(event.target.value); setSaved(false); }} disabled={busy} autoComplete="off" />
-              </Field>
-            )}
-          </FieldGroup>
-          <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-xs text-muted-foreground" title={snap.cloud.auth.displayName || snap.cloud.auth.userId || undefined}>
-              {snap.cloud.auth.displayName || snap.cloud.auth.userId}
-            </span>
-            {(snap.cloud.auth.ssoEnabled || snap.cloud.auth.devLoginEnabled) && !snap.cloud.config.authToken ? (
-              <Button variant="ghost" size="xs" disabled={busy} onClick={() => void controller.startDesktopSso(draftUrl)}>
-                {snap.cloud.auth.devLoginEnabled ? '一键开发登录' : `${snap.cloud.auth.providerName || 'SSO'} 登录`}
-              </Button>
-            ) : snap.cloud.config.authToken ? (
-              <Button variant="ghost" size="xs" disabled={busy} onClick={() => void applyConnection(snap.cloud.config.serverUrl, '')}>退出账号</Button>
-            ) : null}
-          </div>
-          {saved && <p role="status" className="m-0 text-xs text-muted-foreground">已保存，连接状态见上方。</p>}
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>关闭</Button>
-            <Button type="submit" size="sm" disabled={busy}>
-              {busy ? '连接中…' : authMode === 'account' && (username.trim() || password) ? '登录并连接' : '应用设置'}
-            </Button>
-          </div>
-        </form>
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5">
+                  {tab('account', zh ? '账号密码登录' : 'Account')}
+                  {tab('token', zh ? '令牌连接' : 'Token')}
+                </div>
+                {authMode === 'account' ? (
+                  <>
+                    <Field data-disabled={busy || undefined}>
+                      <FieldLabel htmlFor={`${id}-user`}>{zh ? '用户名' : 'Username'}</FieldLabel>
+                      <Input id={`${id}-user`} value={username} onChange={(event) => { setUsername(event.target.value); setSaved(false); }} disabled={busy} autoComplete="username" autoCapitalize="none" spellCheck={false} />
+                    </Field>
+                    <Field data-disabled={busy || undefined}>
+                      <FieldLabel htmlFor={`${id}-pwd`}>{zh ? '密码' : 'Password'}</FieldLabel>
+                      <Input id={`${id}-pwd`} type="password" value={password} onChange={(event) => { setPassword(event.target.value); setSaved(false); }} disabled={busy} autoComplete="current-password" />
+                    </Field>
+                  </>
+                ) : (
+                  <Field data-disabled={busy || undefined}>
+                    <FieldLabel htmlFor={`${id}-token`}>{zh ? '访问令牌（可选）' : 'Access token (optional)'}</FieldLabel>
+                    <Input id={`${id}-token`} type="password" value={draftToken} onChange={(event) => { setDraftToken(event.target.value); setSaved(false); }} disabled={busy} autoComplete="off" />
+                  </Field>
+                )}
+              </FieldGroup>
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-xs text-muted-foreground" title={snap.auth.displayName || snap.auth.userId || undefined}>
+                  {snap.auth.displayName || snap.auth.userId}
+                </span>
+                {(snap.auth.ssoEnabled || snap.auth.devLoginEnabled) && !snap.config.authToken ? (
+                  <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => void controller.startDesktopSso(draftUrl)}>
+                    {snap.auth.devLoginEnabled ? (zh ? '一键开发登录' : 'Developer sign-in') : [snap.auth.providerName || 'SSO', zh ? '登录' : 'sign-in'].join(' ')}
+                  </Button>
+                ) : snap.config.authToken ? (
+                  <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => void applyConnection(snap.config.serverUrl, '')}>{zh ? '退出账号' : 'Sign out'}</Button>
+                ) : null}
+              </div>
+              {saved && <p role="status" className="m-0 text-xs text-muted-foreground">{zh ? '已保存，连接状态见上方。' : 'Saved. Check the connection status above.'}</p>}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>{zh ? '关闭' : 'Close'}</Button>
+                <Button type="submit" size="sm" disabled={busy}>
+                  {busy ? (zh ? '连接中…' : 'Connecting…') : authMode === 'account' && (username.trim() || password) ? (zh ? '登录并连接' : 'Sign in') : (zh ? '应用设置' : 'Apply')}
+                </Button>
+              </div>
+            </form>
+          </details>
+        </>}
       </PopoverContent>
     </Popover>
   );

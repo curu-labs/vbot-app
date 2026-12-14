@@ -8,7 +8,7 @@ export type { BashTrustDuration, BashTrustInput, BashTrustScope };
 // ErrorCode 的唯一定义在 agent-core（ErrorEvent 的 code 字段用它做类型约束），
 // 这里 re-export 保持既有 import 路径不变。
 export type { ErrorCode } from '@vbot/core-contracts/runtime';
-import type { ErrorCode } from '@vbot/core-contracts/runtime';
+import type { ChatMessageEvent, ErrorCode } from '@vbot/core-contracts/runtime';
 
 export type {
     PluginManifest,
@@ -62,6 +62,8 @@ export interface Attachment {
     lineRange?: { start: number; end?: number };
     /** Approximate content size in bytes (display only; set by host echo / history). */
     sizeBytes?: number;
+    mimeType?: string;
+    deliverableId?: string;
 }
 
 // =============================================================================
@@ -339,6 +341,9 @@ export interface HistoryChatMessage {
     structuredInput?: boolean;
     /** Attachment metadata (no content — bodies are not persisted to transcripts). */
     attachments?: Attachment[];
+    /** A persisted bubble with its own ID, not a fragment of a tool-using turn. */
+    standalone?: boolean;
+    deliverables?: ChatMessageEvent['message']['deliverables'];
     /** Thinking content (from thinking blocks) */
     thought?: string;
     /** Tool calls (from tool_use/tool_result blocks) */

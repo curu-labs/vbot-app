@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Plus, RotateCcw, Save, Sparkles, Trash2 } from 'lucide-react';
+import { ConfirmAction } from './ConfirmAction';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { Button } from '@vbot/ui/components/button';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -18,6 +20,8 @@ export function BotDetailSkillsSection({
   onStatus,
   onError,
 }: BotDetailSkillsSectionProps) {
+  const zh = useI18n().language.startsWith('zh');
+  const [deleting, setDeleting] = useState<BotSkillItem | null>(null);
   const [skills, setSkills] = useState<BotSkillItem[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -95,7 +99,7 @@ export function BotDetailSkillsSection({
   };
 
   const handleDelete = async (sk: BotSkillItem) => {
-    if (!window.confirm(`确定删除自建技能「${sk.name}」？`)) return;
+    setDeleting(null);
     setBusy(true);
     onError(null);
     try {
@@ -112,6 +116,15 @@ export function BotDetailSkillsSection({
 
   return (
     <div className="space-y-5">
+      {deleting && (
+        <ConfirmAction
+          title={zh ? '删除自建技能？' : 'Delete this skill?'}
+          description={zh ? `删除后，使用「${deleting.name}」的同事将无法继续调用这项技能。` : `Teammates using ${deleting.name} will lose access to this skill.`}
+          confirmLabel={zh ? '删除技能' : 'Delete skill'}
+          onClose={() => setDeleting(null)}
+          onConfirm={() => void handleDelete(deleting)}
+        />
+      )}
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -215,7 +228,9 @@ export function BotDetailSkillsSection({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleDelete(sk)}
+                        disabled={busy}
+                        aria-label={`删除技能 ${sk.name}`}
+                        onClick={() => setDeleting(sk)}
                         className="rounded p-1 text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="size-3" />

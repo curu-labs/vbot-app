@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, RefreshCw } from 'lucide-react';
+import { BotAvatar } from './BotAvatar.tsx';
 import { Button } from '@vbot/ui/components/button';
 import { DatePicker } from '@vbot/ui/components/DatePicker';
 import { parseIsoDate } from '@vbot/ui/utils/questionUtils';
@@ -504,7 +505,7 @@ export function UserUsageSummarySection({
                 <div key={r.key} className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                      <span>{liveBot?.avatar || (r.deleted ? '🗃️' : '🤖')}</span>
+                      {!liveBot && r.deleted ? <span>🗃️</span> : <BotAvatar bot={liveBot ?? {}} size={20} />}
                       <span className="truncate">{r.name || r.key}</span>
                     </span>
                     <span className="shrink-0 font-mono text-2xs text-muted-foreground">

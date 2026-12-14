@@ -137,6 +137,10 @@ export interface ConfirmationRequestEvent extends BaseEvent {
   type: 'confirmation_request';
   request: {
     id: string;
+    /** When present the host owns this card until permission_resolved, including during retries. */
+    response?: { submitting: boolean; error?: string };
+    canRemember?: boolean;
+    toolName?: string;
     /** Host-stamped per-prompt nonce; the answer must echo it (stale-card guard). */
     confirmationId?: string;
     confirmationType: ConfirmationType;
@@ -246,6 +250,8 @@ export interface SessionBoundEvent extends BaseEvent {
 export interface SessionCompleteEvent extends BaseEvent {
   type: 'session_complete';
   reason: 'completed' | 'cancelled' | 'error' | 'timeout' | 'max_turns_reached' | 'blocking';
+  /** An optimistic attachment send failed before its turn started. */
+  failedSend?: { messageId: string; text: string };
   /** Model steps taken in this turn, when the loop reported it. */
   turnCount?: number;
   message?: string;
@@ -300,6 +306,21 @@ export interface ChatMessageEvent extends BaseEvent {
     id: string;
     role: 'user' | 'assistant';
     content: string;
+    attachments?: {
+      type: 'file' | 'image';
+      name: string;
+      path?: string;
+      mimeType?: string;
+      sizeBytes?: number;
+      deliverableId?: string;
+    }[];
+    deliverables?: {
+      kind: 'deliverable';
+      deliverable_id: string;
+      name: string;
+      mime_type?: string;
+      size_bytes?: number;
+    }[];
     timestamp?: string;
   };
 }

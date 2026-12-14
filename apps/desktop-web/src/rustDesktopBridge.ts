@@ -1,38 +1,12 @@
-/**
- * Hybrid Native Rust Desktop + Cloud `agent-cored` Bridge (`vcoder-desktop` host adapter).
- *
- * - Activates ONLY when `window.__VCODER_RUST_DESKTOP__` is injected by `vcoder-desktop`
- *   (stays a 100% no-op inside legacy Electron `preload.ts`).
- * - Routes local IDE operations (Git status/diff/blame/commit/worktrees, confined File & Image
- *   Viewer, File Notes, native OS folder picker, and `portable-pty` interactive terminals via
- *   `window.vcoderDesktop.pty`) directly to `vcoder-desktop`'s Rust loopback API (`/api/desktop/*`).
- * - Routes AI Agent sessions, turns, tool approvals, questions, Cloud Sandbox VMs, and Enterprise
- *   OIDC SSO over WebSocket JSON-RPC 2.0 to Go `agent-cored` (`/ws/client`).
+/** Native window services and the optional local device connector.
+ * Employee sessions and file previews always use the cloud transport.
  */
 import {
-  encodeHostMessageForWire,
-  normalizeLineRange,
-  stampHostMessage,
-  type DesktopLineAttribution,
-  type DesktopWorkspaceState,
-  type DiffBaseline,
-  type FileViewerData,
-  type HostBridgeApi,
-  type HostToWebviewMessage,
-  type MultiBufferDiffItem,
-  type WebviewToHostWireMessage,
-  type WorkspaceEntriesQuery,
-  type WorkspaceEntry,
-} from '@vbot/shared';
-import { isRpcRequest, type RpcRequestEnvelope } from '@vbot/shared/rpc';
-import {
   CloudBotBridgeController,
-  buildWorkspaceEntriesFromFiles,
   type CloudBotBridgeOptions,
   type CloudBotConfig,
   type CloudBotSnapshot,
 } from './cloudBotBridge.ts';
-import type { DesktopPtyApi } from './components/inspector/inspectorUtils.ts';
 
 export interface LocalRustBotDaemonStatus {
   runner_id: string;
@@ -51,173 +25,7 @@ export interface RustDesktopSnapshot {
 declare global {
   interface Window {
     __VCODER_RUST_DESKTOP__?: Partial<CloudBotConfig> & { workspaceRoot?: string };
-    vcoderDesktop?: {
-      pty?: DesktopPtyApi;
-    };
   }
-}
-
-const THEME_CLASSES = [
-  'light',
-  'dark',
-  'vscode-light',
-  'vscode-dark',
-  'vscode-high-contrast',
-  'vscode-high-contrast-light',
-] as const;
-
-function initNativeDesktopTheme(): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const apply = (mode: 'light' | 'dark') => {
-    const root = document.documentElement;
-    if (root) {
-      root.style.colorScheme = mode;
-      root.classList.remove(...THEME_CLASSES);
-      root.classList.add(mode, 'vcoder-desktop');
-    }
-    if (document.body) {
-      document.body.classList.remove(...THEME_CLASSES);
-      document.body.classList.add(mode, 'vcoder-desktop');
-    }
-  };
-  const mq = window.matchMedia?.('(prefers-color-scheme: light)');
-  apply(mq?.matches ? 'light' : 'dark');
-  mq?.addEventListener?.('change', (ev) => apply(ev.matches ? 'light' : 'dark'));
-}
-
-export function createRustHttpPtyAdapter(
-  localApiBase: string,
-  fetchFn: typeof fetch = fetch.bind(globalThis),
-  localApiToken = '',
-): DesktopPtyApi {
-  const base = localApiBase.replace(/\/+$/, '');
-  const cursors = new Map<string, number>();
-  const dataSubs = new Set<(id: string, data: string) => void>();
-  const exitSubs = new Set<(id: string, code: number) => void>();
-  let pollTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollInFlight = false;
-  let pollDelayMs = 60;
-
-  const scheduleNextPoll = () => {
-    if (pollTimer !== null || cursors.size === 0) return;
-    pollTimer = setTimeout(() => {
-      pollTimer = null;
-      if (pollInFlight || cursors.size === 0) {
-        return;
-      }
-      pollInFlight = true;
-      const cursorObj: Record<string, number> = {};
-      for (const [id, off] of cursors) {
-        cursorObj[id] = off;
-      }
-      let hadOutput = false;
-      void fetchFn(`${base}/api/desktop/pty/poll`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-VCoder-Desktop-Token': localApiToken },
-        body: JSON.stringify({ cursors: cursorObj }),
-      })
-        .then(async (res) => {
-          if (!res.ok) return;
-          const payload = (await res.json()) as {
-            items?: Array<{
-              id: string;
-              data: string;
-              next_offset: number;
-              exited: boolean;
-              exit_code?: number;
-            }>;
-          };
-          for (const item of payload.items ?? []) {
-            if (!cursors.has(item.id)) continue;
-            cursors.set(item.id, item.next_offset);
-            if (item.data) {
-              hadOutput = true;
-              for (const cb of dataSubs) cb(item.id, item.data);
-            }
-            if (item.exited) {
-              cursors.delete(item.id);
-              const code = item.exit_code ?? 0;
-              for (const cb of exitSubs) cb(item.id, code);
-            }
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          pollInFlight = false;
-          pollDelayMs = hadOutput ? 50 : Math.min(250, pollDelayMs + 40);
-          scheduleNextPoll();
-        });
-    }, pollDelayMs);
-  };
-
-  const ensurePolling = () => {
-    pollDelayMs = 50;
-    scheduleNextPoll();
-  };
-
-  return {
-    async create(shell, args, opts) {
-      try {
-        const res = await fetchFn(`${base}/api/desktop/pty/create`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-VCoder-Desktop-Token': localApiToken },
-          body: JSON.stringify({
-            shell: shell ?? '',
-            args: args ?? [],
-            cwd: opts?.cwd,
-            env: opts?.env ?? {},
-          }),
-        });
-        const data = (await res.json()) as {
-          id?: string;
-          mode?: 'pty' | 'pipe';
-          cwd?: string;
-          error?: string;
-        };
-        if (data.id) {
-          cursors.set(data.id, 0);
-          ensurePolling();
-        }
-        return data;
-      } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err) };
-      }
-    },
-    write(id, data) {
-      void fetchFn(`${base}/api/desktop/pty/write`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-VCoder-Desktop-Token': localApiToken },
-        body: JSON.stringify({ id, data }),
-      }).catch(() => {});
-    },
-    resize(id, cols, rows) {
-      void fetchFn(`${base}/api/desktop/pty/resize`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-VCoder-Desktop-Token': localApiToken },
-        body: JSON.stringify({ id, cols, rows }),
-      }).catch(() => {});
-    },
-    kill(id) {
-      cursors.delete(id);
-      void fetchFn(`${base}/api/desktop/pty/kill`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-VCoder-Desktop-Token': localApiToken },
-        body: JSON.stringify({ id }),
-      }).catch(() => {});
-    },
-    onData(cb) {
-      dataSubs.add(cb);
-      return () => {
-        dataSubs.delete(cb);
-      };
-    },
-    onExit(cb) {
-      exitSubs.add(cb);
-      return () => {
-        exitSubs.delete(cb);
-      };
-    },
-  };
 }
 
 class LocalDesktopApiError extends Error {
@@ -233,14 +41,13 @@ export class RustDesktopHostController {
   readonly cloud: CloudBotBridgeController;
   private readonly localApiBase: string;
   private readonly fetchFn: typeof fetch;
-  private readonly emitToUi: (wireMessage: unknown) => void;
   private localBot: LocalRustBotDaemonStatus | null = null;
   private cachedSnapshot: RustDesktopSnapshot | null = null;
   private listeners = new Set<() => void>();
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private ssoPollTimer: ReturnType<typeof setInterval> | null = null;
   private ssoWatchUntil = 0;
-  private workspaceGeneration = 0;
+  private deviceGeneration = 0;
   private updatingCloudConnection = false;
 
   constructor(
@@ -250,36 +57,8 @@ export class RustDesktopHostController {
     this.localApiBase = localApiBase.replace(/\/+$/, '');
     this.fetchFn =
       cloudOptions.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : fetch);
-    const rawEmit =
-      cloudOptions.emitToUi ??
-      ((wireMessage: unknown) => {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new MessageEvent('message', { data: wireMessage }));
-        }
-      });
-
-    // Intercept cloud `session_complete` & `file_change` wire events so local Git badges refresh automatically!
-    this.emitToUi = (wireMessage: unknown) => {
-      rawEmit(wireMessage);
-      if (typeof wireMessage === 'object' && wireMessage !== null) {
-        const rec = wireMessage as {
-          type?: string;
-          data?: { type?: string; event?: { type?: string } };
-        };
-        const evtType = rec.data?.type ?? rec.data?.event?.type;
-        if (
-          rec.type === 'runtimeEvent' &&
-          (evtType === 'session_complete' || evtType === 'file_change')
-        ) {
-          void this.refreshLocalWorkspaceState();
-        }
-      }
-    };
-
     this.cloud = new CloudBotBridgeController({
       ...cloudOptions,
-      emitToUi: this.emitToUi,
-      suppressWorkspaceState: true,
       persistConfig: false,
     });
     this.cloud.subscribe(() => this.notify());
@@ -326,10 +105,6 @@ export class RustDesktopHostController {
     this.cloud.dispose();
   }
 
-  private sendHostMessage(msg: HostToWebviewMessage): void {
-    this.emitToUi(stampHostMessage(encodeHostMessageForWire(msg, 2)));
-  }
-
   private async callLocalJson<T>(path: string, body?: unknown): Promise<T> {
     const res = await this.fetchFn(`${this.localApiBase}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
@@ -349,10 +124,10 @@ export class RustDesktopHostController {
   }
 
   async pollLocalBotStatus(): Promise<void> {
-    const generation = this.workspaceGeneration;
+    const generation = this.deviceGeneration;
     try {
       const st = await this.callLocalJson<LocalRustBotDaemonStatus>('/api/desktop/status');
-      if (generation !== this.workspaceGeneration) return;
+      if (generation !== this.deviceGeneration) return;
       this.localBot = st;
       if (
         !this.updatingCloudConnection &&
@@ -371,7 +146,6 @@ export class RustDesktopHostController {
       const cfg = await this.callLocalJson<{
         serverUrl?: string;
         authToken?: string;
-        selectedRunnerId?: string;
       }>('/api/desktop/config');
       const cur = this.cloud.getSnapshot().config;
       if (
@@ -387,7 +161,6 @@ export class RustDesktopHostController {
         this.cloud.replaceConnectionConfig({
           serverUrl: cfg.serverUrl || cur.serverUrl,
           authToken: cfg.authToken,
-          selectedRunnerId: cfg.selectedRunnerId || cur.selectedRunnerId,
         });
         this.notify();
         return true;
@@ -433,13 +206,12 @@ export class RustDesktopHostController {
       }>('/api/desktop/connection', config);
       const previous = this.cloud.getSnapshot();
       const changed = result.serverUrl !== previous.config.serverUrl || result.authToken !== previous.config.authToken;
-      this.workspaceGeneration += 1;
+      this.deviceGeneration += 1;
       this.localBot = result.status;
       if (changed) {
         this.cloud.replaceConnectionConfig({
           serverUrl: result.serverUrl,
           authToken: result.authToken,
-          selectedRunnerId: result.status.runner_id,
         });
       } else if (previous.connectionStatus !== 'connected') {
         this.cloud.connect();
@@ -460,417 +232,16 @@ export class RustDesktopHostController {
     this.notify();
   }
 
-  async refreshLocalWorkspaceState(): Promise<void> {
-    try {
-      const state = await this.callLocalJson<DesktopWorkspaceState>('/api/desktop/workspace-state');
-      this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-    } catch {
-      // ignore
-    }
-  }
-
-  async fetchLocalWorkspaceEntries(params: WorkspaceEntriesQuery = {}): Promise<WorkspaceEntry[]> {
-    try {
-      const res = await this.callLocalJson<{ files?: string[]; dirs?: string[] }>('/api/desktop/workspace-files');
-      const files = Array.isArray(res.files) ? res.files : [];
-      const dirs = Array.isArray(res.dirs) ? res.dirs : [];
-      const root = this.localBot?.workspace_root ?? '';
-      return buildWorkspaceEntriesFromFiles(files, root, params, dirs);
-    } catch {
-      return [];
-    }
-  }
-
-  async refreshLocalWorkspaceEntries(): Promise<WorkspaceEntry[]> {
-    const entries = await this.fetchLocalWorkspaceEntries({ recursive: true });
-    this.sendHostMessage({ type: 'workspaceEntries', data: entries });
-    return entries;
-  }
-
-  createHostBridgeApi(): HostBridgeApi {
-    const cloudApi = this.cloud.createHostBridgeApi();
-    return {
-      postMessage: (msg: unknown) => {
-        void this.routeOutbound(msg, cloudApi);
-      },
-      getState: () => cloudApi.getState(),
-      setState: (s: unknown) => cloudApi.setState(s),
-      getCapabilities: () => ({}),
-    };
-  }
-
-  private isTargetingLocalDesktopRunner(): boolean {
-    const sel = this.cloud.getSnapshot().config.selectedRunnerId;
-    if (!sel || !this.localBot) return true;
-    return sel === this.localBot.runner_id;
-  }
-
-  private async routeOutbound(rawMsg: unknown, cloudApi: HostBridgeApi): Promise<void> {
-    const forwardToCloud = () => cloudApi.postMessage(rawMsg as WebviewToHostWireMessage);
-    // Intercept local `getWorkspaceEntries` RPC when targeting local Desktop workspace
-    if (isRpcRequest(rawMsg)) {
-      const req = rawMsg as RpcRequestEnvelope;
-      if (req.method === 'getWorkspaceEntries' && this.isTargetingLocalDesktopRunner()) {
-        const entries = await this.fetchLocalWorkspaceEntries((req.params ?? {}) as WorkspaceEntriesQuery);
-        this.sendHostMessage({ type: 'rpc:res', id: req.id, ok: true, result: entries });
-        return;
-      }
-      if (req.method === 'pickAttachments' && this.isTargetingLocalDesktopRunner()) {
-        this.sendHostMessage({ type: 'rpc:res', id: req.id, ok: true, result: { attachments: [], rejected: [] } });
-        return;
-      }
-      forwardToCloud();
-      return;
-    }
-
-    if (typeof rawMsg !== 'object' || rawMsg === null) return;
-    const msg = rawMsg as Record<string, unknown>;
-    const type = typeof msg.type === 'string' ? msg.type : '';
-
-    try {
-      switch (type) {
-        case 'getDesktopWorkspaceState':
-        case 'refreshContext':
-          if (this.isTargetingLocalDesktopRunner()) {
-            await this.refreshLocalWorkspaceState();
-            void this.refreshLocalWorkspaceEntries();
-            return;
-          }
-          forwardToCloud();
-          return;
-
-        case 'getWorkspaceEntries':
-          if (this.isTargetingLocalDesktopRunner()) {
-            const entries = await this.fetchLocalWorkspaceEntries({
-              query: typeof msg.query === 'string' ? msg.query : undefined,
-              recursive: msg.recursive === true,
-            });
-            this.sendHostMessage({ type: 'workspaceEntries', data: entries });
-            return;
-          }
-          forwardToCloud();
-          return;
-
-        case 'executeCommand':
-          if (msg.command === 'desktop.selectWorkspace') {
-            const res = await this.callLocalJson<{
-              selected?: boolean;
-              status?: LocalRustBotDaemonStatus;
-              workspaceState?: DesktopWorkspaceState;
-            }>('/api/desktop/select-workspace', {});
-            if (res.selected && res.workspaceState) {
-              this.workspaceGeneration += 1;
-              if (res.status) {
-                this.cloud.selectRunner(res.status.runner_id);
-                this.localBot = res.status;
-              }
-              this.notify();
-              this.sendHostMessage({ type: 'desktopWorkspaceState', data: res.workspaceState });
-              void this.refreshLocalWorkspaceEntries();
-            }
-            return;
-          }
-          forwardToCloud();
-          return;
-
-        case 'switchWorkspace': {
-          const path = typeof msg.path === 'string' ? msg.path : '';
-          if (!path) return;
-          const res = await this.callLocalJson<{
-            status: LocalRustBotDaemonStatus;
-            workspaceState: DesktopWorkspaceState;
-          }>('/api/desktop/switch-workspace', { workspace_root: path });
-          this.workspaceGeneration += 1;
-          this.cloud.selectRunner(res.status.runner_id);
-          this.localBot = res.status;
-          this.notify();
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: res.workspaceState });
-          void this.refreshLocalWorkspaceEntries();
-          return;
-        }
-
-        case 'removeRecentProject': {
-          const path = typeof msg.path === 'string' ? msg.path : '';
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/remove-recent-project',
-            { path },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'openProjectThread': {
-          const projectPath = typeof msg.projectPath === 'string' ? msg.projectPath : '';
-          if (projectPath && projectPath !== this.localBot?.workspace_root) {
-            const res = await this.callLocalJson<{
-              status: LocalRustBotDaemonStatus;
-              workspaceState: DesktopWorkspaceState;
-            }>('/api/desktop/switch-workspace', { workspace_root: projectPath });
-            this.workspaceGeneration += 1;
-            this.cloud.selectRunner(res.status.runner_id);
-            this.localBot = res.status;
-            this.notify();
-            this.sendHostMessage({ type: 'desktopWorkspaceState', data: res.workspaceState });
-          }
-          if (msg.createNew) {
-            if (typeof msg.worktreeName === 'string' && msg.worktreeName.trim()) {
-              await this.routeOutbound(
-                { type: 'createWorktreeSession', name: msg.worktreeName },
-                cloudApi,
-              );
-            } else {
-              cloudApi.postMessage({ type: 'newSession' });
-            }
-          } else if (typeof msg.sessionId === 'string' && msg.sessionId) {
-            cloudApi.postMessage({ type: 'loadHistory', sessionId: msg.sessionId });
-          }
-          return;
-        }
-
-        case 'openFile':
-        case 'readFile': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            forwardToCloud();
-            return;
-          }
-          const path = typeof msg.path === 'string' ? msg.path : '';
-          const lineRange = normalizeLineRange(msg.lineRange);
-          const data = await this.callLocalJson<FileViewerData>('/api/desktop/viewer/file', {
-            path,
-            line_range: lineRange,
-          });
-          if (type === 'openFile') {
-            this.sendHostMessage({ type: 'fileViewerContent', data });
-          } else {
-            this.sendHostMessage({
-              type: 'fileContent',
-              data: {
-                path: data.path,
-                content: data.content ?? null,
-                error: Boolean(data.error),
-              },
-            });
-          }
-          return;
-        }
-
-        case 'openDiff': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            forwardToCloud();
-            return;
-          }
-          const path = typeof msg.path === 'string' ? msg.path : '';
-          const data = await this.callLocalJson<FileViewerData>('/api/desktop/viewer/diff', {
-            path,
-            baseline: msg.baseline,
-            diff: msg.diff,
-          });
-          this.sendHostMessage({ type: 'fileViewerContent', data });
-          return;
-        }
-
-        case 'getMultiBufferDiffs': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            forwardToCloud();
-            return;
-          }
-          const baseline = (typeof msg.baseline === 'string' ? msg.baseline : 'head') as DiffBaseline;
-          const res = await this.callLocalJson<{
-            baseline: DiffBaseline;
-            files: MultiBufferDiffItem[];
-          }>('/api/desktop/multi-buffer-diffs', {
-            baseline,
-            paths: msg.paths,
-          });
-          this.sendHostMessage({
-            type: 'multiBufferDiffs',
-            data: res,
-            files: res.files,
-          });
-          return;
-        }
-
-        case 'getFileAttribution': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            forwardToCloud();
-            return;
-          }
-          const path = typeof msg.path === 'string' ? msg.path : '';
-          const res = await this.callLocalJson<{
-            path: string;
-            attributions: DesktopLineAttribution[];
-          }>('/api/desktop/file-attribution', { path });
-          this.sendHostMessage({ type: 'fileAttribution', data: res });
-          return;
-        }
-
-        case 'addFileNote': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            forwardToCloud();
-            return;
-          }
-          const path = typeof msg.path === 'string' ? msg.path : '';
-          const lr = normalizeLineRange(msg.lineRange) ?? [1, 1];
-          const text = typeof msg.text === 'string' ? msg.text : '';
-          const state = await this.callLocalJson<DesktopWorkspaceState>('/api/desktop/notes/add', {
-            path,
-            line_range: lr,
-            text,
-            kind: msg.kind,
-            session_id: msg.sessionId,
-          });
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'removeFileNote': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            forwardToCloud();
-            return;
-          }
-          const noteId = typeof msg.noteId === 'string' ? msg.noteId : '';
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/notes/remove',
-            { note_id: noteId },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'setThreadArchived': {
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/thread-archive',
-            {
-              session_id: msg.sessionId,
-              archived: Boolean(msg.archived),
-            },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'commitWorkspaceChanges': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            this.sendHostMessage({
-              type: 'error',
-              data: { message: '当前会话运行在云端工作区上，已拦截对本机 Git 目录的直接提交操作。' },
-            });
-            return;
-          }
-          const res = await this.callLocalJson<{
-            ok: boolean;
-            error?: string;
-            workspaceState: DesktopWorkspaceState;
-          }>('/api/desktop/git/commit', {
-            message: msg.message,
-            cwd: msg.cwd,
-          });
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: res.workspaceState });
-          if (!res.ok && res.error) {
-            this.sendHostMessage({ type: 'error', data: { message: res.error } });
-          }
-          return;
-        }
-
-        case 'discardThreadChanges': {
-          if (!this.isTargetingLocalDesktopRunner()) {
-            this.sendHostMessage({
-              type: 'error',
-              data: { message: '当前会话运行在云端工作区上，已拦截对本机 Git 目录的回滚操作。' },
-            });
-            return;
-          }
-          try {
-            const state = await this.callLocalJson<DesktopWorkspaceState>('/api/desktop/git/discard', {});
-            this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          } catch (error) {
-            if (!(error instanceof LocalDesktopApiError) || error.status !== 501) throw error;
-            // Workspace action failures must not terminate an unrelated live AI turn.
-            const state = await this.callLocalJson<DesktopWorkspaceState>('/api/desktop/workspace-state');
-            this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          }
-          return;
-        }
-
-        case 'createWorktreeSession':
-          // C2 removed session.create: each employee has exactly one resident session.
-          this.sendHostMessage({
-            type: 'error',
-            data: { message: '每位同事只有一个常驻会话，不支持为工作树新建会话。' },
-          });
-          return;
-
-        case 'cleanupWorktree': {
-          if (!this.isTargetingLocalDesktopRunner()) return;
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/cleanup',
-            {
-              path: msg.path,
-              force: Boolean(msg.force),
-            },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'syncWorktreeToMain': {
-          if (!this.isTargetingLocalDesktopRunner()) return;
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/sync',
-            { branch: msg.branch },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'attachWorktree': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) ||
-            this.cloud.getSnapshot().activeSessionId ||
-            '';
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/attach',
-            {
-              session_id: sid,
-              worktree_path: msg.worktreePath,
-              branch: msg.branch,
-            },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'detachWorktree': {
-          const sid =
-            (typeof msg.sessionId === 'string' && msg.sessionId) ||
-            this.cloud.getSnapshot().activeSessionId ||
-            '';
-          const state = await this.callLocalJson<DesktopWorkspaceState>(
-            '/api/desktop/worktree/detach',
-            { session_id: sid },
-          );
-          this.sendHostMessage({ type: 'desktopWorkspaceState', data: state });
-          return;
-        }
-
-        case 'openFileExternal':
-          await this.callLocalJson('/api/desktop/os/open', { path: msg.path, reveal: false });
-          return;
-
-        case 'revealInExplorer':
-          await this.callLocalJson('/api/desktop/os/open', { path: msg.fsPath, reveal: true });
-          return;
-
-        default:
-          forwardToCloud();
-          return;
-      }
-    } catch (err) {
-      this.sendHostMessage({
-        type: 'error',
-        data: { message: err instanceof Error ? err.message : String(err) },
-      });
-    }
+  async chooseDeviceFolder(): Promise<void> {
+    const result = await this.callLocalJson<{
+      selected: boolean;
+      status?: LocalRustBotDaemonStatus;
+    }>('/api/desktop/select-workspace', {});
+    if (!result.selected) return;
+    this.deviceGeneration += 1;
+    if (result.status) this.localBot = result.status;
+    this.notify();
+    await this.pollLocalBotStatus();
   }
 }
 
@@ -880,17 +251,12 @@ export function getRustDesktopController(): RustDesktopHostController | null {
   return activeRustDesktopController;
 }
 
-/**
- * Installs `window.acquireVsCodeApi` and `window.vcoderDesktop.pty` when hosted inside
- * the native Rust `vcoder-desktop` shell (leaving Electron preload untouched when absent).
- */
 export function installRustDesktopBridgeIfPresent(): RustDesktopHostController | null {
   if (activeRustDesktopController) return activeRustDesktopController;
   if (typeof window === 'undefined' || !window.__VCODER_RUST_DESKTOP__) {
     return null;
   }
 
-  initNativeDesktopTheme();
 
   const injected = window.__VCODER_RUST_DESKTOP__;
   const localApiUrl = injected.localDesktopApiUrl || window.location.origin;
@@ -903,13 +269,6 @@ export function installRustDesktopBridgeIfPresent(): RustDesktopHostController |
     },
   });
   activeRustDesktopController = controller;
-
-  const api = controller.createHostBridgeApi();
-  (globalThis as unknown as { acquireVsCodeApi: () => HostBridgeApi }).acquireVsCodeApi = () => api;
-  window.vcoderDesktop = {
-    ...window.vcoderDesktop,
-    pty: createRustHttpPtyAdapter(localApiUrl, fetch.bind(globalThis), injected.localDesktopApiToken),
-  };
 
   return controller;
 }

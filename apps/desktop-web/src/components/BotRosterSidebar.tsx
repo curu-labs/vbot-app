@@ -1,56 +1,44 @@
 import { useMemo, useState } from 'react';
 import {
-  BarChart3,
-  Bell,
-  Blocks,
-  Crown,
-  FolderOpen,
-  Inbox,
-  KeyRound,
-  Laptop,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PlugZap,
-  Plus,
-  Search,
-  Shield,
-  SlidersHorizontal,
-  UserPlus,
+  BarChart3, CalendarClock, ChevronDown, ChevronRight, Crown, Ellipsis, FolderClosed,
+  Inbox, KeyRound, Laptop, Moon, PanelLeftClose, PanelLeftOpen, Plug, PlugZap, Plus,
+  Search, Shield, SlidersHorizontal, Sun,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
-import { Input } from '@vbot/ui/components/input';
+import { useThemeMode } from '@vbot/ui/hooks/useThemeMode';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
+  DropdownMenuShortcut, DropdownMenuTrigger,
 } from '@vbot/ui/components/dropdown-menu';
 import { cn } from '@vbot/ui/lib/utils';
-import { OPEN_CONNECTION_EVENT } from './DesktopBotStatusPill.tsx';
 import type { CloudBotSnapshot, ConnectionStatus } from '../cloudBotBridge.ts';
-import type { BotSummary } from '../botClient.ts';
+import type { BotSummary, PendingInboxItem } from '../botClient.ts';
+import { BotAvatar } from './BotAvatar.tsx';
+import { botRoleLabel, teammateStatus } from './botIdentity.ts';
+
+const appIcons = import.meta.glob<string>('../assets/apps/*.svg', { eager: true, import: 'default' });
 
 export interface BotRosterSidebarProps {
+  onConnect: () => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   bots: BotSummary[];
   activeBot: BotSummary | null;
-  pendingCount: number;
+  pendingItems: PendingInboxItem[];
   connectionStatus: ConnectionStatus;
-  /** 已连接的外部应用，用于在「连接应用」按钮上叠放图标；status 非 ok 的显示红点。 */
-  connectedApps?: Array<{ id: string; name: string; ok: boolean }>;
+  connectedApps?: Array<{ id: string; slug: string; name: string; ok: boolean }>;
   authState?: CloudBotSnapshot['auth'];
-  desktopMode?: boolean;
   lastError: string | null;
   isBotUnread: (bot: BotSummary) => boolean;
   onSelectBot: (botId: string) => void;
   onOpenBotDetail: (botId: string) => void;
   onOpenNewBot: () => void;
   onOpenPendingInbox: () => void;
+  onOpenDeliverables: () => void;
+  onOpenRoutines: () => void;
+  onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
-  onOpenLocalFolder: () => void;
   onShowEcosystem: () => void;
   onOpenPlatformSettings?: () => void;
   onOpenUsageSummary?: () => void;
@@ -60,536 +48,300 @@ export interface BotRosterSidebarProps {
   onOpenAdminPanel?: () => void;
 }
 
-function getBotStatusBadge(bot: BotSummary, unread: boolean): {
-  label: string;
-  tone: 'warning' | 'running' | 'unread' | 'idle';
-} {
-  if (bot.has_pending || bot.turn_status === 'awaiting_approval' || bot.turn_status === 'awaiting_question') {
-    return { label: '待审批', tone: 'warning' };
-  }
-  if (bot.turn_status === 'running') {
-    return { label: '工作中', tone: 'running' };
-  }
-  if (unread) {
-    return { label: '有进展', tone: 'unread' };
-  }
-  return { label: '待命', tone: 'idle' };
-}
+const iconButton = 'inline-flex size-[30px] shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/6 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring disabled:opacity-40 [&>svg]:size-4 [&>svg]:stroke-[1.65]';
 
 export function BotRosterSidebar({
-  collapsed,
-  onToggleCollapse,
-  bots,
-  activeBot,
-  pendingCount,
-  connectionStatus,
-  connectedApps = [],
-  authState,
-  desktopMode = false,
-  lastError,
-  isBotUnread,
-  onSelectBot,
-  onOpenBotDetail,
-  onOpenNewBot,
-  onOpenPendingInbox,
-  onOpenCommandPalette,
-  onOpenLocalFolder,
-  onShowEcosystem,
-  onOpenPlatformSettings,
-  onOpenUsageSummary,
-  onOpenDeviceSettings,
-  onOpenAccountSettings,
-  isAdmin = false,
-  onOpenAdminPanel,
+  onConnect, collapsed, onToggleCollapse, bots, activeBot, pendingItems, connectionStatus,
+  connectedApps = [], authState, lastError, isBotUnread, onSelectBot, onOpenBotDetail,
+  onOpenNewBot, onOpenPendingInbox, onOpenDeliverables, onOpenRoutines, onToggleTheme,
+  onOpenCommandPalette, onShowEcosystem, onOpenPlatformSettings, onOpenUsageSummary,
+  onOpenDeviceSettings, onOpenAccountSettings, isAdmin = false, onOpenAdminPanel,
 }: BotRosterSidebarProps) {
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const filteredBots = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return bots;
-    return bots.filter(
-      (b) =>
-        b.name.toLowerCase().includes(q) ||
-        b.role.toLowerCase().includes(q) ||
-        (b.preview ?? '').toLowerCase().includes(q),
-    );
-  }, [bots, query]);
-
-  const primaryBot = useMemo(
-    () => filteredBots.find((b) => b.is_primary) ?? null,
-    [filteredBots],
+  const [teamOpen, setTeamOpen] = useState(true);
+  const zh = useI18n().language.startsWith('zh');
+  const theme = useThemeMode();
+  const pendingCount = pendingItems.length;
+  const themeLabel = theme === 'dark'
+    ? (zh ? '切换至浅色' : 'Switch to light mode')
+    : (zh ? '切换至深色' : 'Switch to dark mode');
+  const roster = useMemo(
+    () => [...bots].sort((a, b) => Number(b.is_primary) - Number(a.is_primary)),
+    [bots],
   );
-  const specialistBots = useMemo(
-    () => filteredBots.filter((b) => !b.is_primary),
-    [filteredBots],
-  );
-
   const connected = connectionStatus === 'connected';
-  const userLabel = (authState?.displayName || authState?.userId || '').trim() || '我';
+  const userLabel = (authState?.displayName || authState?.userId || '').trim() || (zh ? '我' : 'Me');
   const userInitial = Array.from(userLabel)[0]?.toUpperCase() || '?';
-
-  const openConnPanel = () => window.dispatchEvent(new Event(OPEN_CONNECTION_EVENT));
+  const userAvatar = (
+    <span aria-hidden className="grid size-[26px] shrink-0 place-items-center rounded-full bg-[var(--vc-user-avatar)] text-sm font-medium text-[var(--vc-user-avatar-foreground)]">
+      {userInitial}
+    </span>
+  );
   const appsBroken = connectedApps.some((a) => !a.ok);
   const appsTitle = !connected
-    ? '连接云端后才能连接应用'
+    ? (zh ? '连接云端后才能连接应用' : 'Connect to the cloud to manage apps')
     : connectedApps.length === 0
-      ? '连接 GitHub、飞书等外部应用，供同事按需授权'
-      : `已连接 ${connectedApps.length} 个应用${appsBroken ? '，有连接已失效' : ''}`;
-
-  if (collapsed) {
-    return (
-      <aside
-        data-slot="bot-roster-rail"
-        className="flex h-full w-13 shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar py-2.5 text-sidebar-foreground select-none"
-      >
-        <div className="flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-            title="展开同事花名册 (⌘B)"
-            aria-label="展开同事花名册"
-          >
-            <PanelLeftOpen className="size-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenPendingInbox}
-            className={cn(
-              'relative inline-flex size-9 items-center justify-center rounded-xl border transition-colors',
-              pendingCount > 0
-                ? 'border-warning/40 bg-warning-subtle text-warning-subtle-foreground'
-                : 'border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground',
-            )}
-            title={`待我处理收件箱 (${pendingCount})`}
-            aria-label="打开待我处理收件箱"
-          >
-            <Inbox className="size-4" />
-            {pendingCount > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-2xs font-bold text-white">
-                {pendingCount}
-              </span>
-            )}
-          </button>
-
-          <div className="my-0.5 h-px w-6 bg-sidebar-border" />
-
-          <div className="flex max-h-[58vh] flex-col items-center gap-1.5 overflow-y-auto">
-            {bots.map((bot) => {
-              const selected = activeBot?.bot_id === bot.bot_id;
-              const unread = isBotUnread(bot);
-              const badge = getBotStatusBadge(bot, unread);
-              return (
-                <button
-                  key={bot.bot_id}
-                  type="button"
-                  onClick={() => onSelectBot(bot.bot_id)}
-                  className={cn(
-                    'relative inline-flex size-9 items-center justify-center rounded-xl text-base transition-colors',
-                    selected
-                      ? 'bg-sidebar-accent ring-1 ring-primary/40'
-                      : 'hover:bg-sidebar-accent/70',
-                  )}
-                  title={`${bot.name} · ${badge.label}`}
-                >
-                  <span>{bot.avatar || '🤖'}</span>
-                  {badge.tone !== 'idle' && (
-                    <span
-                      className={cn(
-                        'absolute right-0.5 bottom-0.5 size-2 rounded-full ring-2 ring-sidebar',
-                        badge.tone === 'warning' && 'bg-warning',
-                        badge.tone === 'running' && 'bg-emerald-500 animate-pulse',
-                        badge.tone === 'unread' && 'bg-primary',
-                      )}
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {connected && (
-            <button
-              type="button"
-              onClick={onOpenNewBot}
-              className="inline-flex size-8 items-center justify-center rounded-lg border border-dashed border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"
-              title="添加 AI 同事"
-              aria-label="添加 AI 同事"
-            >
-              <Plus className="size-4" />
-            </button>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={onShowEcosystem}
-          disabled={!connected}
-          className="relative inline-flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground disabled:opacity-50"
-          title={appsTitle}
-          aria-label="连接应用"
-        >
-          <Blocks className="size-4" />
-          {appsBroken && <i className="absolute top-1 right-1 size-2 rounded-full bg-destructive ring-2 ring-sidebar" aria-hidden />}
-        </button>
-      </aside>
-    );
-  }
-
-  const renderBotCard = (bot: BotSummary, featured = false) => {
-    const selected = activeBot?.bot_id === bot.bot_id;
-    const unread = isBotUnread(bot);
-    const badge = getBotStatusBadge(bot, unread);
-    const subtitle = bot.preview?.trim() || 'AI 同事';
-
-    const statusDot = (
-      <span
-        className={cn(
-          'absolute size-2.5 rounded-full ring-2 ring-sidebar',
-          badge.tone === 'running' && 'bg-emerald-500 animate-pulse',
-          badge.tone === 'unread' && 'bg-primary',
-        )}
-        title={badge.label}
-      />
-    );
-
-    // 首席：居中大头像（bot-lite 的 primary-tile）
-    if (featured) {
-      return (
-        <Button
-          key={bot.bot_id}
-          variant="ghost"
-          onClick={() => onSelectBot(bot.bot_id)}
-          title={bot.name}
-          className={cn(
-            'mx-auto my-1 flex h-auto w-24 flex-col gap-1.5 rounded-xl px-1 pt-2 pb-1.5',
-            selected && 'bg-sidebar-accent',
-          )}
-        >
-          <span className="relative flex size-14 items-center justify-center rounded-full bg-muted text-2xl">
-            {bot.avatar || '🤖'}
-            <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-amber-500 text-white ring-2 ring-sidebar">
-              <Crown className="size-2.5" />
-            </span>
-            {(badge.tone === 'running' || badge.tone === 'unread') && (
-              <span className="absolute top-0 right-0">{statusDot}</span>
-            )}
-          </span>
-          <span className="max-w-full truncate text-xs font-medium">{bot.name}</span>
-          {badge.tone === 'warning' && (
-            <span className="rounded-full bg-warning-subtle px-1.5 text-2xs font-medium text-warning-subtle-foreground">
-              {badge.label}
-            </span>
-          )}
-        </Button>
-      );
-    }
-
-    // 普通同事：头像 + 名称/副标题 + 右侧状态；悬停出现设定入口
-    return (
-      <div
-        key={bot.bot_id}
-        className={cn(
-          'group relative flex min-h-13 items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors',
-          selected ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'hover:bg-sidebar-accent/60',
-        )}
-      >
-        <button
-          type="button"
-          onClick={() => onSelectBot(bot.bot_id)}
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-        >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-lg">
-            {bot.avatar || '🤖'}
-          </span>
-          <div className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-foreground">{bot.name}</span>
-            <p className="m-0 truncate text-xs text-muted-foreground">{subtitle}</p>
-          </div>
-          {badge.tone === 'warning' && (
-            <span className="shrink-0 rounded-full bg-warning-subtle px-1.5 py-0.5 text-2xs font-medium text-warning-subtle-foreground">
-              {badge.label}
-            </span>
-          )}
-          {badge.tone === 'running' && (
-            <span className="size-2 shrink-0 animate-pulse rounded-full bg-emerald-500" title={badge.label} />
-          )}
-          {badge.tone === 'unread' && <span className="size-2 shrink-0 rounded-full bg-primary" title="有新进展" />}
-        </button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          onClick={() => {
-            onSelectBot(bot.bot_id);
-            onOpenBotDetail(bot.bot_id);
-          }}
-          className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-          title="岗位设定、记忆与巡检"
-          aria-label={`${bot.name} 设定`}
-        >
-          <SlidersHorizontal />
-        </Button>
-      </div>
-    );
-  };
+      ? (zh ? '连接外部账号，再选择要授权的同事' : 'Connect accounts, then grant access to teammates')
+      : (zh
+        ? `已连接 ${connectedApps.length} 个应用${appsBroken ? '，有连接已失效' : ''}`
+        : `Connections: ${connectedApps.length}${appsBroken ? ' · Some need attention' : ''}`);
+  const navButton = cn(
+    'relative flex h-9 w-full items-center gap-[11px] rounded-md text-[13.5px] hover:bg-foreground/6 disabled:opacity-50 [&>svg]:size-[17px] [&>svg]:stroke-[1.65] [&>svg]:text-muted-foreground',
+    collapsed ? 'justify-center' : 'px-2.5',
+  );
+  const toggleLabel = collapsed ? (zh ? '展开侧栏' : 'Expand sidebar') : (zh ? '收起侧栏' : 'Collapse sidebar');
+  const addLabel = zh ? '添加 AI 同事' : 'Add teammate';
+  const connectLabel = zh ? '配置云端连接' : 'Configure cloud connection';
+  const nav = [
+    { name: zh ? '待我处理' : 'Pending inbox', Icon: Inbox, open: onOpenPendingInbox, inbox: true },
+    { name: zh ? '交付物' : 'Deliverables', Icon: FolderClosed, open: onOpenDeliverables },
+    { name: zh ? '例行工作' : 'Routines', Icon: CalendarClock, open: onOpenRoutines },
+  ];
+  const search = zh ? '搜索对话与交付物' : 'Search chats & files';
 
   return (
     <aside
-      data-slot="bot-roster-sidebar"
+      data-slot={collapsed ? 'bot-roster-rail' : 'bot-roster-sidebar'}
       data-testid="bot-roster-sidebar"
-      className="flex h-full w-66 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground select-none"
-    >
-      {/* Top actions：参照 bot-lite，圆形「收起 / 搜索 / 新建」 */}
-      <div className="flex h-13 shrink-0 items-center gap-1.5 px-3">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="rounded-full"
-          onClick={onToggleCollapse}
-          title="收起侧栏 (⌘B)"
-          aria-label="收起侧栏"
-        >
-          <PanelLeftClose />
-        </Button>
-        <span className="flex-1" />
-        <Button
-          variant="secondary"
-          size="icon"
-          className={cn('rounded-full', filterOpen && 'bg-accent')}
-          onClick={() => {
-            setFilterOpen((v) => !v);
-            setQuery('');
-          }}
-          aria-pressed={filterOpen}
-          title="搜索同事"
-          aria-label="搜索同事"
-        >
-          <Search />
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            disabled={!connected}
-            render={
-              <Button
-                variant="secondary"
-                size="icon"
-                className="rounded-full"
-                title={connected ? '新建' : '请先连接云端控制面'}
-                aria-label="新建"
-              />
-            }
-          >
-            <Plus />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-auto min-w-40 rounded-xl p-1">
-            <DropdownMenuItem onClick={onOpenNewBot}>
-              <UserPlus />
-              添加 AI 同事
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      {filterOpen && (
-        <div className="px-3 pb-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setFilterOpen(false);
-                  setQuery('');
-                }
-              }}
-              placeholder="搜索同事姓名、职责或进展…"
-              className="h-9 rounded-full bg-secondary pl-8 text-xs"
-              autoFocus
-            />
-          </div>
-        </div>
+      aria-label={zh ? '我的团队' : 'My team'}
+      className={cn(
+        'flex h-full shrink-0 flex-col border-r border-border bg-sidebar text-foreground select-none',
+        collapsed ? 'w-[54px] px-1.5 max-[806px]:hidden' : 'w-[clamp(226px,19.2vw,270px)] px-[11px] max-[806px]:w-[min(90vw,282px)] max-[806px]:shadow-pop',
       )}
-
-      {/* Global Pending Inbox Banner */}
-      <div className="px-2.5 pt-2.5">
+    >
+      <div className={cn('flex h-14 shrink-0 items-center', collapsed ? 'justify-center' : 'gap-[7px] pr-0.5 pl-[9px]')}>
+        {!collapsed && (
+          <>
+            {/* The same whale fluke as the native VBot application icon. */}
+            <svg viewBox="212 240 600 544" className="h-[25px] w-[22px] fill-current text-link dark:text-[#8cced1]" aria-hidden>
+              <path d="M236 326C347 297 443 346 512 432C581 346 677 297 788 326C774 440 695 501 592 525C573 584 545 648 512 704C479 648 451 584 432 525C329 501 250 440 236 326Z" />
+            </svg>
+            <span className="mr-auto text-xl font-semibold tracking-[-.2px] dark:text-neutral-200">VBot</span>
+          </>
+        )}
         <button
-          type="button"
-          onClick={onOpenPendingInbox}
-          data-testid="open-pending-inbox-btn"
-          className={cn(
-            'flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors',
-            pendingCount > 0
-              ? 'border-warning/40 bg-warning-subtle text-warning-subtle-foreground hover:brightness-98'
-              : 'border-sidebar-border bg-background/60 text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
-          )}
+          type="button" className={iconButton} onClick={onToggleCollapse}
+          title={`${toggleLabel} (⌘B)`} aria-label={toggleLabel}
         >
-          <span className="flex items-center gap-2 text-xs font-medium">
-            {pendingCount > 0 ? <Bell className="size-3.5 text-warning" /> : <Inbox className="size-3.5" />}
-            <span>待我处理收件箱</span>
-          </span>
-          <span
-            className={cn(
-              'rounded-full px-2 py-0.5 text-xs font-semibold',
-              pendingCount > 0
-                ? 'bg-warning text-white'
-                : 'bg-muted text-muted-foreground',
-            )}
-          >
-            {pendingCount}
-          </span>
+          {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
         </button>
       </div>
 
-      {/* Bot Roster Body */}
-      <div className="flex-1 space-y-3 overflow-y-auto px-2.5 py-3">
-        {!connected ? (
-          <div className="rounded-xl border border-dashed border-border bg-background/50 p-3.5 text-xs">
-            <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
-              <PlugZap className="size-3.5 text-warning" />
-              <span>尚未连接云端控制面</span>
-            </div>
-            <p className="mb-2.5 text-muted-foreground">
-              连接 <code className="font-mono">bot-controld</code> 后将自动为你分配持久云电脑与首席总助。
-            </p>
-            {lastError && (
-              <p className="mb-2 rounded bg-destructive/10 px-2 py-1 text-2xs text-destructive">
-                {lastError}
-              </p>
-            )}
-            <div className="flex flex-col gap-1.5">
-              <Button
-                size="sm"
-                variant="default"
-                className="w-full"
-                onClick={openConnPanel}
-              >
-                配置云端连接
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {primaryBot && renderBotCard(primaryBot, true)}
+      <button
+        type="button" onClick={onOpenCommandPalette} aria-label={search} title={`${search} (⌘K)`}
+        className={cn(
+          'flex h-[33px] shrink-0 items-center gap-2 rounded-md text-left text-[12.5px] text-muted-foreground hover:bg-foreground/6 hover:text-foreground',
+          collapsed ? 'justify-center' : 'border border-border bg-muted/70 px-[9px]',
+        )}
+      >
+        <Search size={16} strokeWidth={1.65} className="shrink-0" />
+        {!collapsed && <><span className="flex-1 truncate">{search}</span><kbd className="text-sm">⌘ K</kbd></>}
+      </button>
 
-            <section className="space-y-0.5">
-              <div className="flex items-center gap-1.5 px-2 text-xs font-semibold text-muted-foreground">
-                <span>专职同事</span>
-                <em className="ml-auto text-xs font-medium not-italic tabular-nums">{specialistBots.length}</em>
-              </div>
-              {specialistBots.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={onOpenNewBot}
-                  className="flex w-full flex-col items-center gap-1 rounded-xl border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                >
-                  <span>按职责雇佣研发、PR 审查或值班哨兵</span>
-                  <span className="font-medium text-primary">从岗位模板一键添加 →</span>
-                </button>
-              ) : (
-                <div className="space-y-0.5">
-                  {specialistBots.map((bot) => renderBotCard(bot, false))}
-                </div>
+      <nav aria-label={zh ? '团队工作' : 'Team work'} className="mt-[13px] mb-2 grid shrink-0 gap-px border-b border-border pb-[15px]">
+        {nav.map(({ name, Icon, open, inbox }) => {
+          const label = inbox ? `${name} (${pendingCount})` : name;
+          return (
+            <button key={name} type="button" data-testid={inbox ? 'open-pending-inbox-btn' : undefined}
+              onClick={open} className={navButton} title={label} aria-label={label}>
+              <Icon />
+              {!collapsed && <span>{name}</span>}
+              {inbox && pendingCount > 0 && (
+                <span className={cn(
+                  'min-w-[19px] rounded-[7px] bg-primary/15 px-1.5 text-center text-[11.5px] leading-[19px] font-semibold text-link tabular-nums dark:bg-primary/30',
+                  collapsed ? 'absolute -top-0.5 -right-1' : 'ml-auto',
+                )}>
+                  {pendingCount > 99 ? '99+' : pendingCount}
+                </span>
               )}
-            </section>
-          </>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className={cn('flex h-[34px] shrink-0 items-center', collapsed ? 'justify-center' : 'justify-between pr-px pl-[9px]')}>
+        {!collapsed && (
+          <button
+            type="button" onClick={() => setTeamOpen((open) => !open)}
+            aria-expanded={teamOpen || !connected} disabled={!connected} aria-controls="bot-roster"
+            className="flex h-7 items-center gap-1.5 rounded-sm pr-1.5 text-sm text-muted-foreground hover:text-foreground"
+          >
+            {teamOpen || !connected ? <ChevronDown size={14} strokeWidth={1.6} /> : <ChevronRight size={14} strokeWidth={1.6} />}
+            {zh ? 'AI 同事' : 'AI teammates'}
+          </button>
+        )}
+        <button
+          type="button" className={iconButton} onClick={onOpenNewBot} disabled={!connected}
+          title={connected ? addLabel : (zh ? '请先连接云端' : 'Connect to the cloud first')} aria-label={addLabel}
+        >
+          <Plus />
+        </button>
+      </div>
+
+      <div id="bot-roster" className="min-h-0 flex-1 overflow-y-auto pt-[3px] pb-3" hidden={!collapsed && !teamOpen && connected}>
+        {!connected ? (
+          <div className={cn('text-sm text-muted-foreground', collapsed ? 'flex justify-center' : 'space-y-2.5 px-2.5 py-3')}>
+            {!collapsed && (
+              <>
+                <p>{connectionStatus === 'disconnected'
+                  ? (zh ? '连接云端后即可使用 AI 同事。' : 'Connect to start working with your team.')
+                  : (zh ? '正在连接云端…' : 'Connecting to the cloud…')}</p>
+                {lastError && <p className="break-words text-destructive">{lastError}</p>}
+              </>
+            )}
+            <Button size={collapsed ? 'icon-sm' : 'sm'} variant="outline" onClick={onConnect}
+              aria-label={connectLabel} title={connectLabel}>
+              <PlugZap />
+              {!collapsed && connectLabel}
+            </Button>
+          </div>
+        ) : roster.length === 0 && !collapsed ? (
+          <button type="button" onClick={onOpenNewBot} className="w-full px-3 py-3 text-left text-sm text-muted-foreground hover:text-foreground">
+            {zh ? '从岗位模板添加同事' : 'Add a teammate from a role template'}
+          </button>
+        ) : (
+          roster.map((bot) => {
+            const selected = activeBot?.bot_id === bot.bot_id;
+            const status = teammateStatus(bot, pendingItems, isBotUnread(bot), zh);
+            const role = botRoleLabel(bot, zh);
+            const label = `${bot.name} · ${role} · ${status.label}`;
+            return (
+              <div
+                key={bot.bot_id}
+                className={cn(
+                  'group relative my-px flex items-center rounded-lg',
+                  collapsed ? 'h-[42px]' : 'h-[clamp(47px,6vh,56px)]',
+                  selected ? 'bg-sidebar-accent' : 'hover:bg-foreground/6',
+                )}
+              >
+                <button
+                  type="button" onClick={() => onSelectBot(bot.bot_id)} aria-label={label} aria-pressed={selected}
+                  title={bot.preview ? `${label}\n${bot.preview}` : label}
+                  className={cn(
+                    'flex h-full min-w-0 flex-1 items-center gap-[11px] rounded-lg text-left focus-visible:-outline-offset-2',
+                    collapsed ? 'justify-center' : 'pr-2.5 pl-2',
+                  )}
+                >
+                  <BotAvatar bot={bot} className={selected ? undefined : 'saturate-[.78] group-hover:filter-none'} />
+                  {!collapsed && (
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-[5px] text-[13.5px] font-medium dark:text-neutral-200">
+                        <span className="truncate">{bot.name}</span>
+                        {bot.is_primary && <Crown size={13} strokeWidth={1.6} className="shrink-0 text-warning" aria-label={zh ? '首席同事' : 'Chief assistant'} />}
+                      </span>
+                      <span className="mt-px block truncate text-[11.5px] leading-[1.45] text-muted-foreground">{role}</span>
+                    </span>
+                  )}
+                  {status.tone !== 'idle' && (
+                    <span
+                      className={cn(
+                        'flex max-w-[46%] shrink-0 items-center gap-1.5 text-[11.5px]',
+                        collapsed ? 'absolute right-0.5 bottom-1.5' : 'group-hover:hidden group-has-[:focus-visible]:hidden',
+                        status.tone === 'warning' ? 'text-warning' : status.tone === 'running' ? 'text-success' : 'text-link',
+                      )}
+                      aria-hidden
+                    >
+                      <i className="size-1.5 shrink-0 rounded-full bg-current" />
+                      {!collapsed && <span className="truncate">{status.label}</span>}
+                    </span>
+                  )}
+                </button>
+                {!collapsed && (
+                  <button
+                    type="button" onClick={() => onOpenBotDetail(bot.bot_id)}
+                    aria-label={zh ? `${bot.name} 设定` : `Settings for ${bot.name}`}
+                    title={zh ? '岗位设定、记忆与巡检' : 'Role, memory and routines'}
+                    className={cn(iconButton, 'mr-1 hidden group-hover:inline-flex group-has-[:focus-visible]:inline-flex')}
+                  >
+                    <SlidersHorizontal />
+                  </button>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
 
-      {/* 左下角参照 bot-lite：头像 + 个人菜单；连接与云电脑状态在右上角 */}
-      <div className="flex shrink-0 items-center gap-2.5 border-t border-sidebar-border px-4 pt-2.5 pb-3.5">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="secondary"
-                size="icon"
-                className="size-9 shrink-0 rounded-full text-sm font-semibold"
-                title={userLabel}
-                aria-label="个人菜单"
-              />
-            }
-          >
-            {userInitial}
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="start" className="w-64 rounded-xl p-1">
-            <div className="flex items-baseline justify-between gap-2 px-2.5 pt-1.5 pb-2">
-              <span className="truncate text-sm font-semibold" title={userLabel}>{userLabel}</span>
-              <span className="shrink-0 text-2xs text-muted-foreground">{isAdmin ? '管理员' : '成员'}</span>
-            </div>
-            {onOpenUsageSummary && (
-              <DropdownMenuItem disabled={!connected} onClick={onOpenUsageSummary} title="查看所有同事的 Token 用量汇总与趋势">
-                <BarChart3 />
-                用量
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            {desktopMode && (
-              <DropdownMenuItem onClick={onOpenLocalFolder} title="切换本机绑定的工作目录">
-                <FolderOpen />
-                本机目录
-              </DropdownMenuItem>
-            )}
-            {onOpenPlatformSettings && (
-              <DropdownMenuItem onClick={onOpenPlatformSettings} title="自定义模型 (BYOK) 设置">
-                <SlidersHorizontal />
-                模型设置
-              </DropdownMenuItem>
-            )}
-            {onOpenDeviceSettings && (
-              <DropdownMenuItem onClick={onOpenDeviceSettings}>
-                <Laptop />
-                我的电脑
-              </DropdownMenuItem>
-            )}
-            {onOpenAccountSettings && (
-              <DropdownMenuItem onClick={onOpenAccountSettings} title="Cursor 账号连接与本地登录密码">
-                <KeyRound />
-                账号与连接
-              </DropdownMenuItem>
-            )}
-            {isAdmin && onOpenAdminPanel && (
-              <DropdownMenuItem onClick={onOpenAdminPanel} title="打开平台管理后台（用户、应用、内置 Bot 与公共技能）">
-                <Shield />
-                管理后台
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onOpenCommandPalette} title="全局命令面板">
-              <Search />
-              命令面板
-              <DropdownMenuShortcut>⌘K</DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Button
-          variant="outline"
-          className="h-9 min-w-0 flex-1 justify-start rounded-full px-3.5 text-xs font-medium"
-          disabled={!connected}
-          onClick={onShowEcosystem}
-          title={appsTitle}
+      <div className="mt-auto shrink-0 pb-2">
+        <button
+          type="button" className={cn(navButton, 'mb-[7px]')} disabled={!connected}
+          onClick={onShowEcosystem} title={appsTitle} aria-label={zh ? '应用连接' : 'App connections'}
         >
-          <Blocks data-icon="inline-start" />
-          <span className="min-w-0 flex-1 truncate text-left">连接应用</span>
-          {connectedApps.length > 0 && (
-            <span className="flex shrink-0 items-center" aria-hidden>
-              {connectedApps.slice(0, 3).map((a, i) => (
-                <i
-                  key={a.id}
-                  className={cn(
-                    'relative flex size-5 items-center justify-center rounded-full bg-secondary text-2xs font-semibold not-italic text-secondary-foreground ring-2 ring-background',
-                    i > 0 && '-ml-1.5',
-                  )}
-                >
-                  {Array.from(a.name)[0]?.toUpperCase()}
-                  {!a.ok && <b className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-destructive ring-1 ring-background" />}
-                </i>
-              ))}
-            </span>
+          <Plug />
+          {!collapsed && (
+            <>
+              <span className="flex-1 truncate text-left">{zh ? '应用连接' : 'App connections'}</span>
+              <span className="flex items-center gap-[7px]" aria-hidden>
+                {connectedApps.slice(0, 3).map((app) => {
+                  const icon = appIcons[`../assets/apps/${app.slug}.svg`];
+                  return icon ? (
+                    <img key={app.id} src={icon} title={app.name} alt="" draggable={false}
+                      className={cn('size-[15px] object-contain',
+                        app.slug === 'github' || app.slug === 'plane' ? 'dark:invert-75' : 'saturate-90')} />
+                  ) : (
+                    <span key={app.id} title={app.name} className="grid size-4 place-items-center rounded bg-foreground/10 text-xs font-medium">
+                      {Array.from(app.name)[0]?.toUpperCase()}
+                    </span>
+                  );
+                })}
+              </span>
+            </>
           )}
-        </Button>
+          {appsBroken && <span className="absolute top-1 right-1.5 size-1.5 rounded-full bg-destructive" aria-hidden />}
+        </button>
+        <div className={cn('flex items-center gap-1.5 border-t border-border', collapsed ? 'flex-col pt-1.5' : 'pt-3 pr-[3px] pb-1 pl-[9px]')}>
+          {!collapsed && (
+            <>
+              {userAvatar}
+              <span className="min-w-0 flex-1 truncate text-base" title={userLabel}>{userLabel}</span>
+            </>
+          )}
+          <button type="button" className={iconButton} onClick={onToggleTheme} aria-label={themeLabel} title={themeLabel}>
+            {theme === 'dark' ? <Sun /> : <Moon />}
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger className={iconButton} title={userLabel} aria-label={zh ? '个人菜单' : 'Account menu'}>
+              {collapsed ? userAvatar : <Ellipsis />}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start" className="w-64 rounded-xl p-1">
+              <div className="flex items-baseline justify-between gap-2 px-2.5 pt-1.5 pb-2">
+                <span className="truncate text-sm font-semibold" title={userLabel}>{userLabel}</span>
+                <span className="shrink-0 text-2xs text-muted-foreground">{isAdmin ? (zh ? '管理员' : 'Admin') : (zh ? '成员' : 'Member')}</span>
+              </div>
+              {onOpenUsageSummary && (
+                <DropdownMenuItem disabled={!connected} onClick={onOpenUsageSummary} title={zh ? '查看所有同事的 Token 用量汇总与趋势' : 'View team token usage'}>
+                  <BarChart3 />{zh ? '用量' : 'Usage'}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              {onOpenPlatformSettings && (
+                <DropdownMenuItem onClick={onOpenPlatformSettings} title={zh ? '自定义模型 (BYOK) 设置' : 'Bring your own key (BYOK)'}>
+                  <SlidersHorizontal />{zh ? '模型设置' : 'Model settings'}
+                </DropdownMenuItem>
+              )}
+              {onOpenDeviceSettings && (
+                <DropdownMenuItem onClick={onOpenDeviceSettings}>
+                  <Laptop />{zh ? '我的电脑' : 'My computer'}
+                </DropdownMenuItem>
+              )}
+              {onOpenAccountSettings && (
+                <DropdownMenuItem onClick={onOpenAccountSettings}>
+                  <KeyRound />{zh ? '账号与连接' : 'Account & connections'}
+                </DropdownMenuItem>
+              )}
+              {isAdmin && onOpenAdminPanel && (
+                <DropdownMenuItem onClick={onOpenAdminPanel}>
+                  <Shield />{zh ? '管理后台' : 'Admin console'}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={onOpenCommandPalette}>
+                <Search />
+                {zh ? '命令面板' : 'Command palette'}
+                <DropdownMenuShortcut>⌘K</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
     </aside>
   );

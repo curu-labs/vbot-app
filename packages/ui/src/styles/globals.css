@@ -9,6 +9,8 @@
 
 @theme inline {
   /* 颜色 */
+  --color-sidebar: var(--vc-sidebar);
+  --color-sidebar-accent: var(--vc-sidebar-accent);
   --color-background: var(--vc-background);
   --color-foreground: var(--vc-foreground);
   --color-card: var(--vc-card);
@@ -314,6 +316,55 @@
   --vc-scrollbar-thumb: oklch(1 0 0 / 12%);
   --vc-scrollbar-thumb-hover: oklch(1 0 0 / 18%);
   --vc-scrollbar-thumb-active: oklch(1 0 0 / 25%);
+}
+
+/* VCoder workbench surfaces. Keep the host palette on portals as well as the stage. */
+.vcoder-desktop {
+  --vc-warning: #95611c;
+  --vc-success: #137453;
+  --vc-warning-foreground: #fff;
+  --vc-success-foreground: #fff;
+  --vc-user-avatar: #395654;
+  --vc-user-avatar-foreground: #d4e6e1;
+  --vc-background: #f8f8f8;
+  --vc-foreground: #393a3b;
+  --vc-secondary: #fff;
+  --vc-secondary-foreground: #555658;
+  --vc-muted: #eee;
+  --vc-muted-foreground: #626d6f;
+  --vc-accent: #e6e7e8;
+  --vc-sidebar: #f3f3f3;
+  --vc-sidebar-accent: #dbe8e9;
+  --vc-border: #00000018;
+  --vc-brand: #267e8b;
+  --vc-primary-foreground: #fff;
+  --vc-popover: var(--vc-secondary);
+  --vc-popover-foreground: var(--vc-foreground);
+  --vc-card: var(--vc-secondary);
+  --vc-card-foreground: var(--vc-foreground);
+  --vc-link: #267e8b;
+  --vc-link-hover: #206d79;
+  --vc-ocean-dot: rgb(60 60 60 / 3.6%);
+}
+
+.vcoder-desktop.dark {
+  --vc-background: #1b1c1d;
+  --vc-foreground: #cdcecf;
+  --vc-secondary: #202122;
+  --vc-secondary-foreground: #aeaeae;
+  --vc-muted: #29292a;
+  --vc-muted-foreground: #a3a5a7;
+  --vc-accent: #353638;
+  --vc-sidebar: #18191a;
+  --vc-sidebar-accent: #303132;
+  --vc-border: #ffffff12;
+  --vc-success: #76bfa3;
+  --vc-success-foreground: #182823;
+  --vc-warning: #e0b570;
+  --vc-warning-foreground: #24201a;
+  --vc-link: #6ebdc7;
+  --vc-link-hover: #82cad6;
+  --vc-ocean-dot: rgb(222 229 237 / 3.2%);
 }
 
 /* 自定义全局样式（@base） */

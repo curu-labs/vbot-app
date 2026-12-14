@@ -6,8 +6,8 @@
  */
 export { ChatView, MessageStream, AssistantMessage, UserMessage, TurnNav } from './chat';
 export type { TurnNavEntry } from './chat';
-export { EmptyState, DesktopGettingStarted } from './components/EmptyState';
-export type { EmptyStateProps, DesktopGettingStartedProps } from './components/EmptyState';
+export { EmptyState } from './components/EmptyState';
+export type { EmptyStateProps } from './components/EmptyState';
 export { UIHostProvider, useUIHost, resolveDefaultUIHostCapabilities, resolvePortalContainer } from './context/UIHostContext';
 export type { UIHostType, DesktopQuickAction, UIHostCapabilities, UIHostProviderProps } from './context/UIHostContext';
 export { useChatStageController } from './hooks/useChatStageController';

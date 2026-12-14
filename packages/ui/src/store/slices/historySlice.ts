@@ -84,12 +84,15 @@ function mergeHistoryMessages(historyMessages: HistoryChatMessage[]): ChatMessag
 
         const last = out[out.length - 1];
         const target =
-            last && last.role === 'assistant'
+            !msg.standalone && last && last.role === 'assistant'
                 ? last
                 : (() => {
                       const created: ChatMessage = {
                           id: msg.id,
                           role: 'assistant',
+                          timestamp: msg.timestamp,
+                          attachments: msg.attachments,
+                          deliverables: msg.deliverables,
                           content: '',
                           isComplete: true,
                       };
