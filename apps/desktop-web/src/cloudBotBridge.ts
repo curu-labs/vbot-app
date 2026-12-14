@@ -1062,6 +1062,27 @@ export class CloudBotBridgeController {
     return !actionId || card?.action_id === actionId ? card : undefined;
   }
 
+  /** Synchronous lookup of a live pending action (with full C2 preview) for a session. */
+  getPendingAction(
+    sessionId: string | null | undefined,
+    toolCallId?: string,
+    actionId?: string,
+  ): PendingCard | undefined {
+    if (!sessionId) return undefined;
+    const refs = this.actionsBySession.get(sessionId);
+    if (!refs) return undefined;
+    if (toolCallId) {
+      const byCall = refs.get(toolCallId);
+      if (byCall && (!actionId || byCall.action_id === actionId)) return byCall;
+    }
+    if (actionId) {
+      for (const card of refs.values()) {
+        if (card.action_id === actionId) return card;
+      }
+    }
+    return undefined;
+  }
+
   private setActivity(sessionId: string, text: string | null): void {
     if ((this.activityBySession[sessionId] ?? null) === text) return;
     this.activityBySession = { ...this.activityBySession, [sessionId]: text };

@@ -21,9 +21,10 @@ import {
   useChatStageController,
 } from '@vbot/ui/index';
 import type { BotSummary, PendingInboxItem } from '../botClient.ts';
-import type { TakeoverCard } from '../chat/c2Chat.ts';
+import { onboardingSetupKind, type TakeoverCard } from '../chat/c2Chat.ts';
 import type { InspectorTab } from './DesktopInspector';
 import { DesktopStageHeader } from './DesktopStageHeader';
+import { OnboardingSetupCard } from './OnboardingSetupCard';
 
 const HIGH_ENTROPY_SECRET_RE =
   /\b(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,})\b/;
@@ -56,6 +57,7 @@ export interface DesktopChatStageProps extends DeliveryControls {
   onOpenTakeover?: () => void;
   pendingItems: PendingInboxItem[];
   onOpenPendingInbox?: () => void;
+  onOnboardingCompleted?: () => void;
   onOpenPlatformSettings?: () => void;
   /** 平台模型或个人网关是否可用，null 表示未知。 */
   llmReady?: boolean | null;
@@ -82,6 +84,7 @@ export function DesktopChatStage({
   onOpenTakeover,
   pendingItems,
   onOpenPendingInbox,
+  onOnboardingCompleted,
   onOpenPlatformSettings,
   llmReady,
   onExportSessionMarkdown,
@@ -164,8 +167,17 @@ export function DesktopChatStage({
       </button>
     </aside>
   ) : null;
+  const livePending = visibleApproval
+    ? controller.getPendingAction(
+        currentSessionId,
+        visibleApproval.toolCallId,
+        visibleApproval.confirmationId || visibleApproval.id,
+      )
+    : undefined;
   const approval = visibleApproval && pendingItems.find(item =>
     item.session_id === currentSessionId && item.action_id === (visibleApproval.confirmationId || visibleApproval.id));
+  const activePendingAction = livePending ?? approval;
+  const setupKind = onboardingSetupKind(activePendingAction);
   // Without a matching file ID the action belongs to the conversation, never
   // to an arbitrary nearby file. Keep outstanding actions visible after reload.
   const unlinked = deliveries.rows.filter(row => row.actionId && !row.fileIds.some(id => files.has(id)));
@@ -375,7 +387,16 @@ export function DesktopChatStage({
               )}
             </div>
           ))}
-          {ready && visibleApproval && !switching && (visibleApproval.appConnect || visibleApproval.type === 'user_question') ? (
+          {ready && visibleApproval && !switching && setupKind && activePendingAction ? (
+            <OnboardingSetupCard
+              key={approvalIdentityKey(visibleApproval)}
+              kind={setupKind}
+              action={activePendingAction}
+              botName={activeBot.name}
+              controller={controller}
+              onCompleted={onOnboardingCompleted}
+            />
+          ) : ready && visibleApproval && !switching && visibleApproval.type === 'user_question' ? (
             <PermissionCard
               key={approvalIdentityKey(visibleApproval)}
               approval={visibleApproval}

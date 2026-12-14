@@ -10,6 +10,7 @@ import { ApprovalReview, type ApprovalDraft, type ApprovalSubmit } from './Appro
 import { InboxQuestions, type AnswerDrafts } from './InboxQuestions.tsx';
 import { pendingActionError } from '../chat/pendingActions.ts';
 import { isComment, isOutgoing } from '../chat/actionReview.ts';
+import { onboardingSetupKind } from '../chat/c2Chat.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary, PendingInboxItem } from '../botClient.ts';
 import type { PendingActionKind } from '../transport/c2.ts';
@@ -71,6 +72,7 @@ export function PendingInboxModal({
     ? focused ? [focused] : []
     : pending.filter(i => filter === 'all' || i.kind === filter).sort((a, b) => b.created_at_ms - a.created_at_ms);
   const outgoing = focused && isOutgoing(focused);
+  const focusedSetupKind = onboardingSetupKind(focused);
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
@@ -81,6 +83,8 @@ export function PendingInboxModal({
         <DialogTitle className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border py-3 pr-12 pl-5 text-[15px] font-medium">
           {outgoing ? <Send className="size-4 text-muted-foreground" /> : <Inbox className="size-4 text-muted-foreground" />}
           {outgoing ? (zh ? '核对并发送' : 'Review and send')
+            : focusedSetupKind === 'app_grant' ? (zh ? '应用授权' : 'App access')
+            : focusedSetupKind ? (zh ? '引导设置' : 'Setup')
             : focused ? labels[focused.kind] : (zh ? '待我处理' : 'Pending inbox')}
           {!focusActionId && pending.length > 0 && <span className="tabular-nums">· {pending.length}</span>}
         </DialogTitle>
@@ -118,11 +122,20 @@ export function PendingInboxModal({
             const draft = drafts.get(id) ?? {};
             const employee = bots.find(bot => bot.bot_id === item.bot_id || bot.session_id === item.session_id);
             const preview = item.preview;
-            const connect = preview?.kind === 'app_connect';
+            const setupKind = onboardingSetupKind(item);
             const reason = item.reason || preview?.description;
+            const setupHeading = setupKind === 'feishu_connect'
+              ? (zh ? '连接飞书应用' : 'Connect Feishu')
+              : setupKind === 'feishu_pair'
+                ? (zh ? '绑定飞书私聊' : 'Pair Feishu DM')
+                : setupKind === 'app_connect'
+                  ? (zh ? '连接外部应用' : 'Connect app')
+                  : setupKind === 'app_grant'
+                    ? (zh ? '授权使用应用' : 'Grant app access')
+                    : '';
             const heading = isOutgoing(item) ? (zh ? '发送消息' : 'Send message')
               : isComment(item) ? (zh ? '提交评审意见' : 'Post review')
-              : connect ? (zh ? '连接应用' : 'Connect app') : labels[item.kind];
+              : setupHeading || labels[item.kind];
             function jump() {
               useStore.setState({ preferredApprovalId: item.action_id });
               onClose();
@@ -198,8 +211,39 @@ export function PendingInboxModal({
                         )}
                       </div>
                     </div>
-                  ) : connect ? (
-                    <div className="flex justify-end"><Button onClick={jump}>{zh ? '去连接应用' : 'Connect app'}</Button></div>
+                  ) : setupKind === 'feishu_connect' || setupKind === 'feishu_pair' || setupKind === 'app_connect' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm text-muted-foreground">
+                        {setupKind === 'feishu_connect'
+                          ? (zh ? '请在对话中的飞书引导卡片里扫码创建或填写凭据。' : 'Complete Feishu setup in the chat setup card.')
+                          : setupKind === 'feishu_pair'
+                            ? (zh ? '请在对话中的配对卡片里复制指令并完成绑定。' : 'Complete Feishu DM pairing in the chat setup card.')
+                            : (zh ? '请在对话中的应用连接卡片里安全填写凭据或网页登录。' : 'Connect the app in the chat setup card.')}
+                      </span>
+                      <Button onClick={jump}>{zh ? '前往对话完成设置' : 'Open setup card'}</Button>
+                    </div>
+                  ) : setupKind === 'app_grant' ? (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => void submit(
+                          () => onRespondApproval(item, 'deny', { feedback: zh ? '用户暂不授权使用该应用' : 'User declined app access' }),
+                          zh ? '已拒绝本次应用授权。' : 'App access declined.',
+                        )}
+                      >
+                        {zh ? '暂不授权' : 'Not now'}
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => void submit(
+                          () => onRespondApproval(item, 'allow_once'),
+                          zh ? '已授权同事使用该应用。' : 'App access granted.',
+                        )}
+                      >
+                        {zh ? '授权使用' : 'Grant access'}
+                      </Button>
+                    </div>
                   ) : (
                     <ApprovalReview item={item} controller={controller} draft={draft} update={update}
                       submit={submit} onRespondApproval={onRespondApproval} />

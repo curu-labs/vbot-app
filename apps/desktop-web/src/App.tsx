@@ -466,6 +466,10 @@ function App() {
                 onOpenTakeover={openTakeover}
                 pendingItems={pendingItems}
                 onOpenPendingInbox={() => openInbox()}
+                onOnboardingCompleted={() => {
+                  bumpAppsRev();
+                  void refreshAll(false);
+                }}
                 onOpenPlatformSettings={() => {
                   setPlatformSettingsTab('byok');
                   setPlatformSettingsOpen(true);

@@ -290,6 +290,48 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v : undefined;
 }
 
+export type OnboardingSetupKind = 'feishu_connect' | 'feishu_pair' | 'app_connect' | 'app_grant';
+
+/** Classifies built-in onboarding / setup prompts that must render as dedicated setup cards instead of permission approvals. */
+export function onboardingSetupKind(
+  action: Pick<PendingActionView, 'kind' | 'tool_name' | 'preview'> | null | undefined,
+): OnboardingSetupKind | null {
+  if (!action || action.kind !== 'approval') return null;
+  const kind = action.preview?.kind;
+  if (kind === 'feishu_connect' || kind === 'feishu_pair' || kind === 'app_connect' || kind === 'app_grant') {
+    return kind;
+  }
+  switch (action.tool_name) {
+    case 'request_feishu_connect':
+      return 'feishu_connect';
+    case 'request_feishu_pair_code':
+      return 'feishu_pair';
+    case 'app_connect':
+      return 'app_connect';
+    case 'app_grant':
+      return 'app_grant';
+    default:
+      return null;
+  }
+}
+
+/** Extracts the Feishu pairing code from preview.code, or falls back to instruction / reason text. */
+export function extractFeishuPairCode(action: Pick<PendingActionView, 'preview' | 'reason'>): string {
+  const fromPreview = str(action.preview?.code);
+  if (fromPreview) return fromPreview;
+  const sources = [action.preview?.instruction, action.reason];
+  for (const text of sources) {
+    if (!text) continue;
+    const m = text.match(/绑定\s+([A-Za-z0-9_-]{4,16})/) ?? text.match(/配对码[：:]\s*([A-Za-z0-9_-]{4,16})/);
+    if (m?.[1]) return m[1];
+  }
+  return '';
+}
+
+function appAuthType(raw: string | undefined): AppConnectRequest['authType'] {
+  return raw === 'oauth' || raw === 'none' || raw === 'token' ? raw : 'token';
+}
+
 export interface ConfirmationRequestData {
   confirmationType: ConfirmationType;
   summary: string;
@@ -337,14 +379,16 @@ export function confirmationFor(action: PendingActionView & { questions?: Questi
             },
           }
         : {}),
-      ...(preview?.kind === 'app_connect' && preview.app_id
+      ...(preview?.kind === 'app_connect' && (preview.slug || preview.app_id || str(args.app))
         ? {
-            // C2 ActionPreview carries only the app id and a description for app_connect.
             appConnect: {
-              slug: preview.app_id,
-              title: preview.app_id,
-              authType: 'token',
+              slug: preview.slug || str(args.app) || preview.app_id || '',
+              title: preview.title || preview.slug || str(args.app) || preview.app_id || '',
+              authType: appAuthType(preview.auth_type),
               ...(preview.description ? { description: preview.description } : {}),
+              ...(preview.endpoint_url ? { endpointUrl: preview.endpoint_url } : {}),
+              ...(preview.token_hint ? { tokenHint: preview.token_hint } : {}),
+              ...(preview.needs_user_client ? { needsUserClient: true } : {}),
             },
           }
         : {}),

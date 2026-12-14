@@ -8,7 +8,9 @@ import {
   approvalDecision,
   bubbleFromMessage,
   confirmationFor,
+  extractFeishuPairCode,
   historyToChatMessages,
+  onboardingSetupKind,
   questionAnswers,
   questionSpecToUserQuestion,
   takeoverFromEvent,
@@ -234,4 +236,73 @@ test('report cards survive reconnect without swallowing other files or merging r
   assert.match(history[0].content, /table[.]csv/);
   assert.doesNotMatch(history[0].content, /weekly[.]pdf/);
   assert.equal(bubbleFromMessage({ ...report, direction: 'in' }).deliverables, undefined);
+});
+
+test('onboardingSetupKind separates setup actions from generic permission approvals', () => {
+  const mk = (over: Partial<PendingActionView>): PendingActionView => ({
+    action_id: 'act_setup',
+    kind: 'approval',
+    session_id: 's1',
+    tool_call_id: 'call_1',
+    tool_name: 'Bash',
+    created_at_ms: 1,
+    ...over,
+  });
+
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'request_feishu_connect', preview: { kind: 'feishu_connect' } })), 'feishu_connect');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'request_feishu_connect', preview: undefined })), 'feishu_connect');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'request_feishu_pair_code', preview: { kind: 'feishu_pair', code: 'ab12cd' } })), 'feishu_pair');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'app_connect', preview: { kind: 'app_connect', slug: 'plane' } })), 'app_connect');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'app_grant', preview: { kind: 'app_grant', slug: 'plane', title: 'Plane' } })), 'app_grant');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'app_grant', preview: undefined })), 'app_grant');
+
+  // Non-onboarding tools and non-approval kinds stay on their dedicated flows.
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'Bash' })), null);
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'pr_comment' })), null);
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'mcp__plane__create', preview: { kind: 'mcp_call', server_name: 'plane', tool_name: 'create' } })), null);
+  assert.equal(onboardingSetupKind(mk({ kind: 'question', tool_name: 'AskUserQuestion' })), null);
+  assert.equal(onboardingSetupKind(mk({ kind: 'takeover', tool_name: 'request_takeover' })), null);
+});
+
+test('extractFeishuPairCode and enriched app_connect confirmationFor', () => {
+  assert.equal(
+    extractFeishuPairCode({ preview: { kind: 'feishu_pair', code: 'f1e2d3' }, reason: 'old text' }),
+    'f1e2d3',
+  );
+  assert.equal(
+    extractFeishuPairCode({ preview: { kind: 'feishu_pair', instruction: '向飞书机器人私聊发送：绑定 9a8b7c' } }),
+    '9a8b7c',
+  );
+  assert.equal(
+    extractFeishuPairCode({ preview: undefined, reason: '飞书私聊配对码：cafe01（发送「绑定 cafe01」完成后点击确认）' }),
+    'cafe01',
+  );
+
+  const card = confirmationFor({
+    action_id: 'act_plane_1',
+    kind: 'approval',
+    session_id: 's1',
+    tool_call_id: 'call_plane_1',
+    tool_name: 'app_connect',
+    arguments: { app: 'plane' },
+    preview: {
+      kind: 'app_connect',
+      app_id: 'builtin-plane',
+      slug: 'plane',
+      title: 'Plane',
+      auth_type: 'token',
+      endpoint_url: 'https://mcp.plane.so/mcp',
+      token_hint: '在 Plane API Tokens 获取',
+      description: 'Plane 项目管理',
+    },
+    created_at_ms: 1,
+  });
+  assert.deepEqual(card.details.appConnect, {
+    slug: 'plane',
+    title: 'Plane',
+    authType: 'token',
+    description: 'Plane 项目管理',
+    endpointUrl: 'https://mcp.plane.so/mcp',
+    tokenHint: '在 Plane API Tokens 获取',
+  });
 });
