@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use vcoder_sandbox::build_scrubbed_env;
+use vbot_sandbox::build_scrubbed_env;
 
 const MAX_BUFFER_BYTES: usize = 512 * 1024;
 
@@ -116,7 +116,7 @@ impl DesktopPtyBroker {
     pub fn create(
         &self,
         req: PtyCreateRequest,
-        guard: &vcoder_fs::WorkspaceGuard,
+        guard: &vbot_fs::WorkspaceGuard,
     ) -> PtyCreateResponse {
         let id_num = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let id = format!("term_{id_num}");
@@ -403,7 +403,7 @@ mod shutdown_tests {
     #[test]
     fn shutdown_reaps_every_terminal_child() {
         let workspace = tempfile::tempdir().unwrap();
-        let guard = vcoder_fs::WorkspaceGuard::new(workspace.path()).unwrap();
+        let guard = vbot_fs::WorkspaceGuard::new(workspace.path()).unwrap();
         let broker = DesktopPtyBroker::new();
         for _ in 0..2 {
             let response = broker.create(PtyCreateRequest {

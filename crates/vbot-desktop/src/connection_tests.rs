@@ -40,7 +40,7 @@ fn switches_both_config_and_live_runner_to_new_control_plane_and_restores_after_
     let mut byte = [0u8];
     let closed = old_connection.read(&mut byte);
     assert!(matches!(closed, Ok(0)) || matches!(closed, Ok(_) if byte[0] == 0x88));
-    assert_ne!(old_engine.execute_tool(test_bash("touch stale", false), |_| {}).status, vcoder_protocol::ToolStatus::Ok);
+    assert_ne!(old_engine.execute_tool(test_bash("touch stale", false), |_| {}).status, vbot_protocol::ToolStatus::Ok);
     assert!(!workspace.path().join("stale").exists());
     let restored = resolve_desktop_connection(None, None, Some(&state)).unwrap();
     let mut cfg = supervisor.cfg.clone();
@@ -67,7 +67,7 @@ fn failed_persistence_and_invalid_urls_leave_running_configuration_unchanged() {
     let old_config = supervisor.connection_config();
     assert_eq!(post_connection(&supervisor, "https://new.example", "secret").status_code, 500);
     assert_eq!(supervisor.connection_config(), old_config);
-    assert_eq!(old_engine.execute_tool(test_bash("printf ready", false), |_| {}).status, vcoder_protocol::ToolStatus::Ok);
+    assert_eq!(old_engine.execute_tool(test_bash("printf ready", false), |_| {}).status, vbot_protocol::ToolStatus::Ok);
     for url in ["", "file:///tmp", "https://user:password@new.example", "https://new.example?token=secret"] {
         assert_eq!(post_connection(&supervisor, url, "secret").status_code, 400);
         assert_eq!(supervisor.connection_config(), old_config);
@@ -150,11 +150,11 @@ fn refuses_control_plane_switch_while_remote_pty_is_live() {
     let workspace = TempDir::new().unwrap();
     let supervisor = persistent_supervisor(workspace.path(), &workspace.path().join("desktop.json"), "https://old.example");
     let engine = supervisor.slot.read().unwrap().engine.clone();
-    let opened = engine.handle_request(vcoder_protocol::RpcRequest::new("open", "pty.open", json!({"pty_id":"remote-shell","rows":24,"cols":80})).unwrap(), |_| {});
+    let opened = engine.handle_request(vbot_protocol::RpcRequest::new("open", "pty.open", json!({"pty_id":"remote-shell","rows":24,"cols":80})).unwrap(), |_| {});
     assert!(opened.error.is_none());
     let rejected = post_connection(&supervisor, "https://new.example", "secret");
-    let snapshot = engine.handle_request(vcoder_protocol::RpcRequest::new("snapshot", "pty.snapshot", json!({"pty_id":"remote-shell"})).unwrap(), |_| {});
-    let closed = engine.handle_request(vcoder_protocol::RpcRequest::new("close", "pty.close", json!({"pty_id":"remote-shell"})).unwrap(), |_| {});
+    let snapshot = engine.handle_request(vbot_protocol::RpcRequest::new("snapshot", "pty.snapshot", json!({"pty_id":"remote-shell"})).unwrap(), |_| {});
+    let closed = engine.handle_request(vbot_protocol::RpcRequest::new("close", "pty.close", json!({"pty_id":"remote-shell"})).unwrap(), |_| {});
     assert!(closed.error.is_none());
     assert_eq!(rejected.status_code, 409);
     assert_eq!(snapshot.result.unwrap()["exited"], false);

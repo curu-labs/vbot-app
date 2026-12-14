@@ -9,14 +9,14 @@ use std::path::PathBuf;
 use std::process::Command;
 #[cfg(feature = "tauri-shell")]
 mod tauri_shell;
-use vcoder_desktop::{
+use vbot_desktop::{
     serve_local_desktop_http, DesktopBotSupervisor, DesktopShellConfig,
 };
-use vcoder_desktop::connection_config::resolve_desktop_connection;
+use vbot_desktop::connection_config::resolve_desktop_connection;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "vcoder-desktop",
+    name = "vbot-desktop",
     about = "VBot Tauri Desktop Workbench and local Runner"
 )]
 struct Cli {
@@ -216,7 +216,7 @@ fn start_desktop_host(
     let local_origin = format!("http://{}", listener.local_addr()?);
     let local_url = supervisor.bootstrap_url(&local_origin);
     eprintln!(
-        "[vcoder-desktop] Tauri host services ready (runner_id={runner_id} -> {runner_ws_url}); Workbench at {local_origin}"
+        "[vbot-desktop] Tauri host services ready (runner_id={runner_id} -> {runner_ws_url}); Workbench at {local_origin}"
     );
 
     supervisor.spawn_background_daemon();

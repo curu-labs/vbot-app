@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const selfPath = fileURLToPath(import.meta.url);
 const root = resolve(dirname(selfPath), '..');
-const desktop = resolve(root, 'crates/vcoder-desktop');
+const desktop = resolve(root, 'crates/vbot-desktop');
 
 function inspectFileKind(filePath) {
   let fd;
@@ -116,8 +116,8 @@ function main() {
     if (mode === 'build') {
       runPnpm(['exec', 'tauri', 'build', '--features', 'tauri-shell,custom-protocol', '--no-bundle', ...args, '--', '--locked'], desktop);
     } else if (mode === 'start') {
-      runBin('cargo', ['build', '--locked', '--manifest-path', 'crates/Cargo.toml', '-p', 'vcoder-desktop', '--features', 'tauri-shell']);
-      const executable = resolve(root, 'crates/target/debug', process.platform === 'win32' ? 'vcoder-desktop.exe' : 'vcoder-desktop');
+      runBin('cargo', ['build', '--locked', '--manifest-path', 'crates/Cargo.toml', '-p', 'vbot-desktop', '--features', 'tauri-shell']);
+      const executable = resolve(root, 'crates/target/debug', process.platform === 'win32' ? 'vbot-desktop.exe' : 'vbot-desktop');
       const startArgs = args.includes('--web-dist') ? args : ['--web-dist', resolve(root, 'apps/desktop-web/dist'), ...args];
       runBin(executable, startArgs);
     } else {

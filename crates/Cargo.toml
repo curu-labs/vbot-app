@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "vcoder-desktop",
+    "vbot-desktop",
 ]
 
 [workspace.package]
@@ -12,12 +12,12 @@ repository = "https://github.com/curu-labs/vbot-app"
 authors = ["VBot Contributors"]
 
 [workspace.dependencies]
-# Executor crates come from agent-core; bump the tag together with the control planes.
-vcoder-fs = { git = "https://github.com/curu-labs/agent-core", tag = "v0.3.2" }
-vcoder-protocol = { git = "https://github.com/curu-labs/agent-core", tag = "v0.3.2" }
-vcoder-runner = { git = "https://github.com/curu-labs/agent-core", tag = "v0.3.2" }
-vcoder-sandbox = { git = "https://github.com/curu-labs/agent-core", tag = "v0.3.2" }
-vcoder-search = { git = "https://github.com/curu-labs/agent-core", tag = "v0.3.2" }
+# Executor crates come from the slimmed Rust executor repo (curu-labs/agent-core, slated to rename to vbot-runner).
+vbot-fs = { git = "https://github.com/curu-labs/agent-core", tag = "v0.4.0" }
+vbot-protocol = { git = "https://github.com/curu-labs/agent-core", tag = "v0.4.0" }
+vbot-runner = { git = "https://github.com/curu-labs/agent-core", tag = "v0.4.0" }
+vbot-sandbox = { git = "https://github.com/curu-labs/agent-core", tag = "v0.4.0" }
+vbot-search = { git = "https://github.com/curu-labs/agent-core", tag = "v0.4.0" }
 anyhow = "1.0.104"
 base64 = "0.23.1"
 clap = { version = "4.6.6", features = ["derive"] }

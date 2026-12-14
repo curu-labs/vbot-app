@@ -1,11 +1,11 @@
 [package]
-name = "vcoder-desktop"
+name = "vbot-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Tauri desktop workbench and local Agent Cloud Runner host"
-default-run = "vcoder-desktop"
+default-run = "vbot-desktop"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"], optional = true }
@@ -20,11 +20,11 @@ clap.workspace = true
 portable-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-vcoder-fs.workspace = true
-vcoder-protocol.workspace = true
-vcoder-runner.workspace = true
-vcoder-sandbox.workspace = true
-vcoder-search.workspace = true
+vbot-fs.workspace = true
+vbot-protocol.workspace = true
+vbot-runner.workspace = true
+vbot-sandbox.workspace = true
+vbot-search.workspace = true
 
 [features]
 default = []

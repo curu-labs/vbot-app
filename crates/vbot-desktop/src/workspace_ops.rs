@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use vcoder_fs::WorkspaceGuard;
-use vcoder_protocol::WorkspaceSnapshotParams;
-use vcoder_search::collect_workspace_snapshot;
+use vbot_fs::WorkspaceGuard;
+use vbot_protocol::WorkspaceSnapshotParams;
+use vbot_search::collect_workspace_snapshot;
 
 const MAX_VIEWER_FILE_BYTES: u64 = 2 * 1024 * 1024;
 

@@ -6,7 +6,7 @@ use tauri::{
     Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
-use vcoder_desktop::{serve_local_desktop_http, DesktopBotSupervisor};
+use vbot_desktop::{serve_local_desktop_http, DesktopBotSupervisor};
 
 // Also clean up if setup fails before the event loop can emit Exit.
 struct DesktopHostLifetime(DesktopBotSupervisor);
@@ -44,7 +44,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             app.manage(DesktopHostLifetime(supervisor.clone()));
             std::thread::spawn(move || {
                 if let Err(error) = serve_local_desktop_http(listener, supervisor) {
-                    eprintln!("[vcoder-desktop] local host stopped: {error}");
+                    eprintln!("[vbot-desktop] local host stopped: {error}");
                 }
             });
 
@@ -70,7 +70,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
                 })
                 .on_page_load(|_, payload| {
                     if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                        eprintln!("[vcoder-desktop] Tauri workbench loaded");
+                        eprintln!("[vbot-desktop] Tauri workbench loaded");
                     }
                 })
                 .build()?;
@@ -99,7 +99,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             let has_tray = match tray {
                 Ok(_) => true,
                 Err(error) => {
-                    eprintln!("[vcoder-desktop] tray unavailable: {error}");
+                    eprintln!("[vbot-desktop] tray unavailable: {error}");
                     false
                 }
             };
