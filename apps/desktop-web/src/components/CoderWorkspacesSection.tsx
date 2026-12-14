@@ -1,6 +1,7 @@
 /** 飞书外勤管家之外的同事不需要；这里只放与「当前同事」绑定的 Coder 常驻工作区与云端研发任务。 */
 import { useCallback, useEffect, useState } from 'react';
 import { Code2, ExternalLink, Play, RefreshCw } from 'lucide-react';
+import { CodingGate } from './CodingGate.tsx';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
@@ -195,7 +196,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
             <div className="text-2xs font-medium text-muted-foreground">
               最近 VCoder Cloud 独立 Worktree 研发任务
             </div>
-            {cloudTasks.slice(0, 5).map((tk) => (
+            {cloudTasks.filter((tk, index) => index < 5 || tk.status.startsWith('awaiting_')).map((tk) => (
               <div
                 key={tk.task_id}
                 className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-2xs"
@@ -236,6 +237,9 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                     </a>
                   )}
                 </div>
+                {tk.status.startsWith('awaiting_') && (
+                  <CodingGate taskId={tk.task_id} controller={controller} refresh={loadCoderState} />
+                )}
               </div>
             ))}
           </div>

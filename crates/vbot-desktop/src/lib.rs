@@ -19,9 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use vcoder_fs::WorkspaceGuard;
-use vcoder_protocol::RunnerMode;
-use vcoder_runner::{RunnerConfig, RunnerEngine};
+use vbot_fs::WorkspaceGuard;
+use vbot_protocol::RunnerMode;
+use vbot_runner::{RunnerConfig, RunnerEngine};
 use workspace_ops::{
     cleanup_worktree, collect_desktop_workspace_state, collect_file_attribution,
     collect_multi_buffer_diffs, commit_workspace_changes, create_worktree_branch,
@@ -34,7 +34,7 @@ use workspace_ops::{
 pub struct DesktopShellConfig {
     /// Cloud `agent-cored` HTTP base URL (e.g. `http://127.0.0.1:8787`)
     pub cloud_http_url: String,
-    /// Derived or explicit `ws(s)://.../ws/runner` endpoint for the embedded `vcoder-runner`
+    /// Derived or explicit `ws(s)://.../ws/runner` endpoint for the embedded `vbot-runner`
     pub runner_ws_url: String,
     /// Optional user/device JWT token
     pub auth_token: Option<String>,
@@ -344,7 +344,7 @@ impl DesktopBotSupervisor {
         self.pty_broker.kill_all();
     }
 
-    /// Spawns the background `vcoder-runner` daemon loop with automatic reconnect.
+    /// Spawns the background `vbot-runner` daemon loop with automatic reconnect.
     /// Continues running cleanly even when UI windows are closed (Desktop Bot Mode).
     pub fn spawn_background_daemon(&self) -> thread::JoinHandle<()> {
         let sup = self.clone();
@@ -1023,7 +1023,7 @@ fn render_desktop_sso_callback_html(nonce: &str) -> String {
         return;
       }}
       title.textContent = '✅ 登录成功，已连接本机执行器';
-      desc.textContent = 'VBot 桌面窗口与内嵌 vcoder-runner 已自动同步凭据，现在可以关闭此浏览器标签页返回桌面应用。';
+      desc.textContent = 'VBot 桌面窗口与内嵌 vbot-runner 已自动同步凭据，现在可以关闭此浏览器标签页返回桌面应用。';
       setTimeout(() => {{ try {{ window.close(); }} catch {{}} }}, 600);
     }} catch (err) {{
       title.textContent = '同步桌面凭据失败';
@@ -1471,7 +1471,7 @@ mod tests {
 
         let engine = sup.slot.read().unwrap().engine.clone();
         let write_in_wt = engine.execute_tool(
-            vcoder_protocol::ToolExecuteParams {
+            vbot_protocol::ToolExecuteParams {
                 execution_id: "exec_wt_1".into(),
                 idempotency_key: String::new(),
                 session_id: "sess_wt".into(),
@@ -1479,11 +1479,11 @@ mod tests {
                 tool_name: "fs.write".into(),
                 arguments: json!({"file_path": "isolated.txt", "content": "in worktree\n"}),
                 timeout_ms: 5000,
-                sandbox_policy: vcoder_protocol::SandboxPolicy::default(),
+                sandbox_policy: vbot_protocol::SandboxPolicy::default(),
             },
             |_| {},
         );
-        assert_eq!(write_in_wt.status, vcoder_protocol::ToolStatus::Ok);
+        assert_eq!(write_in_wt.status, vbot_protocol::ToolStatus::Ok);
         assert_eq!(std::fs::read_to_string(wt_path.join("isolated.txt")).unwrap(), "in worktree\n");
         assert!(!ws.path().join("isolated.txt").exists(), "worktree session must not mutate main checkout");
 
@@ -1507,7 +1507,7 @@ mod tests {
         );
 
         let write_after_failed_cleanup = engine.execute_tool(
-            vcoder_protocol::ToolExecuteParams {
+            vbot_protocol::ToolExecuteParams {
                 execution_id: "exec_wt_still_bound".into(),
                 idempotency_key: String::new(),
                 session_id: "sess_wt".into(),
@@ -1515,11 +1515,11 @@ mod tests {
                 tool_name: "fs.write".into(),
                 arguments: json!({"file_path": "still_in_worktree.txt", "content": "kept in wt\n"}),
                 timeout_ms: 5000,
-                sandbox_policy: vcoder_protocol::SandboxPolicy::default(),
+                sandbox_policy: vbot_protocol::SandboxPolicy::default(),
             },
             |_| {},
         );
-        assert_eq!(write_after_failed_cleanup.status, vcoder_protocol::ToolStatus::Ok);
+        assert_eq!(write_after_failed_cleanup.status, vbot_protocol::ToolStatus::Ok);
         assert_eq!(std::fs::read_to_string(wt_path.join("still_in_worktree.txt")).unwrap(), "kept in wt\n");
         assert!(!ws.path().join("still_in_worktree.txt").exists(), "failed worktree cleanup must not unbind session back to main checkout");
 
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(detach_resp.status_code, 200);
 
         let write_in_main = engine.execute_tool(
-            vcoder_protocol::ToolExecuteParams {
+            vbot_protocol::ToolExecuteParams {
                 execution_id: "exec_wt_2".into(),
                 idempotency_key: String::new(),
                 session_id: "sess_wt".into(),
@@ -1541,11 +1541,11 @@ mod tests {
                 tool_name: "fs.write".into(),
                 arguments: json!({"file_path": "main_after_detach.txt", "content": "in main\n"}),
                 timeout_ms: 5000,
-                sandbox_policy: vcoder_protocol::SandboxPolicy::default(),
+                sandbox_policy: vbot_protocol::SandboxPolicy::default(),
             },
             |_| {},
         );
-        assert_eq!(write_in_main.status, vcoder_protocol::ToolStatus::Ok);
+        assert_eq!(write_in_main.status, vbot_protocol::ToolStatus::Ok);
         assert_eq!(std::fs::read_to_string(ws.path().join("main_after_detach.txt")).unwrap(), "in main\n");
 
         // Verify local desktop endpoints strictly confine paths and reject flag injection:
@@ -1646,7 +1646,7 @@ mod tests {
             if let Some(value) = line.strip_prefix("Sec-WebSocket-Key: ") { key = value.trim().into(); }
         }
         let mut stream = reader.into_inner();
-        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: {}\r\n\r\n", vcoder_runner::ws::compute_ws_accept(&key)).unwrap();
+        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: {}\r\n\r\n", vbot_runner::ws::compute_ws_accept(&key)).unwrap();
         let mut header = [0u8; 2];
         stream.read_exact(&mut header).unwrap();
         let mut len = (header[1] & 0x7f) as usize;
@@ -1724,7 +1724,7 @@ mod tests {
         assert_eq!(id_a, sup.status().runner_id);
         let old_engine = sup.slot.read().unwrap().engine.clone();
         sup.switch_workspace(next.path()).unwrap();
-        assert_ne!(old_engine.execute_tool(test_bash("touch unexpected", false), |_| {}).status, vcoder_protocol::ToolStatus::Ok);
+        assert_ne!(old_engine.execute_tool(test_bash("touch unexpected", false), |_| {}).status, vbot_protocol::ToolStatus::Ok);
         assert!(!old.path().join("unexpected").exists());
         let mut byte = [0u8];
         let closed = connection.read(&mut byte);
@@ -1745,24 +1745,24 @@ mod tests {
         let sup = regression_supervisor(old.path(), "ws://127.0.0.1:1/ws/runner");
         let active_engine = sup.slot.read().unwrap().engine.clone();
         let result = active_engine.execute_tool(test_bash("sleep 20", true), |_| {});
-        assert_eq!(result.status, vcoder_protocol::ToolStatus::Ok);
+        assert_eq!(result.status, vbot_protocol::ToolStatus::Ok);
         assert!(sup.set_bot_enabled(true).unwrap().bot_enabled);
-        assert_eq!(active_engine.execute_tool(test_bash("printf ready", false), |_| {}).status, vcoder_protocol::ToolStatus::Ok);
+        assert_eq!(active_engine.execute_tool(test_bash("printf ready", false), |_| {}).status, vbot_protocol::ToolStatus::Ok);
         sup.set_bot_enabled(false).unwrap();
         sup.switch_workspace(next.path()).unwrap();
         let engine = sup.slot.read().unwrap().engine.clone();
-        assert_ne!(engine.execute_tool(test_bash("touch unexpected", false), |_| {}).status, vcoder_protocol::ToolStatus::Ok);
+        assert_ne!(engine.execute_tool(test_bash("touch unexpected", false), |_| {}).status, vbot_protocol::ToolStatus::Ok);
         assert!(!next.path().join("unexpected").exists());
         sup.set_bot_enabled(true).unwrap();
-        assert_eq!(engine.execute_tool(test_bash("printf resumed", false), |_| {}).status, vcoder_protocol::ToolStatus::Ok);
+        assert_eq!(engine.execute_tool(test_bash("printf resumed", false), |_| {}).status, vbot_protocol::ToolStatus::Ok);
         sup.stop();
     }
 
-    pub(super) fn test_bash(command: &str, background: bool) -> vcoder_protocol::ToolExecuteParams {
-        vcoder_protocol::ToolExecuteParams {
+    pub(super) fn test_bash(command: &str, background: bool) -> vbot_protocol::ToolExecuteParams {
+        vbot_protocol::ToolExecuteParams {
             execution_id: command.into(), idempotency_key: String::new(), session_id: "test".into(), turn_id: "test".into(),
             tool_name: "bash.exec".into(), arguments: json!({"command": command, "run_in_background":background}),
-            timeout_ms: 30000, sandbox_policy: vcoder_protocol::SandboxPolicy::default(),
+            timeout_ms: 30000, sandbox_policy: vbot_protocol::SandboxPolicy::default(),
         }
     }
 

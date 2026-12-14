@@ -23,6 +23,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
+import { EmployeeAuthorizations } from './AccessSettings.tsx';
 import { Tabs, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
 import { SwitchControl } from '@vbot/ui/components/MgmtPanel';
 import { useStore } from '@vbot/ui/store/useStore';
@@ -1095,7 +1096,7 @@ export function BotDetailDrawer({
               </div>
               {deliverables.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border p-3 text-center text-muted-foreground">
-                  暂无交付物。同事可通过 deliver_file 登记报告/脚本，或通过 swe_propose_pr 自动沉淀 PR 链接。
+                  暂无交付物。同事可通过 deliver_file 登记报告/脚本，研发任务完成后会在这里显示 PR 链接。
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -1570,6 +1571,7 @@ export function BotDetailDrawer({
 
         {tab === 'integrations' && (
           <div className="space-y-4">
+            <EmployeeAuthorizations key={bot.bot_id} controller={controller} botId={bot.bot_id} grants={grants} />
             {isFeishuConcierge(bot) && (
               <FeishuConciergeSection controller={controller} onStatus={setStatusMsg} onError={setErrMsg} />
             )}

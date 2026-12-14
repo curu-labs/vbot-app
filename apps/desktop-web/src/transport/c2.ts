@@ -88,6 +88,8 @@ export interface ActionPreview {
   tool_name?: string;
   description?: string;
   app_id?: string;
+  can_remember?: boolean;
+  device_revision?: string;
   device_runner_id?: string;
   device_name?: string;
   questions?: QuestionSpec[];
@@ -138,6 +140,7 @@ export interface BackgroundTaskView {
   title: string;
   remote_id?: string;
   status: BackgroundTaskStatus;
+  cancel_requested?: boolean;
   result?: string;
   started_at_ms: number;
   ended_at_ms?: number;
@@ -508,7 +511,7 @@ const questionSpec: Shape<QuestionSpec> = {
 };
 const actionPreview: Shape<ActionPreview> = {
   kind: 'opt', server_name: 'opt', tool_name: 'opt', description: 'opt', app_id: 'opt',
-  device_runner_id: 'opt', device_name: 'opt', questions: ['opt', questionSpec], target_url: 'opt',
+  can_remember: 'opt', device_revision: 'opt', device_runner_id: 'opt', device_name: 'opt', questions: ['opt', questionSpec], target_url: 'opt',
 };
 const sessionView: Shape<SessionView> = {
   session_id: 'req', bot_id: 'req', runner_id: 'req', turn_status: 'req', active_turn_id: 'opt',
@@ -524,7 +527,7 @@ const deviceView: Shape<DeviceView> = {
 };
 const backgroundTaskView: Shape<BackgroundTaskView> = {
   handle: 'req', session_id: 'req', kind: 'req', title: 'req', remote_id: 'opt', status: 'req',
-  result: 'opt', started_at_ms: 'req', ended_at_ms: 'opt',
+  result: 'opt', cancel_requested: 'opt', started_at_ms: 'req', ended_at_ms: 'opt',
 };
 
 export const C2_SHAPES = {

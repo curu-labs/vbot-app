@@ -56,6 +56,7 @@ import {
   type TurnFailedPayload,
   type TurnSubmitResult,
 } from './transport/c2.ts';
+import { mergeTasks } from './chat/work.ts';
 import { buildClientWsUrl, clientWsProtocols, RpcError } from './transport/socket.ts';
 import {
   OpenDrafts,
@@ -244,7 +245,7 @@ export interface CloudBotSnapshot {
   /** Desktop takeovers each session's employee waits on. */
   takeoversBySession: Readonly<Record<string, readonly TakeoverCard[]>>;
   sessionDataBySession: Readonly<Record<string, SessionSideData>>;
-  /** 用户自己的模型（BYOK）已启用且有 Key；尚未读到配置时为 null。 */
+  /** 控制面确认平台模型或个人网关已配置。旧版服务或尚未读取时为 null。 */
   llmReady: boolean | null;
 }
 
@@ -435,6 +436,26 @@ function emptySideData(): SessionSideData {
 }
 
 export class CloudBotBridgeController {
+  async listTasks(sessionId: string): Promise<void> {
+    const previous = this.sessionDataBySession[sessionId]?.tasks;
+    const result = await this.callCloudRpc<{ tasks: BackgroundTaskView[] }>('tasks.list', { session_id: sessionId });
+    // Events or a cancellation may have overtaken the read.
+    if (previous === this.sessionDataBySession[sessionId]?.tasks) {
+      this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, [], result.tasks) });
+    }
+  }
+
+  async cancelTask(sessionId: string, handle: string): Promise<void> {
+    const { task } = await this.callCloudRpc<{ cancelled: boolean; task?: BackgroundTaskView }>(
+      'tasks.cancel', { session_id: sessionId, handle },
+    );
+    if (!task) return this.listTasks(sessionId);
+    if (task.handle !== handle || task.session_id !== sessionId) throw new Error('Task identity mismatch');
+    const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
+    this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, prev, [task]) });
+    if (task.status === 'running' && !task.cancel_requested) throw new Error('Stop not confirmed');
+  }
+
   private config: CloudBotConfig;
   private socket: SocketLike | null = null;
   private connectionStatus: ConnectionStatus = 'disconnected';
@@ -485,7 +506,7 @@ export class CloudBotBridgeController {
 
   private userDefaultModel = '';
   private userByokEnabled = false;
-  private userHasApiKey: boolean | null = null;
+  private llmReady: boolean | null = null;
   private discoveredModels: string[] = [];
   private platformModels: readonly PlatformModel[] = FALLBACK_PLATFORM_MODELS;
   private platformDefaultModel = FALLBACK_DEFAULT_MODEL;
@@ -552,7 +573,7 @@ export class CloudBotBridgeController {
         activityBySession: this.activityBySession,
         takeoversBySession: this.takeoversBySession,
         sessionDataBySession: this.sessionDataBySession,
-        llmReady: this.userHasApiKey === null ? null : this.userByokEnabled && this.userHasApiKey,
+        llmReady: this.llmReady,
       };
     }
     return this.cachedSnapshot;
@@ -763,7 +784,7 @@ export class CloudBotBridgeController {
     this.botBySession.clear();
     this.userDefaultModel = '';
     this.userByokEnabled = false;
-    this.userHasApiKey = null;
+    this.llmReady = null;
     this.discoveredModels = [];
     this.sendHostMessage({ type: 'sessions', data: [] });
     this.sendHostMessage({ type: 'historySessions', data: [] });
@@ -1452,7 +1473,7 @@ export class CloudBotBridgeController {
     defaultModel?: string;
     models?: string[];
     enabled?: boolean;
-    hasApiKey?: boolean;
+    llmReady?: boolean | null;
   }): Promise<void> {
     if (hint) {
       if (hint.defaultModel !== undefined) {
@@ -1463,8 +1484,8 @@ export class CloudBotBridgeController {
       if (hint.enabled !== undefined) {
         this.userByokEnabled = Boolean(hint.enabled);
       }
-      if (hint.hasApiKey !== undefined) {
-        this.userHasApiKey = hint.hasApiKey;
+      if (hint.llmReady !== undefined) {
+        this.llmReady = hint.llmReady;
       }
       if (Array.isArray(hint.models)) {
         this.discoveredModels = Array.from(
@@ -1486,6 +1507,7 @@ export class CloudBotBridgeController {
         provider_kind?: string;
         base_url?: string;
         has_api_key?: boolean;
+        llm_ready?: boolean;
         key_mask?: string;
         default_model?: string;
         enabled?: boolean;
@@ -1494,7 +1516,7 @@ export class CloudBotBridgeController {
       const dm = typeof cfg?.default_model === 'string' ? cfg.default_model.trim() : '';
       this.userDefaultModel = dm;
       this.userByokEnabled = Boolean(cfg?.enabled);
-      this.userHasApiKey = Boolean(cfg?.has_api_key || cfg?.key_mask);
+      this.llmReady = cfg?.llm_ready ?? null;
       this.updateConfig({ defaultModel: dm || this.platformDefaultModel });
       this.emitModelState(this.activeSessionId);
       this.notifyListeners();
@@ -2260,8 +2282,7 @@ export class CloudBotBridgeController {
         const t: TaskStartedPayload = p('task_started');
         const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
         this.patchSideData(sessionId, {
-          tasks: [
-            ...prev.filter((x) => x.handle !== t.handle),
+          tasks: mergeTasks(sessionId, prev, [
             {
               handle: t.handle,
               session_id: sessionId,
@@ -2271,7 +2292,7 @@ export class CloudBotBridgeController {
               ...(t.remote_id ? { remote_id: t.remote_id } : {}),
               started_at_ms: ts,
             },
-          ],
+          ]),
         });
         break;
       }
@@ -2280,7 +2301,11 @@ export class CloudBotBridgeController {
         const t: TaskFinishedPayload = p('task_finished');
         const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
         this.patchSideData(sessionId, {
-          tasks: prev.map((x) => (x.handle === t.handle ? { ...x, status: t.status, ended_at_ms: ts } : x)),
+          tasks: mergeTasks(sessionId, prev, [{
+            handle: t.handle, session_id: sessionId, kind: t.kind, title: t.title,
+            started_at_ms: prev.find((row) => row.handle === t.handle)?.started_at_ms ?? ts,
+            status: t.status, ended_at_ms: ts,
+          }]),
         });
         break;
       }
@@ -2303,7 +2328,9 @@ export class CloudBotBridgeController {
       const res = await this.callCloudRpc<{ notes: string; notes_version: number }>('session.notes', {
         session_id: sessionId,
       });
-      this.patchSideData(sessionId, { notes: res.notes ?? '', notesVersion: res.notes_version ?? 0 });
+      if (res.notes_version >= (this.sessionDataBySession[sessionId]?.notesVersion ?? 0)) {
+        this.patchSideData(sessionId, { notes: res.notes ?? '', notesVersion: res.notes_version });
+      }
     } catch {
       // the next history load brings the notes
     }

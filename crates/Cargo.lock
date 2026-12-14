@@ -4661,7 +4661,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vcoder-desktop"
+name = "vbot-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4678,17 +4678,17 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "url",
- "vcoder-fs",
- "vcoder-protocol",
- "vcoder-runner",
- "vcoder-sandbox",
- "vcoder-search",
+ "vbot-fs",
+ "vbot-protocol",
+ "vbot-runner",
+ "vbot-sandbox",
+ "vbot-search",
 ]
 
 [[package]]
-name = "vcoder-fs"
-version = "0.3.2"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.3.2#2c2efddbbcb1f97d7b435c1aaba4bcd4f270d245"
+name = "vbot-fs"
+version = "0.4.0"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.4.0#e1d5f7c660777a5e477399367e43987090b5e5cb"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -4697,9 +4697,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "vcoder-protocol"
-version = "0.3.2"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.3.2#2c2efddbbcb1f97d7b435c1aaba4bcd4f270d245"
+name = "vbot-protocol"
+version = "0.4.0"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.4.0#e1d5f7c660777a5e477399367e43987090b5e5cb"
 dependencies = [
  "serde",
  "serde_json",
@@ -4707,22 +4707,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "vcoder-pty"
-version = "0.3.2"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.3.2#2c2efddbbcb1f97d7b435c1aaba4bcd4f270d245"
+name = "vbot-pty"
+version = "0.4.0"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.4.0#e1d5f7c660777a5e477399367e43987090b5e5cb"
 dependencies = [
  "anyhow",
  "portable-pty",
  "thiserror 2.0.21",
- "vcoder-protocol",
- "vcoder-sandbox",
+ "vbot-protocol",
+ "vbot-sandbox",
  "vte",
 ]
 
 [[package]]
-name = "vcoder-runner"
-version = "0.3.2"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.3.2#2c2efddbbcb1f97d7b435c1aaba4bcd4f270d245"
+name = "vbot-runner"
+version = "0.4.0"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.4.0#e1d5f7c660777a5e477399367e43987090b5e5cb"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4733,36 +4733,36 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
- "vcoder-fs",
- "vcoder-protocol",
- "vcoder-pty",
- "vcoder-sandbox",
- "vcoder-search",
+ "vbot-fs",
+ "vbot-protocol",
+ "vbot-pty",
+ "vbot-sandbox",
+ "vbot-search",
 ]
 
 [[package]]
-name = "vcoder-sandbox"
-version = "0.3.2"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.3.2#2c2efddbbcb1f97d7b435c1aaba4bcd4f270d245"
+name = "vbot-sandbox"
+version = "0.4.0"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.4.0#e1d5f7c660777a5e477399367e43987090b5e5cb"
 dependencies = [
  "libc",
  "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "vcoder-protocol",
+ "vbot-protocol",
 ]
 
 [[package]]
-name = "vcoder-search"
-version = "0.3.2"
-source = "git+https://github.com/curu-labs/agent-core?tag=v0.3.2#2c2efddbbcb1f97d7b435c1aaba4bcd4f270d245"
+name = "vbot-search"
+version = "0.4.0"
+source = "git+https://github.com/curu-labs/agent-core?tag=v0.4.0#e1d5f7c660777a5e477399367e43987090b5e5cb"
 dependencies = [
  "regex",
  "serde",
  "thiserror 2.0.21",
- "vcoder-fs",
- "vcoder-protocol",
+ "vbot-fs",
+ "vbot-protocol",
  "walkdir",
 ]
 

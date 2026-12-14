@@ -112,8 +112,9 @@ test('a failed send leaves no row behind', () => {
 test('approval decisions map the old card choices onto C2', () => {
   assert.deepEqual(approvalDecision(false, undefined), { decision: 'deny' });
   assert.deepEqual(approvalDecision(true, undefined), { decision: 'allow_once' });
-  assert.deepEqual(approvalDecision(true, { remember: 'session' }), { decision: 'allow_always' });
-  assert.deepEqual(approvalDecision(true, { alwaysAllowTool: true }, { kind: 'mcp_call' }), { decision: 'allow_always' });
+  assert.deepEqual(approvalDecision(true, { trustAlways: true }, { kind: 'device_call', can_remember: false }), { decision: 'allow_once' });
+  assert.deepEqual(approvalDecision(true, { remember: 'session' }), { decision: 'allow_once' });
+  assert.deepEqual(approvalDecision(true, { alwaysAllowTool: true }, { kind: 'mcp_call' }), { decision: 'allow_always', remember_scope: 'bot_authorization' });
   assert.deepEqual(approvalDecision(true, { trust: { duration: 'persist' } }, { kind: 'device_call' }), {
     decision: 'allow_always',
     remember_scope: 'device_rule',

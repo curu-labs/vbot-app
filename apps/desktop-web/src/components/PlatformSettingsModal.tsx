@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Cpu, ExternalLink, KeyRound, Link2, RefreshCw, Shield, X } from 'lucide-react';
+import { DeviceSettings } from './AccessSettings.tsx';
+import { Laptop, BarChart3, Cpu, ExternalLink, KeyRound, Link2, RefreshCw, Shield, X } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
@@ -15,16 +16,17 @@ import { AdminConsoleSection } from './AdminConsoleSection.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
 
-export type PlatformSettingsTab = 'byok' | 'account' | 'usage' | 'admin';
+export type PlatformSettingsTab = 'byok' | 'devices' | 'account' | 'usage' | 'admin';
 
 // 每个入口只打开自己的内容，不在弹窗里再切换。
 const TAB_TITLE: Record<PlatformSettingsTab, string> = {
   byok: '模型设置',
   account: '账号与连接',
+  devices: '我的电脑',
   usage: '用量',
   admin: '管理后台',
 };
-const TAB_ICON = { byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
+const TAB_ICON = { devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
 
 interface PlatformSettingsModalProps {
   open: boolean;
@@ -50,6 +52,7 @@ export function PlatformSettingsModal({
   const [apiKey, setApiKey] = useState('');
   const [keyMask, setKeyMask] = useState('');
   const [defaultModel, setDefaultModel] = useState('');
+  const [contextWindow, setContextWindow] = useState('');
   const [enabled, setEnabled] = useState(false);
   const [probedModels, setProbedModels] = useState<string[]>([]);
   // Without the user's own gateway the default must be a platform model.
@@ -115,11 +118,12 @@ export function PlatformSettingsModal({
         setBaseUrl(nextBaseUrl);
         setKeyMask(cfg.key_mask || '');
         setDefaultModel(nextDefaultModel);
+        setContextWindow(cfg.context_window ? String(cfg.context_window) : '');
         setEnabled(nextEnabled);
         void controller.syncUserLLMConfig({
           defaultModel: nextDefaultModel,
           enabled: nextEnabled,
-          hasApiKey: Boolean(cfg.has_api_key || cfg.key_mask),
+          llmReady: cfg.llm_ready ?? null,
         });
         if (cfg.has_api_key || cfg.key_mask) {
           try {
@@ -265,11 +269,13 @@ export function PlatformSettingsModal({
     setErr(null);
     setMsg(null);
     try {
+      if (enabled && !defaultModel.trim()) throw new Error('请指定个人网关模型');
       const saved = await controller.callCloudRpc<UserLLMConfigInfo>('user.llm.save', {
         provider_kind: providerKind,
         base_url: baseUrl.trim(),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-        default_model: defaultModel.trim(),
+        default_model: enabled ? defaultModel.trim() : '',
+        ...(enabled ? { context_window: Number(contextWindow) } : {}),
         enabled,
       });
       setKeyMask(saved.key_mask || '');
@@ -279,7 +285,7 @@ export function PlatformSettingsModal({
       void controller.syncUserLLMConfig({
         defaultModel: saved.default_model || '',
         enabled: Boolean(saved.enabled),
-        hasApiKey: Boolean(saved.has_api_key || saved.key_mask),
+        llmReady: saved.llm_ready ?? null,
         ...(probedModels.length > 0 ? { models: probedModels } : {}),
       });
       onClose();
@@ -328,6 +334,8 @@ export function PlatformSettingsModal({
           )}
 
           {tab === 'usage' && <UserUsageSummarySection controller={controller} bots={bots} />}
+
+          {tab === 'devices' && <DeviceSettings controller={controller} />}
 
           {tab === 'account' && (
             <div className="space-y-4">
@@ -458,7 +466,7 @@ export function PlatformSettingsModal({
             <form onSubmit={(e) => void handleSaveByok(e)} className="space-y-5">
               <div role="radiogroup" aria-label="模型来源" className="grid grid-cols-2 gap-2">
                 {[
-                  { on: false, title: '平台模型', desc: '使用平台提供的网关，无需配置' },
+                  { on: false, title: '平台模型', desc: '使用管理员配置的平台网关' },
                   { on: true, title: '自己的网关', desc: '用你的 API Key，接管所有 AI 同事' },
                 ].map(({ on, title, desc }) => (
                   <button
@@ -562,17 +570,19 @@ export function PlatformSettingsModal({
                 <div className="flex items-baseline justify-between">
                   <span className="text-xs font-medium text-foreground">默认模型</span>
                   <span className="text-2xs text-muted-foreground">
-                    {modelChoices.length > 0 ? `${modelChoices.length} 个可选` : ''}
+                    {enabled && modelChoices.length > 0 ? `${modelChoices.length} 个可选` : ''}
                   </span>
                 </div>
-                {modelChoices.length > 0 ? (
+                {!enabled ? (
+                  <p className="m-0 text-xs text-muted-foreground">平台按工作用途自动选择模型。</p>
+                ) : modelChoices.length > 0 ? (
                   <ModelPicker
                     models={modelChoices}
                     value={defaultModel}
                     onChange={setDefaultModel}
-                    emptyLabel={enabled ? undefined : `平台默认（${controller.getPlatformDefaultModel()}）`}
+                    emptyLabel="请选择个人网关模型"
                   />
-                ) : enabled ? (
+                ) : (
                   <>
                     <Input
                       aria-label="默认模型"
@@ -585,10 +595,15 @@ export function PlatformSettingsModal({
                       填好密钥后点「获取模型」，可以直接从列表里选。
                     </p>
                   </>
-                ) : (
-                  <p className="m-0 rounded-lg border border-dashed border-border px-3 py-3 text-muted-foreground">
-                    平台暂时没有可选模型，将使用平台默认。
-                  </p>
+                )}
+                {enabled && (
+                  <label className="block space-y-1 pt-2">
+                    <span className="text-xs font-medium">上下文上限（Token）</span>
+                    <Input type="number" min={1} max={2147483647} step={1}
+                      value={contextWindow} onChange={(event) => setContextWindow(event.target.value)}
+                      placeholder="留空使用默认窗口" />
+                    <span className="text-2xs text-muted-foreground">对话、笔记整理与记忆整理共用此模型和窗口。</span>
+                  </label>
                 )}
               </div>
 

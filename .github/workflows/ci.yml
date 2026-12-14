@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: curu-labs/vbot-controld
-          ref: feat/digital-employee-runtime
+          ref: 2a9f9c0525ad02d754c5748f12d18d0667f88571 # C2 v2.0.2
           path: _deps/vbot-controld
           token: ${{ secrets.VBOT_CONTROLD_TOKEN || github.token }}
           sparse-checkout: api
@@ -44,7 +44,7 @@ jobs:
         run: node --test packages/ui/src/utils/questionUtils.test.ts
 
   rust:
-    name: Rust Desktop Host (embedded runner from agent-core)
+    name: Rust Desktop Host (embedded vbot-runner from agent-core)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,4 +62,4 @@ jobs:
         run: |
           mkdir -p apps/desktop-web/dist
           test -f apps/desktop-web/dist/index.html || printf '<!doctype html><html></html>\n' > apps/desktop-web/dist/index.html
-          cargo check --locked --manifest-path crates/Cargo.toml -p vcoder-desktop --features tauri-shell,custom-protocol
+          cargo check --locked --manifest-path crates/Cargo.toml -p vbot-desktop --features tauri-shell,custom-protocol

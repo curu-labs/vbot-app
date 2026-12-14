@@ -2,7 +2,7 @@
  * 会话标题与工作区上下文；文件、变更、终端统一从这里打开。
  * 面板承载位置由 Desktop Shell 决定，标题栏不持有会话或终端状态。
  */
-import { ArrowUp, ChevronRight, Crown, Diff, Download, Ellipsis, Folder, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
+import { ListChecks, ArrowUp, ChevronRight, Crown, Diff, Download, Ellipsis, Folder, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
 import { useMemo } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
 import { shallow } from '@vbot/ui/store/createStore';
@@ -209,6 +209,22 @@ export function DesktopStageHeader({
           role="group"
           aria-label={labels.panels}
         >
+          {activeBot && (
+            <Button
+              variant="ghost"
+              size="icon"
+              data-slot="desktop-stage-pane-btn"
+              data-pane="work"
+              data-active={activeInspectorTab === 'work' ? 'true' : 'false'}
+              className={paneBtn(activeInspectorTab === 'work')}
+              onClick={() => onToggleInspectorTab('work')}
+              title={zh ? '后台任务、笔记与工作过程' : 'Tasks, notes and activity'}
+              aria-label={zh ? '员工工作记录' : 'Employee activity'}
+              aria-pressed={activeInspectorTab === 'work'}
+            >
+              <ListChecks />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"

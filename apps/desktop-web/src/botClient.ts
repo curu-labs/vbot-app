@@ -20,7 +20,6 @@ export interface BotSummary {
   role: string;
   first_skill?: string;
   instructions: string;
-  model: string;
   runner_id: string;
   tools_allowlist: string[];
   require_rules: string[];
@@ -57,7 +56,6 @@ export interface CreateBotParams {
   avatar?: string;
   role?: string;
   instructions?: string;
-  model?: string;
   tools_allowlist?: string[];
   require_rules?: string[];
   allow_rules?: string[];
@@ -73,7 +71,6 @@ export interface UpdateBotParams {
   name?: string;
   avatar?: string;
   instructions?: string;
-  model?: string;
   tools_allowlist?: string[];
   require_rules?: string[];
   allow_rules?: string[];
@@ -363,8 +360,10 @@ export interface UserLLMConfigInfo {
   provider_kind: 'anthropic' | 'openai' | string;
   base_url: string;
   has_api_key: boolean;
+  llm_ready?: boolean;
   key_mask?: string;
   default_model: string;
+  context_window?: number;
   enabled: boolean;
   updated_at_ms: number;
 }
@@ -698,13 +697,16 @@ export function useBotWorkspace() {
         await controller.callCloudRpc('approval.respond', {
           action_id: item.action_id,
           decision,
+          ...(decision === 'allow_always'
+            ? { remember_scope: item.preview?.kind === 'device_call' ? 'device_rule' : 'bot_authorization' }
+            : {}),
           ...(options?.feedback ? { feedback: options.feedback } : {}),
           ...(options?.modifiedArguments ? { modified_arguments: options.modifiedArguments } : {}),
         });
       } catch (err) {
         if (rpcErrorCode(err) === C2ErrorCode.Conflict) {
           await refreshAll(false);
-          throw new Error('该待办已在其他入口处理。');
+          throw new Error(err instanceof Error ? err.message : '待办状态已变更，请刷新后重试。');
         }
         throw err;
       }
