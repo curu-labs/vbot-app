@@ -143,6 +143,11 @@ export interface ReviewDraftComment {
 
 export interface ChatMessage {
     id: string;
+    /**
+     * Stable React list key preserved when a local placeholder draft adopts its
+     * authoritative server `id`, avoiding DOM unmount/remount in MessageScroller.
+     */
+    renderKey?: string;
     role: 'user' | 'assistant' | 'system';
     content: string;
     deliverables?: HistoryChatMessage['deliverables'];
@@ -469,6 +474,8 @@ export interface AppState {
     historyHasMore: boolean;
     historyNextOffset: number;
     historyLoadingMore: boolean;
+    /** Monotonic counter incremented when a history snapshot replaces visible messages. */
+    historyLoadSeq: number;
     pinnedSessionIds: string[];
     viewMode: 'live' | 'history';
     /** 进入历史预览前所在的活跃会话 ID，供顶部「返回当前会话」恢复现场。 */

@@ -87,6 +87,7 @@ const initialState: AppState = {
     historyHasMore: false,
     historyNextOffset: 0,
     historyLoadingMore: false,
+    historyLoadSeq: 0,
     pinnedSessionIds: [],
     viewMode: 'live',
     previousLiveSessionId: null,

@@ -5,7 +5,7 @@
  * 管线工具：Agent/Task 在其工具调用位置内联渲染 AgentCard（保持时间序），
  * TaskOutput 是拉取结果的内部调用，不渲染。
  */
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import type { ChatMessage, ToolCall } from '../../types';
 import { useStore } from '../../store/useStore';
@@ -177,7 +177,7 @@ export function MessageStreamInner({
                 // 压缩摘要是给模型看的上下文，界面只显示一行标记，不展示摘要正文。
                 const text = m.systemEvent?.type === 'context_compacted' ? t('Common.ContextCompacted') : m.content;
                 return (
-                  <MessageScrollerItem key={m.id} messageId={m.id} className={measured}>
+                  <MessageScrollerItem key={m.renderKey ?? m.id} messageId={m.id} className={measured}>
                     <ResultLine text={text} />
                   </MessageScrollerItem>
                 );
@@ -194,7 +194,7 @@ export function MessageStreamInner({
                 />
               );
               return (
-                <MessageScrollerItem key={m.id} messageId={m.id} className={measured} scrollAnchor={m.role === 'user'}>
+                <MessageScrollerItem key={m.renderKey ?? m.id} messageId={m.id} className={measured} scrollAnchor={m.role === 'user'}>
                   {renderRow ? renderRow(m, messages[index - 1], body) : body}
                 </MessageScrollerItem>
               );
@@ -231,9 +231,24 @@ export function MessageStreamInner({
 }
 
 export function MessageStream(props: MessageStreamProps) {
+  const currentSessionId = useStore((s) => s.currentSessionId);
+  const historyLoadSeq = useStore((s) => s.historyLoadSeq);
+  // 切换会话或整段历史快照替换时重建 scroller，避免沿用旧会话的锚点/数量计数
+  // （忽略新建会话首包 null -> id 迁移，保持流式输出连贯）。
+  const [scrollerSession, setScrollerSession] = useState(() => ({
+    id: currentSessionId,
+    generation: 0,
+  }));
+  if (currentSessionId !== scrollerSession.id) {
+    const isInitialBind = scrollerSession.id === null && useStore.getState().isLoading;
+    setScrollerSession({
+      id: currentSessionId,
+      generation: isInitialBind ? scrollerSession.generation : scrollerSession.generation + 1,
+    });
+  }
   return (
-    <MessageScrollerProvider autoScroll>
+    <MessageScrollerProvider key={`${scrollerSession.generation}:${historyLoadSeq}`} autoScroll>
       <MessageStreamInner {...props} />
     </MessageScrollerProvider>
-  )
+  );
 }

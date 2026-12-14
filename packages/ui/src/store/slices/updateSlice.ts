@@ -58,12 +58,13 @@ function isEmptyAssistantDraft(msg: ChatMessage | undefined): boolean {
  * assistant placeholder is adopted for an assistant bubble so the Composer's
  * "waiting" draft turns into the streamed reply instead of staying behind it.
  */
-function ensureChatBubble(messages: ChatMessage[], id: string, role: 'user' | 'assistant'): number {
+export function ensureChatBubble(messages: ChatMessage[], id: string, role: 'user' | 'assistant'): number {
     const existing = messages.findIndex((m) => m.id === id);
     if (existing >= 0) return existing;
     const lastIndex = messages.length - 1;
     if (role === 'assistant' && isEmptyAssistantDraft(messages[lastIndex])) {
-        messages[lastIndex] = { ...messages[lastIndex], id };
+        const draft = messages[lastIndex];
+        messages[lastIndex] = { ...draft, id, renderKey: draft.renderKey ?? draft.id };
         return lastIndex;
     }
     if (role === 'user' && isEmptyAssistantDraft(messages[lastIndex])) {
@@ -721,9 +722,11 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                 set((prev) => mutateMessages(prev, targetSessionId, (messages) => {
                     // Drop the empty placeholder left by Composer.submit() / queued_slash_due
                     // for a `/compact`, and close a half-streamed assistant segment.
+                    let replacedRenderKey: string | undefined;
                     const last = messages[messages.length - 1];
                     if (last?.role === 'assistant' && !last.isComplete) {
                         if (!last.content && !last.contentBlocks?.length && !last.toolCalls?.length) {
+                            replacedRenderKey = last.renderKey ?? last.id;
                             messages.pop();
                         } else {
                             messages[messages.length - 1] = { ...last, isComplete: true };
@@ -731,6 +734,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
                     }
                     messages.push({
                         id: `sys-compact-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                        ...(replacedRenderKey ? { renderKey: replacedRenderKey } : {}),
                         role: 'system',
                         content: '',
                         isComplete: true,
@@ -807,6 +811,7 @@ export const createUpdateSlice: SliceCreator<UpdateSlice> = (set, get) => ({
             historyHasMore: false,
             historyNextOffset: 0,
             historyLoadingMore: false,
+            historyLoadSeq: 0,
             pinnedSessionIds: [],
             viewMode: 'live',
             previousLiveSessionId: null,

@@ -250,6 +250,7 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => ({
 
         return {
             viewMode: 'history',
+            historyLoadSeq: state.historyLoadSeq + 1,
             previousLiveSessionId: state.viewMode === 'live' ? state.currentSessionId : state.previousLiveSessionId,
             currentSessionId: sessionId,
             sessionStates: newSessionStates,
