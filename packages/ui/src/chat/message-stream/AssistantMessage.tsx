@@ -241,6 +241,7 @@ function ProcessSegmentGroup({ segment }: { segment: ProcessSegmentItem }) {
 
 function AssistantMessageImpl({
   msg,
+  plain,
   agentRunByToolId,
   childToolCalls,
   regenerateUserMessage,
@@ -249,6 +250,7 @@ function AssistantMessageImpl({
   agentRunByToolId: Map<string, AgentRunInfo>;
   childToolCalls: Map<string, ToolCall[]>;
   regenerateUserMessage?: ChatMessage;
+  plain?: boolean;
 }) {
   const { t } = useI18n();
   const thinkingEnabled = useStore((state) => state.thinkingEnabled);
@@ -328,11 +330,10 @@ function AssistantMessageImpl({
   return (
     <Message
       data-slot="assistant-message"
-      className="pt-1 pb-3"
+      className={plain ? "" : "pt-1 pb-3"}
     >
       <MessageContent className="gap-0 wrap-anywhere">
-        {/* 与用户气泡对称：靠左、outline 描边（用户为 muted 填充）；max-w-full 让代码块/表格可用满宽，内部滚动 */}
-        <Bubble variant="outline" align="start" className="max-w-full">
+        <Bubble variant={plain ? "ghost" : "outline"} align="start" className="max-w-full">
           <BubbleContent className="rounded-2xl px-3.5 py-2.5 wrap-anywhere [&>[data-slot=markdown]:not(:last-child)]:mb-3">
             {isWaiting && (
               <ThinkingIndicator words={[t('Agent.Thinking'), t('Agent.ProcessSummaryThoughtOnly')]} />

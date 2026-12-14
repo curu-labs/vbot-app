@@ -1,373 +1,217 @@
-import { useState } from 'react';
-import {
-  AlertTriangle,
-  Check,
-  Edit3,
-  ExternalLink,
-  MessageSquareCode,
-  Monitor,
-  ShieldAlert,
-  X,
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, ExternalLink, Inbox, Monitor, Send } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
 import { Button } from '@vbot/ui/components/button';
-import type { PendingInboxItem } from '../botClient.ts';
-import type { ApprovalDecision } from '../transport/c2.ts';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { cn } from '@vbot/ui/lib/utils';
+import { useStore } from '@vbot/ui/store/useStore';
+import { BotAvatar } from './BotAvatar.tsx';
+import { ApprovalReview, type ApprovalDraft, type ApprovalSubmit } from './ApprovalReview.tsx';
+import { InboxQuestions, type AnswerDrafts } from './InboxQuestions.tsx';
+import { pendingActionError } from '../chat/pendingActions.ts';
+import { isComment, isOutgoing } from '../chat/actionReview.ts';
+import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import type { BotSummary, PendingInboxItem } from '../botClient.ts';
+import type { PendingActionKind } from '../transport/c2.ts';
 
-/**
- * The pending inbox (`pending.list`): three separate kinds keyed by `action_id`.
- * - approval → `approval.respond` here;
- * - question → answered on the card in the employee's chat;
- * - takeover → completed only by `takeover.release` from the takeover modal.
- */
 interface PendingInboxModalProps {
   open: boolean;
+  bots: BotSummary[];
   items: PendingInboxItem[];
+  focusActionId?: string | null;
+  controller: CloudBotBridgeController;
   onClose: () => void;
   onJumpToBot: (botId?: string, sessionId?: string) => void;
   onOpenTakeover?: (botId: string, targetUrl?: string) => void;
-  onRespondApproval: (
-    item: PendingInboxItem,
-    decision: ApprovalDecision,
-    options?: { modifiedArguments?: Record<string, unknown>; feedback?: string },
-  ) => Promise<void>;
+  onRespondApproval: ApprovalSubmit;
+  onRefresh: () => void;
+}
+
+type Filter = 'all' | PendingActionKind;
+const filters: Filter[] = ['all', 'approval', 'question', 'takeover'];
+interface Draft extends ApprovalDraft {
+  answers?: AnswerDrafts;
+  busy?: boolean;
+  error?: string;
+  handled?: boolean;
 }
 
 export function PendingInboxModal({
-  open,
-  items,
-  onClose,
-  onJumpToBot,
-  onOpenTakeover,
-  onRespondApproval,
+  open, bots, items, focusActionId, controller, onClose, onJumpToBot, onOpenTakeover, onRespondApproval, onRefresh,
 }: PendingInboxModalProps) {
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draftText, setDraftText] = useState('');
-  const [denyFeedback, setDenyFeedback] = useState<Record<string, string>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { language } = useI18n();
+  const zh = language.startsWith('zh');
+  const labels = zh
+    ? { all: '全部', approval: '待审批', question: '待回答', takeover: '待接管' }
+    : { all: 'All', approval: 'Approvals', question: 'Questions', takeover: 'Takeovers' };
+  const [filter, setFilter] = useState<Filter>('all');
+  const [drafts, setDrafts] = useState(new Map<string, Draft>());
+  const [notice, setNotice] = useState('');
+  const inFlight = useRef(new Set<string>());
+  const session = useRef(0);
 
-  if (!open) return null;
+  // Keep edits in memory across filters, polling and opening the same action
+  // from chat. Discard them once the server removes the corresponding action.
+  useEffect(() => {
+    const active = new Set(items.map(item => item.action_id));
+    setDrafts(prev => [...prev.keys()].some(id => !active.has(id))
+      ? new Map([...prev].filter(([id]) => active.has(id))) : prev);
+  }, [items]);
+  useEffect(() => {
+    session.current++;
+    setFilter('all');
+    setNotice('');
+  }, [open, focusActionId]);
 
-  const startEditing = (item: PendingInboxItem) => {
-    setErrorMsg(null);
-    setEditingId(item.action_id);
-    if (item.tool_name === 'pr_comment') {
-      setDraftText(String(item.arguments?.body ?? ''));
-      return;
-    }
-    const isShellTool =
-      item.tool_name === 'Bash' ||
-      item.tool_name === 'bash.exec' ||
-      item.tool_name === 'local__bash';
-    const cmd =
-      isShellTool && typeof item.arguments?.command === 'string'
-        ? item.arguments.command
-        : JSON.stringify(item.arguments ?? {}, null, 2);
-    setDraftText(cmd);
-  };
-
-  const handleAction = async (
-    item: PendingInboxItem,
-    decision: ApprovalDecision,
-  ) => {
-    setErrorMsg(null);
-    setBusyId(item.action_id);
-    try {
-      if (decision === 'allow_with_patch') {
-        let patched: Record<string, unknown>;
-        if (item.tool_name === 'pr_comment') {
-          patched = { ...(item.arguments ?? {}), body: draftText };
-        } else if (
-          (item.tool_name === 'Bash' ||
-            item.tool_name === 'bash.exec' ||
-            item.tool_name === 'local__bash') &&
-          typeof item.arguments?.command === 'string'
-        ) {
-          patched = { ...(item.arguments ?? {}), command: draftText };
-        } else {
-          patched = JSON.parse(draftText) as Record<string, unknown>;
-        }
-        await onRespondApproval(item, 'allow_with_patch', { modifiedArguments: patched });
-        setEditingId(null);
-      } else if (decision === 'deny') {
-        await onRespondApproval(item, 'deny', { feedback: denyFeedback[item.action_id] });
-      } else {
-        await onRespondApproval(item, decision);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const pending = items.filter(i => !drafts.get(i.action_id)?.handled);
+  const focused = focusActionId ? pending.find(i => i.action_id === focusActionId) : undefined;
+  const count = (key: Filter) => key === 'all' ? pending.length : pending.filter(i => i.kind === key).length;
+  const showFilters = !focusActionId && (pending.length > 3 || filter !== 'all');
+  const displayed = focusActionId
+    ? focused ? [focused] : []
+    : pending.filter(i => filter === 'all' || i.kind === filter).sort((a, b) => b.created_at_ms - a.created_at_ms);
+  const outgoing = focused && isOutgoing(focused);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-    >
-      <div
-        className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-pop"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
+      <DialogContent
+        data-slot="pending-inbox"
+        className="flex max-h-[min(94dvh,820px)] flex-col gap-0 overflow-hidden rounded-[15px] p-0 shadow-pop sm:max-w-[min(512px,92vw)]"
       >
-        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <ShieldAlert className="size-4 text-warning" />
-            <h2 className="text-base font-semibold">待我处理收件箱（Pending Inbox）</h2>
-            <span className="rounded-full bg-warning-subtle px-2 py-0.5 text-xs font-medium text-warning-subtle-foreground">
-              {items.length}
-            </span>
+        <DialogTitle className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border py-3 pr-12 pl-5 text-[15px] font-medium">
+          {outgoing ? <Send className="size-4 text-muted-foreground" /> : <Inbox className="size-4 text-muted-foreground" />}
+          {outgoing ? (zh ? '核对并发送' : 'Review and send')
+            : focused ? labels[focused.kind] : (zh ? '待我处理' : 'Pending inbox')}
+          {!focusActionId && pending.length > 0 && <span className="tabular-nums">· {pending.length}</span>}
+        </DialogTitle>
+        {showFilters && (
+          <div role="group" aria-label={zh ? '筛选待办' : 'Filter requests'} className="flex shrink-0 flex-wrap gap-x-4 border-b border-border px-5 pt-2">
+            {filters.map(kind => (
+              <button
+                type="button" key={kind} aria-pressed={filter === kind}
+                className={cn(
+                  'shrink-0 border-b-2 py-2 text-sm hover:text-foreground',
+                  filter === kind ? 'border-link text-foreground' : 'border-transparent text-muted-foreground',
+                )}
+                onClick={() => { setFilter(kind); setNotice(''); }}
+              >
+                {labels[kind]} <span className="tabular-nums">{count(kind)}</span>
+              </button>
+            ))}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-3 overflow-y-auto p-5">
-          {errorMsg && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive-subtle px-3 py-2 text-xs text-destructive-subtle-foreground">
-              {errorMsg}
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5">
+          {notice && (
+            <div role="status" className="my-4 flex items-start gap-2 rounded-lg bg-muted px-3 py-2.5 text-base">
+              <Check className="mt-0.5 size-4 shrink-0 text-link" />{notice}
             </div>
           )}
-
-          {items.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted-foreground">
-              当前没有挂起等待你拍板的事项，所有 AI 同事运行顺畅。
+          {!displayed.length && !notice && (
+            <div role="status" className="py-10 text-center text-base text-muted-foreground">
+              {focusActionId ? (zh ? '此事项已不在待办列表中，请在对话里核对结果。' : 'This request is no longer pending. Check the chat for updates.')
+                : filter === 'all' ? (zh ? '暂无待处理事项' : 'All caught up')
+                : (zh ? '暂无' + labels[filter] + '事项' : 'No matching requests')}
             </div>
-          ) : (
-            items.map((item) => {
-              const isEditing = editingId === item.action_id;
-              const isBusy = busyId === item.action_id;
-              const isBash =
-                (item.tool_name === 'Bash' ||
-                  item.tool_name === 'bash.exec' ||
-                  item.tool_name === 'local__bash') &&
-                typeof item.arguments?.command === 'string';
-              const isPRComment = item.tool_name === 'pr_comment';
-              const preview = item.preview;
-              const isTainted = Boolean(item.tainted);
-              const canAllowAlways = !isTainted && preview?.can_remember !== false
-                && (preview?.kind === 'mcp_call' || preview?.kind === 'device_call');
-              const questions = preview?.questions ?? [];
-              const takeoverUrl = preview?.target_url;
-
-              return (
-                <div
-                  key={item.action_id}
-                  className="rounded-xl border border-border bg-card p-4 shadow-xs"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <span className="flex size-7 items-center justify-center rounded-lg bg-muted text-base">
-                        {item.bot_avatar || '🤖'}
-                      </span>
-                      <div>
-                        <div className="flex items-center gap-2 text-sm font-medium">
-                          <span>{item.bot_name || '临时会话'}</span>
-                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                            {isPRComment && <MessageSquareCode className="size-3 text-primary" />}
-                            {item.tool_name}
-                          </span>
-                        </div>
-                        {(item.reason || preview?.description) && (
-                          <p className="mt-0.5 text-xs text-muted-foreground">{item.reason || preview?.description}</p>
-                        )}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onJumpToBot(item.bot_id, item.session_id);
-                        onClose();
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      查看上下文 <ExternalLink className="size-3" />
-                    </button>
-                  </div>
-
-                  {preview?.kind === 'device_call' && (
-                    <p className="mt-2 break-all text-xs font-medium">
-                      本机操作 · {preview.device_name || preview.device_runner_id} · {preview.device_runner_id}
-                    </p>
+          )}
+          {displayed.map(item => {
+            const id = item.action_id;
+            const draft = drafts.get(id) ?? {};
+            const employee = bots.find(bot => bot.bot_id === item.bot_id || bot.session_id === item.session_id);
+            const preview = item.preview;
+            const connect = preview?.kind === 'app_connect';
+            const reason = item.reason || preview?.description;
+            const heading = isOutgoing(item) ? (zh ? '发送消息' : 'Send message')
+              : isComment(item) ? (zh ? '提交评审意见' : 'Post review')
+              : connect ? (zh ? '连接应用' : 'Connect app') : labels[item.kind];
+            function jump() {
+              useStore.setState({ preferredApprovalId: item.action_id });
+              onClose();
+              onJumpToBot(item.bot_id, item.session_id);
+            }
+            function update(change: Draft) {
+              setDrafts(prev => new Map(prev).set(id, { ...prev.get(id), ...change }));
+            }
+            async function submit(perform: () => Promise<void>, success: string) {
+              if (draft.handled || inFlight.current.has(id)) return;
+              const origin = session.current;
+              inFlight.current.add(id);
+              update({ busy: true, error: '' });
+              setNotice('');
+              try {
+                await perform();
+                update({ handled: true, busy: false });
+                if (origin === session.current) setNotice(success);
+              } catch (error) {
+                update({ error: pendingActionError(error), busy: false });
+              } finally {
+                inFlight.current.delete(id);
+                if (item.kind === 'question') onRefresh();
+              }
+            }
+            return (
+              <article
+                key={id} data-action-id={id}
+                className="space-y-3 border-b border-border py-5 last:border-b-0"
+              >
+                <header className="flex min-w-0 items-center gap-2">
+                  <BotAvatar bot={employee ?? { avatar: item.bot_avatar }} size={27} />
+                  <span className="min-w-0 flex-1 truncate text-base font-medium">
+                    {employee?.name || item.bot_name || (zh ? '同事' : 'Teammate')} · {heading}
+                  </span>
+                  {item.created_at_ms > 0 && (
+                    <time className="shrink-0 text-sm text-muted-foreground tabular-nums"
+                      title={new Date(item.created_at_ms).toLocaleString(language)}>
+                      {new Date(item.created_at_ms).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', hour12: false })}
+                    </time>
                   )}
-                  {isTainted && (
-                    <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-2xs text-amber-600 dark:text-amber-400">
-                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                      <span>
-                        <strong>外部污点防护（Tainted Turn）</strong>
-                        ：本轮已摄入外部网页 / 搜索 / PR 数据，系统已自动禁用会话级免审，请仔细核对目标命令或外发参数以防间接提示词注入。
-                      </span>
-                    </div>
-                  )}
-
+                  <Button variant="ghost" size="icon-xs" className="text-muted-foreground"
+                    aria-label={zh ? '查看对话' : 'View chat'} title={zh ? '查看对话' : 'View chat'} onClick={jump}>
+                    <ExternalLink />
+                  </Button>
+                </header>
+                {reason && reason !== heading && <p className="text-base leading-relaxed wrap-anywhere">{reason}</p>}
+                <fieldset disabled={draft.busy} aria-busy={draft.busy} className="m-0 min-w-0 border-0 p-0">
                   {item.kind === 'question' ? (
-                    <div className="mt-3 space-y-1.5 rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
-                      {questions.length > 0 && (
-                        <ul className="m-0 list-disc space-y-0.5 pl-4 text-foreground">
-                          {questions.map((q) => (
-                            <li key={q.id}>{q.question}</li>
-                          ))}
-                        </ul>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <span>该同事向你发起了提问，请在对话中的提问卡片里作答。</span>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            onJumpToBot(item.bot_id, item.session_id);
-                            onClose();
-                          }}
-                        >
-                          去对话中回答
-                        </Button>
-                      </div>
-                    </div>
+                    <InboxQuestions
+                      item={item} drafts={draft.answers ?? new Map()} update={answers => update({ answers })}
+                      onJump={jump}
+                      onAnswer={answers => {
+                        const skipped = !Object.keys(answers).length;
+                        void submit(
+                          () => controller.respondAction(item, { answers, ...(skipped ? { feedback: zh ? '用户跳过了提问' : 'Question skipped' } : {}) }),
+                          skipped ? (zh ? '已跳过问题。' : 'Question skipped.') : (zh ? '已回复' + item.bot_name + '。' : 'Reply sent.'),
+                        );
+                      }}
+                    />
                   ) : item.kind === 'takeover' ? (
-                    <div className="mt-3 space-y-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
-                      <div className="flex items-center gap-2 font-medium text-foreground">
-                        <Monitor className="size-4 text-primary" />
-                        <span>需要你亲自接管云电脑桌面（如完成登录、人机验证或确认）</span>
-                      </div>
-                      {takeoverUrl && (
-                        <div className="truncate font-mono text-2xs text-muted-foreground">
-                          页面：{takeoverUrl}
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-2xs text-muted-foreground">
-                          在接管窗口中处理完后点「已完成并交还」，同事会自动继续。
+                    <div className="space-y-3">
+                      {preview?.target_url && <div className="font-mono text-sm break-all text-muted-foreground">{preview.target_url}</div>}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm text-muted-foreground">
+                          {zh ? '在云电脑中完成操作后，再选择「已完成并交还」。' : 'When finished, select “Done and hand back” in the cloud desktop.'}
                         </span>
                         {onOpenTakeover && (
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              onClose();
-                              onOpenTakeover(item.bot_id, takeoverUrl);
-                            }}
-                          >
-                            <Monitor className="mr-1 size-3.5" /> 打开云电脑接管处理
-                          </Button>
+                          <Button onClick={() => {
+                            onClose();
+                            onOpenTakeover(item.bot_id, preview?.target_url);
+                          }}><Monitor />{zh ? '接管云电脑' : 'Take over'}</Button>
                         )}
                       </div>
                     </div>
+                  ) : connect ? (
+                    <div className="flex justify-end"><Button onClick={jump}>{zh ? '去连接应用' : 'Connect app'}</Button></div>
                   ) : (
-                    <>
-                      <div className="mt-3">
-                        {isEditing ? (
-                          <div className="space-y-1.5">
-                            <label className="block text-2xs font-medium text-muted-foreground">
-                              {isBash
-                                ? '微调要执行的终端命令（Draft-and-Pause）：'
-                                : isPRComment
-                                  ? '微调要发布到 PR 的代码评审正文：'
-                                  : '微调工具 JSON 参数：'}
-                            </label>
-                            <textarea
-                              value={draftText}
-                              onChange={(e) => setDraftText(e.target.value)}
-                              rows={isBash ? 3 : 6}
-                              className="w-full rounded-lg border border-input bg-background p-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                            />
-                          </div>
-                        ) : (
-                          <pre className="max-h-40 overflow-auto rounded-lg bg-muted/70 p-2.5 font-mono text-xs whitespace-pre-wrap text-foreground">
-                            {isBash
-                              ? String(item.arguments?.command)
-                              : isPRComment
-                                ? `[${String(item.arguments?.repo)}#${String(item.arguments?.pr_number)}] (${String(item.arguments?.event ?? 'COMMENT')})\n\n${String(item.arguments?.body ?? '')}`
-                                : JSON.stringify(item.arguments ?? {}, null, 2)}
-                          </pre>
-                        )}
-                      </div>
-
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                        <input
-                          type="text"
-                          value={denyFeedback[item.action_id] ?? ''}
-                          onChange={(e) =>
-                            setDenyFeedback((prev) => ({ ...prev, [item.action_id]: e.target.value }))
-                          }
-                          placeholder="可选：打回重改说明或补充指示…"
-                          className="min-w-[180px] flex-1 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
-                        />
-
-                        <div className="flex items-center gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={isBusy}
-                            onClick={() => void handleAction(item, 'deny')}
-                          >
-                            拒绝
-                          </Button>
-
-                          {isEditing ? (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                disabled={isBusy}
-                                onClick={() => setEditingId(null)}
-                              >
-                                取消编辑
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isBusy}
-                                onClick={() => void handleAction(item, 'allow_with_patch')}
-                              >
-                                <Check className="mr-1 size-3.5" />
-                                微调并放行
-                              </Button>
-                            </>
-                          ) : (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                disabled={isBusy}
-                                onClick={() => startEditing(item)}
-                              >
-                                <Edit3 className="mr-1 size-3.5" />
-                                微调参数
-                              </Button>
-                              {canAllowAlways && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={isBusy}
-                                  title="以后该同事调用这个应用工具不再询问"
-                                  onClick={() => void handleAction(item, 'allow_always')}
-                                >
-                                  {preview?.kind === 'device_call' ? '记住本机这项操作' : '始终允许'}
-                                </Button>
-                              )}
-                              <Button
-                                size="sm"
-                                disabled={isBusy}
-                                onClick={() => void handleAction(item, 'allow_once')}
-                              >
-                                <Check className="mr-1 size-3.5" />
-                                批准执行
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </>
+                    <ApprovalReview item={item} controller={controller} draft={draft} update={update}
+                      submit={submit} onRespondApproval={onRespondApproval} />
                   )}
-                </div>
-              );
-            })
-          )}
+                </fieldset>
+                {draft.error && <div role="alert" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm break-words text-warning-subtle-foreground">{draft.error}</div>}
+                {draft.busy && <div role="status" className="text-sm text-muted-foreground">{zh ? '正在提交…' : 'Submitting…'}</div>}
+              </article>
+            );
+          })}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

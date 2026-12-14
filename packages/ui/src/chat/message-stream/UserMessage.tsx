@@ -6,6 +6,7 @@
  * 仅用户消息可编辑；会话运行中或存在待审 Diff 时禁用。
  */
 import { memo } from 'react';
+import { useUIHost } from '../../context/UIHostContext';
 import type { ChatMessage } from '../../types';
 import { useStore } from '../../store/useStore';
 import { autosizeTextarea, useUserMessageEdit } from '../../hooks/useUserMessageEdit';
@@ -20,9 +21,10 @@ import { CopyIcon, Pencil, RotateCcw } from 'lucide-react';
 interface UserMessageProps {
   msg: ChatMessage;
   sessionId: string;
+  renderOwnAttachments?: boolean;
 }
 
-function UserMessageImpl({ msg, sessionId }: UserMessageProps) {
+function UserMessageImpl({ msg, sessionId, renderOwnAttachments = true }: UserMessageProps) {
   const {
     t,
     language,
@@ -54,6 +56,7 @@ function UserMessageImpl({ msg, sessionId }: UserMessageProps) {
     confirmSave,
     cancelEdit,
   } = useUserMessageEdit(msg, sessionId);
+  const { residentSession } = useUIHost();
   const { copied, copyToClipboard } = useCopy();
 
   return (
@@ -144,7 +147,7 @@ function UserMessageImpl({ msg, sessionId }: UserMessageProps) {
         </div>
       ) : (
         <MessageContent className="gap-0">
-          <Bubble variant="muted" align="end" className="max-w-[95%]">
+          {(msg.content || !msg.attachments?.length) && <Bubble variant="muted" align="end" className="max-w-[95%]">
             <BubbleContent className="rounded-2xl border-border px-3.5 text-base wrap-anywhere">
               {msg.content}
             </BubbleContent>
@@ -158,14 +161,14 @@ function UserMessageImpl({ msg, sessionId }: UserMessageProps) {
                 {timestamp}
               </time>
             )}
-          </Bubble>
-          <AttachmentList
+          </Bubble>}
+          {renderOwnAttachments && <AttachmentList
             className="mt-1.5 ml-auto w-fit max-w-[88%]"
             items={msg.attachments?.map((attachment, idx) => ({
               id: `${attachment.name}-${idx}`,
               ...attachment
             }))}
-          />
+          />}
           {msg.editStatus && (
             <span
               data-slot="user-edited-tag"
@@ -180,31 +183,33 @@ function UserMessageImpl({ msg, sessionId }: UserMessageProps) {
             data-slot="user-message-actions"
             className="absolute -top-2.5 right-2 z-2 hidden items-center gap-0.5 rounded-xl border border-border bg-popover/95 p-0.5 shadow-sm backdrop-blur-xs group-hover/user-msg:flex group-focus-within/user-msg:flex [&_svg]:size-[11px]"
           >
-            <button
-              ref={editButtonRef}
-              data-slot="message-action"
-              className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
-              aria-label={t('V2.Edit.Edit')}
-              title={disabledReason ?? t('V2.Edit.Edit')}
-              disabled={!canEdit}
-              onClick={beginInlineEdit}
-            >
-              <Pencil size={11} aria-hidden="true" />
-              {t('V2.Edit.Edit')}
-            </button>
-            <button
-              type="button"
-              data-slot="checkpoint-restore-btn"
-              data-testid="restore-checkpoint-btn"
-              className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
-              aria-label={t('V2.Edit.RestoreCheckpoint')}
-              title={disabledReason ?? t('V2.Edit.RestoreCheckpoint')}
-              disabled={!canEdit}
-              onClick={openCheckpointRestore}
-            >
-              <RotateCcw size={11} />
-              {t('V2.Edit.RestoreCheckpoint')}
-            </button>
+            {!residentSession && <>
+              <button
+                ref={editButtonRef}
+                data-slot="message-action"
+                className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label={t('V2.Edit.Edit')}
+                title={disabledReason ?? t('V2.Edit.Edit')}
+                disabled={!canEdit}
+                onClick={beginInlineEdit}
+              >
+                <Pencil size={11} aria-hidden="true" />
+                {t('V2.Edit.Edit')}
+              </button>
+              <button
+                type="button"
+                data-slot="checkpoint-restore-btn"
+                data-testid="restore-checkpoint-btn"
+                className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label={t('V2.Edit.RestoreCheckpoint')}
+                title={disabledReason ?? t('V2.Edit.RestoreCheckpoint')}
+                disabled={!canEdit}
+                onClick={openCheckpointRestore}
+              >
+                <RotateCcw size={11} />
+                {t('V2.Edit.RestoreCheckpoint')}
+              </button>
+            </>}
             <button
               data-slot="message-action"
               className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"

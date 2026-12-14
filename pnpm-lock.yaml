@@ -156,6 +156,9 @@ importers:
       '@types/dompurify':
         specifier: ^3.2.0
         version: 3.2.0
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.19.4
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7

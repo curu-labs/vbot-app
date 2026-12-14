@@ -22,7 +22,7 @@ import type {
   TurnFailedPayload,
   TurnSubmitResult,
 } from '../transport/c2.ts';
-import type { AppConnectRequest, ConfirmationType, HistoryChatMessage, UserQuestion } from '@vbot/shared';
+import type { AppConnectRequest, ChatMessageEvent, ConfirmationType, HistoryChatMessage, UserQuestion } from '@vbot/shared';
 
 /** The peer of the main chat; messages with other peers are colleague traffic. */
 export const USER_PEER = 'user';
@@ -37,7 +37,7 @@ export function attachmentsMarkdown(attachments: readonly AttachmentView[] | und
   const lines = attachments.map((a) => {
     const name = a.name || a.path || a.url || '附件';
     if (a.url && (a.kind === 'link' || !a.deliverable_id)) return `- 🔗 [${name}](${a.url})`;
-    if (a.kind === 'deliverable') return `- 📎 ${name}（交付物，可在同事档案「产物」中预览下载）`;
+    if (a.kind === 'deliverable') return `- 📎 ${name}（交付物）`;
     return a.path && a.path !== name ? `- 📎 ${name} \`${a.path}\`` : `- 📎 ${name}`;
   });
   return `\n\n${lines.join('\n')}`;
@@ -55,25 +55,46 @@ function isoTime(ms: number | undefined): string {
 /** `session.history` messages → chat bubbles: in → user, out → assistant; colleague traffic dropped. */
 export function historyToChatMessages(messages: readonly ChatMessageView[]): HistoryChatMessage[] {
   return messages.filter(isMainChatMessage).map((m) => ({
-    id: m.id,
-    role: m.direction === 'in' ? 'user' : 'assistant',
-    content: bubbleText(m),
-    timestamp: isoTime(m.created_at_ms),
+    ...bubbleFromMessage(m),
+    standalone: true,
   }));
 }
 
-/** The `chat_message` bubble of a persisted `message` event. */
-export function bubbleFromMessage(message: MessagePayload): {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: string;
-} {
+/** Project live and replayed messages identically. Keep a text fallback when
+ * there is neither a workspace file nor a deliverable to open. */
+export function bubbleFromMessage(message: MessagePayload): ChatMessageEvent['message'] {
+  const deliverables: NonNullable<HistoryChatMessage['deliverables']> = [];
+  const files: NonNullable<ChatMessageEvent['message']['attachments']> = [];
+  const attachments = message.attachments?.filter((item) => {
+    if ((item.kind === 'file' && (item.path || item.deliverable_id)) ||
+        (message.direction === 'in' && item.kind === 'deliverable' && item.deliverable_id)) {
+      files.push({
+        type: item.mime_type?.startsWith('image/') ? 'image' : 'file',
+        name: item.name || item.path?.split('/').pop() || '附件',
+        path: item.path,
+        mimeType: item.mime_type,
+        sizeBytes: item.size_bytes,
+        deliverableId: item.deliverable_id,
+      });
+      return false;
+    }
+    if (message.direction !== 'out' || item.kind !== 'deliverable' || !item.deliverable_id) return true;
+    deliverables.push({
+      kind: 'deliverable',
+      deliverable_id: item.deliverable_id,
+      name: item.name || item.path || '交付物',
+      mime_type: item.mime_type,
+      size_bytes: item.size_bytes,
+    });
+    return false;
+  });
   return {
     id: message.id,
     role: message.direction === 'in' ? 'user' : 'assistant',
-    content: bubbleText(message),
+    content: bubbleText({ text: message.text, attachments }),
     timestamp: isoTime(message.created_at_ms),
+    ...(files.length ? { attachments: files } : {}),
+    ...(deliverables.length ? { deliverables } : {}),
   };
 }
 
@@ -250,10 +271,13 @@ function confirmationTypeFor(toolName: string, preview: ActionPreview | undefine
   switch (toolName) {
     case 'Bash':
     case 'bash':
+    case 'local__bash':
     case 'bash.exec':
       return 'bash';
     case 'Write':
     case 'Edit':
+    case 'local__write':
+    case 'local__edit':
     case 'fs.write':
     case 'fs.edit':
       return 'file_write';

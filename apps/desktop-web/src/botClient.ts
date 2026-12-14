@@ -1,3 +1,5 @@
+import { resumeTeammate } from './chat/conversations.ts';
+import { useStore } from '@vbot/ui/store/useStore';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getCloudBotBridge,
@@ -7,8 +9,7 @@ import {
   type CloudSandboxSummary,
 } from './cloudBotBridge.ts';
 import { getRustDesktopController } from './rustDesktopBridge.ts';
-import { C2ErrorCode, type ApprovalDecision, type PendingActionItem, type ReminderView, type TakeoverLeaseView } from './transport/c2.ts';
-import { rpcErrorCode } from './transport/socket.ts';
+import { type ApprovalDecision, type PendingActionItem, type ReminderView, type TakeoverLeaseView } from './transport/c2.ts';
 
 export interface BotSummary {
   bot_id: string;
@@ -467,7 +468,12 @@ function saveSeenSeqMap(map: Record<string, number>): void {
   }
 }
 
+function lastBotKey(serverUrl: string, bot: BotSummary) {
+  return 'vbot.lastBot.' + JSON.stringify([serverUrl, bot.org_id, bot.user_id]);
+}
+
 export function useBotWorkspace() {
+  const currentSessionId = useStore((s) => s.currentSessionId);
   const controller = resolveActiveCloudController();
   const [cloudSnap, setCloudSnap] = useState<CloudBotSnapshot>(() => controller.getSnapshot());
   const [bots, setBots] = useState<BotSummary[]>([]);
@@ -478,6 +484,15 @@ export function useBotWorkspace() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [seenSeqByBot, setSeenSeqByBot] = useState<Record<string, number>>(loadSeenSeqMap);
   const bootstrappedRef = useRef(false);
+  const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
+  const openConversation = useCallback(async (sessionId: string) => {
+    setFailedSessionId(null);
+    try {
+      await controller.openSession(sessionId);
+    } catch {
+      if (controller.getSnapshot().activeSessionId === sessionId) setFailedSessionId(sessionId);
+    }
+  }, [controller]);
 
   useEffect(() => {
     return controller.subscribe(() => {
@@ -507,36 +522,34 @@ export function useBotWorkspace() {
           controller.callCloudRpc<{ items: PendingInboxItem[] }>('pending.list', {}),
           controller.callCloudRpc<MachineStatusInfo>('machine.status', {}),
         ]);
+        const current = controller.getSnapshot();
+        if (current.connectionStatus !== 'connected' || current.config.serverUrl !== snap.config.serverUrl ||
+            current.config.authToken !== snap.config.authToken) return;
         const nextBots = Array.isArray(botRes?.bots) ? botRes.bots : [];
         setBots(nextBots);
         controller.setBotDirectory(nextBots);
         setPendingItems(Array.isArray(pendRes?.items) ? pendRes.items : []);
         setMachineInfo(machRes ?? null);
 
-        if (nextBots.length > 0) {
-          const activeSid = controller.getSnapshot().activeSessionId;
-          const matchedBySid = nextBots.find((b) => b.session_id === activeSid);
-          if (matchedBySid) {
-            setSelectedBotId(matchedBySid.bot_id);
-            markBotSeen(matchedBySid);
-          } else if (allowBootstrap) {
-            const primary = nextBots.find((b) => b.is_primary) ?? nextBots[0];
-            setSelectedBotId(primary.bot_id);
-            markBotSeen(primary);
-            void controller.openSession(primary.session_id);
-          } else {
-            setSelectedBotId((prev) =>
-              prev && nextBots.some((b) => b.bot_id === prev)
-                ? prev
-                : (nextBots.find((b) => b.is_primary) ?? nextBots[0]).bot_id,
-            );
-          }
+        if (!nextBots.length) {
+          setSelectedBotId(null);
+          if (current.activeSessionId) controller.resetActiveSession();
+          return;
         }
+        let saved = null;
+        if (!current.activeSessionId) {
+          try {
+            saved = localStorage.getItem(lastBotKey(current.config.serverUrl, nextBots[0]));
+          } catch { /* storage may be disabled */ }
+        }
+        const target = resumeTeammate(nextBots, current.activeSessionId, saved);
+        setSelectedBotId(target.bot_id);
+        if (target.session_id !== current.activeSessionId) void openConversation(target.session_id);
       } catch {
         // transient RPC race during reconnect
       }
     },
-    [controller, markBotSeen],
+    [controller, openConversation],
   );
 
   const refreshTemplates = useCallback(async () => {
@@ -593,10 +606,11 @@ export function useBotWorkspace() {
       const target = bots.find((b) => b.bot_id === botId);
       if (!target) return;
       setSelectedBotId(target.bot_id);
-      markBotSeen(target);
-      await controller.openSession(target.session_id);
+      if (currentSessionId !== target.session_id || controller.getSnapshot().activeSessionId !== target.session_id) {
+        await openConversation(target.session_id);
+      }
     },
-    [bots, controller, markBotSeen],
+    [bots, controller, currentSessionId, openConversation],
   );
 
   const createBot = useCallback(
@@ -694,8 +708,7 @@ export function useBotWorkspace() {
     ) => {
       if (item.kind !== 'approval') throw new Error('只有审批类待办可以批准或拒绝。');
       try {
-        await controller.callCloudRpc('approval.respond', {
-          action_id: item.action_id,
+        await controller.respondAction(item, {
           decision,
           ...(decision === 'allow_always'
             ? { remember_scope: item.preview?.kind === 'device_call' ? 'device_rule' : 'bot_authorization' }
@@ -703,14 +716,9 @@ export function useBotWorkspace() {
           ...(options?.feedback ? { feedback: options.feedback } : {}),
           ...(options?.modifiedArguments ? { modified_arguments: options.modifiedArguments } : {}),
         });
-      } catch (err) {
-        if (rpcErrorCode(err) === C2ErrorCode.Conflict) {
-          await refreshAll(false);
-          throw new Error(err instanceof Error ? err.message : '待办状态已变更，请刷新后重试。');
-        }
-        throw err;
+      } finally {
+        await refreshAll(false);
       }
-      await refreshAll(false);
     },
     [controller, refreshAll],
   );
@@ -762,10 +770,10 @@ export function useBotWorkspace() {
 
   const isBotUnread = useCallback(
     (bot: BotSummary): boolean => {
-      if (!bot.has_unread || bot.bot_id === selectedBotId) return false;
+      if (!bot.has_unread || bot.session_id === currentSessionId) return false;
       return bot.last_finished_seq > (seenSeqByBot[bot.bot_id] ?? 0);
     },
-    [seenSeqByBot, selectedBotId],
+    [seenSeqByBot, currentSessionId],
   );
 
   const activeBot =
@@ -773,7 +781,18 @@ export function useBotWorkspace() {
     bots.find((b) => b.session_id === cloudSnap.activeSessionId) ??
     null;
 
+  useEffect(() => {
+    if (activeBot && activeBot.session_id === currentSessionId &&
+        currentSessionId === cloudSnap.activeSessionId && cloudSnap.connectionStatus === 'connected') {
+      try {
+        localStorage.setItem(lastBotKey(cloudSnap.config.serverUrl, activeBot), activeBot.bot_id);
+      } catch { /* opening the conversation does not require storage */ }
+      markBotSeen(activeBot);
+    }
+  }, [activeBot, cloudSnap.activeSessionId, cloudSnap.config.serverUrl, cloudSnap.connectionStatus, currentSessionId, markBotSeen]);
+
   return {
+    failedSessionId,
     controller,
     cloudSnap,
     bots,

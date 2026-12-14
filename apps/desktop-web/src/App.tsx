@@ -10,7 +10,7 @@ import { subscribeHostMessages } from '@vbot/ui/hostMessageBus';
 import { useHostMessages } from '@vbot/ui/hooks/useHostMessages';
 import { UIHostProvider } from '@vbot/ui/context/UIHostContext';
 import { cn } from '@vbot/ui/lib/utils';
-import { useBotWorkspace, type AppConnectionItem } from './botClient.ts';
+import { useBotWorkspace, type BotSummary, type BotDeliverable, type AppConnectionItem } from './botClient.ts';
 import { BotCreatorModal } from './components/BotCreatorModal.tsx';
 import { BotDetailDrawer, type BotDetailTab } from './components/BotDetailDrawer.tsx';
 import { AppsModal } from './components/AppsModal.tsx';
@@ -21,7 +21,17 @@ import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
 import { PlatformSettingsModal, type PlatformSettingsTab } from './components/PlatformSettingsModal.tsx';
+import { WorkBrief, useReturnWindow } from './components/WorkBrief';
+import { RoutinesModal, type RoutineSeed } from './components/RoutinesModal';
+import { DeliverableFile } from './components/DeliverableFile';
+import { isOutgoing } from './chat/actionReview';
+import { useDeliveryHistory } from './components/useDeliveryHistory';
+import { DeliverablesModal } from './components/DeliverablesModal';
+import { OPEN_CONNECTION_EVENT } from './components/DesktopBotStatusPill';
+import { toggleDesktopTheme } from './desktopTheme';
 import { useDesktopSidebar } from './useDesktopSidebar';
+
+const DEFAULT_INSPECTOR_WIDTH = 360;
 
 function App() {
   const { language } = useI18n();
@@ -29,17 +39,30 @@ function App() {
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const {
     collapsed: sidebarCollapsed,
-    toggle: toggleSidebar,
-    expand: expandSidebar,
+    toggle: toggleRoster,
+    expand,
+    compact,
+    dismissCompact,
     reset: resetSidebar,
   } = useDesktopSidebar();
   const [inspectorTab, setInspectorTab] = useState<InspectorTab | null>(null);
-  const [inspectorWidth, setInspectorWidth] = useState<number>(560);
-  const [terminalOpen, setTerminalOpen] = useState(false);
-  const [terminalHeight, setTerminalHeight] = useState(240);
-  const [terminalPortalTarget, setTerminalPortalTarget] = useState<HTMLDivElement | null>(null);
+  const [inspectorWidth, setInspectorWidth] = useState<number>(DEFAULT_INSPECTOR_WIDTH);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [pendingInboxOpen, setPendingInboxOpen] = useState(false);
+  const [inbox, setInbox] = useState<{ focus?: string } | null>(null);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [routines, setRoutines] = useState<{ seed?: RoutineSeed } | null>(null);
+  const [preview, setPreview] = useState<BotDeliverable | null>(null);
+  const [jump, setJump] = useState<{ botId: string; messageId: string }>();
+  const openRoutines = useCallback((seed?: RoutineSeed) => {
+    dismissCompact();
+    setRoutines({ seed });
+  }, [dismissCompact]);
+  const openInbox = useCallback((focus?: string) => {
+    dismissCompact();
+    setInbox({ focus });
+  }, [dismissCompact]);
+  const [deliverablesOpen, setDeliverablesOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [platformSettingsOpen, setPlatformSettingsOpen] = useState(false);
   const [platformSettingsTab, setPlatformSettingsTab] = useState<PlatformSettingsTab>('byok');
@@ -56,9 +79,11 @@ function App() {
     autoAcquire?: boolean;
   }>({ open: false });
   const viewer = useStore((s) => s.viewer);
+  const setViewer = useStore((s) => s.setViewer);
 
   const {
     controller,
+    failedSessionId,
     cloudSnap,
     bots,
     activeBot,
@@ -80,11 +105,63 @@ function App() {
     respondApproval,
     wakeMachine,
   } = useBotWorkspace();
+  const paneOpen = inspectorTab !== null || (botDetailOpen && !!activeBot);
   const isDesktopHost = Boolean(cloudSnap.config.desktopMode);
 
+  const closePanels = useCallback(() => {
+    setInspectorTab(null);
+    setBotDetailOpen(false);
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    if (focusMode) {
+      setFocusMode(false);
+      if (compact) expand();
+    } else toggleRoster();
+  }, [compact, expand, focusMode, toggleRoster]);
+
+  const openConversation = useCallback((botId: string) => {
+    dismissCompact();
+    setJump(undefined);
+    if (botId !== activeBot?.bot_id) {
+      closePanels();
+      setViewer(null);
+    }
+    void selectBot(botId);
+  }, [activeBot?.bot_id, closePanels, dismissCompact, selectBot, setViewer]);
+
+  const openTakeover = () =>
+    setTakeoverState({ open: true, botId: activeBot?.bot_id, autoAcquire: false });
+
+  const openConnection = () => {
+    dismissCompact();
+    if (isDesktopHost) window.dispatchEvent(new Event(OPEN_CONNECTION_EVENT));
+    else if (cloudSnap.auth.ssoEnabled) controller.loginWithSso();
+    else controller.connect();
+  };
+
+  const openAccountSettings = () => {
+    setPlatformSettingsTab('account');
+    setPlatformSettingsOpen(true);
+  };
+
   // 左下角「连接应用」按钮上叠放的已连接应用；连接应用弹窗有变动（appsRev）时重新拉取。
-  const [connectedApps, setConnectedApps] = useState<Array<{ id: string; name: string; ok: boolean }>>([]);
+  const [connectedApps, setConnectedApps] = useState<Array<{ id: string; slug: string; name: string; ok: boolean }>>([]);
   const cloudConnected = cloudSnap.connectionStatus === 'connected';
+  const scope = cloudConnected && bots.length
+    ? JSON.stringify([cloudSnap.config.serverUrl, bots[0].org_id, bots[0].user_id]) : '';
+  const period = useReturnWindow(scope);
+  const deliveries = useDeliveryHistory(controller, scope, activeBot, pendingItems);
+  useEffect(() => {
+    setPreview(null);
+    setDeliverablesOpen(false);
+    setCommandPaletteOpen(false);
+    setInbox(null);
+    setBriefOpen(false);
+    setRoutines(null);
+    setAppsOpen(false);
+    setJump(undefined);
+  }, [scope]);
   useEffect(() => {
     if (!cloudConnected) {
       setConnectedApps([]);
@@ -96,7 +173,7 @@ function App() {
       .then((res) => {
         if (cancelled) return;
         const list = Array.isArray(res?.connections) ? res.connections : [];
-        setConnectedApps(list.map((c) => ({ id: c.connection_id, name: c.name, ok: c.status === 'ok' })));
+        setConnectedApps(list.map((c) => ({ id: c.connection_id, slug: c.slug, name: c.name, ok: c.status === 'ok' })));
       })
       .catch(() => {
         // 拉取失败时保留旧列表，不影响主流程。
@@ -106,26 +183,39 @@ function App() {
     };
   }, [controller, cloudConnected, appsRev]);
 
-  // Host messages → store: shared message bus for transcript, streaming, approvals, and diffs.
+  // Host messages → store: shared message bus for transcript, streaming, approvals, and attachments.
   useHostMessages();
 
   useEffect(() => {
-    if (!viewer) return;
-    setInspectorTab((prev) => (prev === 'files' ? prev : 'files'));
+    if (viewer?.mode !== 'file') return;
+    setBotDetailOpen(false);
+    setInspectorTab('files');
   }, [viewer]);
 
   const toggleInspectorTab = useCallback((tab: InspectorTab) => {
-    if (tab === 'terminal') {
-      setTerminalOpen((prev) => !prev);
-      return;
-    }
-    setInspectorTab((prev) => (prev === tab ? null : tab));
+    setBotDetailOpen(false);
+    setInspectorTab((prev) => prev === tab ? null : tab);
   }, []);
 
   const selectInspectorTab = useCallback((tab: InspectorTab) => {
-    if (tab === 'terminal') setTerminalOpen(true);
-    else setInspectorTab(tab);
+    setBotDetailOpen(false);
+    setInspectorTab(tab);
   }, []);
+
+  const handleOpenBotDetail = useCallback(
+    (botId?: string, tab: BotDetailTab = 'settings') => {
+      if (botId) openConversation(botId);
+      setInspectorTab(null);
+      setBotDetailTab(tab);
+      setBotDetailOpen(true);
+    },
+    [openConversation],
+  );
+
+  const openFile = useCallback((item: BotDeliverable, bot: BotSummary) => {
+    if (item.kind === 'file' && item.deliverable_id) setPreview(item);
+    else handleOpenBotDetail(bot.bot_id, 'deliverables');
+  }, [handleOpenBotDetail]);
 
   const executeDesktopAction = useCallback(
     (action: string) => {
@@ -133,20 +223,27 @@ function App() {
         case 'toggleSidebar':
           toggleSidebar();
           break;
+        case 'openWork':
         case 'openFiles':
-          setInspectorTab('files');
+          if (activeBot) selectInspectorTab(action === 'openWork' ? 'work' : 'files');
           break;
-        case 'openTerminal':
-          setTerminalOpen(true);
+        case 'openDeliverables':
+          setDeliverablesOpen(true);
           break;
-        case 'openProject':
-          postMessage({ type: 'executeCommand', command: 'desktop.selectWorkspace' });
+        case 'openBrief':
+          setBriefOpen(true);
+          break;
+        case 'openRoutines':
+          openRoutines();
+          break;
+        case 'openSkills':
+          if (activeBot) handleOpenBotDetail(undefined, 'skills');
           break;
         case 'newBot':
           setCreatorOpen(true);
           break;
         case 'openPendingInbox':
-          setPendingInboxOpen(true);
+          openInbox();
           break;
         case 'openIntegrations':
           setAppsOpen(true);
@@ -156,13 +253,13 @@ function App() {
           break;
         case 'resetLayout':
           resetSidebar();
-          setBotDetailOpen(false);
-          setInspectorWidth(560);
-          setTerminalHeight(240);
+          setFocusMode(false);
+          closePanels();
+          setInspectorWidth(DEFAULT_INSPECTOR_WIDTH);
           break;
       }
     },
-    [resetSidebar, toggleSidebar],
+    [activeBot, closePanels, handleOpenBotDetail, openInbox, openRoutines, resetSidebar, selectInspectorTab, toggleSidebar],
   );
 
   useEffect(() => {
@@ -178,30 +275,34 @@ function App() {
       const action = (event as CustomEvent<{ action?: string }>).detail?.action;
       if (action) executeDesktopAction(action);
     };
-    const onTerminalRun = () => {
-      setTerminalOpen(true);
-    };
     window.addEventListener('vcoder:desktopQuickAction', onQuickAction);
-    window.addEventListener('vcoder:desktopTerminalRun', onTerminalRun);
-    return () => {
-      window.removeEventListener('vcoder:desktopQuickAction', onQuickAction);
-      window.removeEventListener('vcoder:desktopTerminalRun', onTerminalRun);
-    };
+    return () => window.removeEventListener('vcoder:desktopQuickAction', onQuickAction);
   }, [executeDesktopAction]);
+
+  // Escape dismisses the temporary layout before the transcript's stop shortcut.
+  useEffect(() => {
+    if (!focusMode && !(compact && !sidebarCollapsed)) return;
+    const dismiss = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.shiftKey || e.isComposing || e.defaultPrevented ||
+        document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
+      e.preventDefault();
+      dismissCompact();
+      setFocusMode(false);
+    };
+    window.addEventListener('keydown', dismiss, true);
+    return () => window.removeEventListener('keydown', dismiss, true);
+  }, [compact, dismissCompact, focusMode, sidebarCollapsed]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if ((e.target as HTMLElement | null)?.closest('[role="dialog"], [role="alertdialog"]')) return;
-      if (e.altKey && e.shiftKey && e.code === 'KeyF') {
+      if (activeBot && e.altKey && e.shiftKey && e.code === 'KeyF') {
         e.preventDefault();
         toggleInspectorTab('files');
       } else if (e.altKey && e.shiftKey && e.code === 'KeyI') {
         e.preventDefault();
-        setPendingInboxOpen((prev) => !prev);
-      } else if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '`' || e.code === 'Backquote')) {
-        e.preventDefault();
-        toggleInspectorTab('terminal');
+        setInbox(prev => prev ? null : {});
       } else if (
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
@@ -213,20 +314,17 @@ function App() {
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'KeyB') {
         e.preventDefault();
         toggleSidebar();
-      } else if (e.shiftKey && e.key === 'Escape' && (inspectorTab !== null || terminalOpen || botDetailOpen)) {
+      } else if (e.shiftKey && e.key === 'Escape' && (inspectorTab !== null || botDetailOpen)) {
         e.preventDefault();
-        setInspectorTab(null);
-        setTerminalOpen(false);
-        setBotDetailOpen(false);
+        closePanels();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [botDetailOpen, inspectorTab, terminalOpen, toggleInspectorTab, toggleSidebar]);
+  }, [activeBot, botDetailOpen, closePanels, inspectorTab, toggleInspectorTab, toggleSidebar]);
 
   useEffect(() => {
     postMessage({ type: 'listHistory' });
-    postMessage({ type: 'getDesktopWorkspaceState' });
   }, []);
 
   const handleResizeStart = useCallback(
@@ -254,98 +352,71 @@ function App() {
 
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
-  const handleTerminalResize = useCallback(
-    (event: React.MouseEvent) => {
-      event.preventDefault();
-      dragCleanupRef.current?.();
-      const startY = event.clientY;
-      const startHeight = terminalHeight;
-      const onMove = (move: MouseEvent) =>
-        setTerminalHeight(
-          Math.max(150, Math.min(window.innerHeight * 0.55, startHeight + startY - move.clientY)),
-        );
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      dragCleanupRef.current = onUp;
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    },
-    [terminalHeight],
-  );
-
-  const handleRunInTerminal = useCallback((code: string, execute = false) => {
-    setTerminalOpen(true);
-    window.dispatchEvent(new CustomEvent('vcoder:desktopTerminalRun', { detail: { code, execute } }));
-  }, []);
-
-  const handleOpenBotDetail = useCallback(
-    (botId?: string, tab: BotDetailTab = 'settings') => {
-      if (botId) void selectBot(botId);
-      setBotDetailTab(tab);
-      setBotDetailOpen(true);
-    },
-    [selectBot],
-  );
-
   return (
     <UIHostProvider
       hostType="desktop"
+      userName={cloudSnap.auth.displayName || cloudSnap.auth.userId || undefined}
       residentSession
-      canRunShellInTerminal={isDesktopHost}
+      canRunShellInTerminal={false}
       onQuickAction={executeDesktopAction}
-      onRunInTerminal={handleRunInTerminal}
     >
       <div
         data-slot="desktop-app"
         className="flex h-full w-full flex-row overflow-hidden bg-background text-foreground [--vc-claude-content-max-width:900px] [--vc-content-gutter-x:clamp(12px,4cqw,28px)]"
       >
-        <BotRosterSidebar
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={toggleSidebar}
-          bots={bots}
-          activeBot={activeBot}
-          pendingCount={pendingItems.length}
-          connectionStatus={cloudSnap.connectionStatus}
-          connectedApps={connectedApps}
-          authState={cloudSnap.auth}
-          desktopMode={isDesktopHost}
-          lastError={cloudSnap.lastError}
-          isBotUnread={isBotUnread}
-          onSelectBot={(botId) => {
-            void selectBot(botId);
-          }}
-          onOpenBotDetail={(botId) => handleOpenBotDetail(botId, 'settings')}
-          onOpenNewBot={() => setCreatorOpen(true)}
-          onOpenPendingInbox={() => setPendingInboxOpen(true)}
-          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          onOpenLocalFolder={() =>
-            postMessage({ type: 'executeCommand', command: 'desktop.selectWorkspace' })
-          }
-          onShowEcosystem={() => setAppsOpen(true)}
-          onOpenPlatformSettings={() => {
-            setPlatformSettingsTab('byok');
-            setPlatformSettingsOpen(true);
-          }}
-          onOpenUsageSummary={() => {
-            setPlatformSettingsTab('usage');
-            setPlatformSettingsOpen(true);
-          }}
-          onOpenDeviceSettings={() => {
-            setPlatformSettingsTab('devices');
-            setPlatformSettingsOpen(true);
-          }}
-          onOpenAccountSettings={() => {
-            setPlatformSettingsTab('account');
-            setPlatformSettingsOpen(true);
-          }}
-          isAdmin={isAdmin}
-          onOpenAdminPanel={() => {
-            setPlatformSettingsTab('admin');
-            setPlatformSettingsOpen(true);
-          }}
-        />
+        {compact && !sidebarCollapsed && !focusMode && (
+          <button
+            type="button"
+            aria-label={zh ? '收起工作台' : 'Collapse sidebar'}
+            className="absolute inset-0 z-30 bg-black/25"
+            onClick={dismissCompact}
+          />
+        )}
+        <div
+          hidden={focusMode}
+          className={cn('shrink-0', compact && !sidebarCollapsed && 'absolute inset-y-0 left-0 z-40')}
+        >
+          <BotRosterSidebar
+            onConnect={openConnection}
+            onOpenDeliverables={() => { dismissCompact(); setDeliverablesOpen(true); }}
+            onOpenRoutines={() => openRoutines()}
+            onToggleTheme={toggleDesktopTheme}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={toggleSidebar}
+            bots={bots}
+            activeBot={activeBot}
+            pendingItems={pendingItems}
+            connectionStatus={cloudSnap.connectionStatus}
+            connectedApps={connectedApps}
+            authState={cloudSnap.auth}
+            lastError={cloudSnap.lastError}
+            isBotUnread={isBotUnread}
+            onSelectBot={openConversation}
+            onOpenBotDetail={(botId) => handleOpenBotDetail(botId, 'settings')}
+            onOpenNewBot={() => setCreatorOpen(true)}
+            onOpenPendingInbox={() => openInbox()}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            onShowEcosystem={() => { dismissCompact(); setAppsOpen(true); }}
+            onOpenPlatformSettings={() => {
+              setPlatformSettingsTab('byok');
+              setPlatformSettingsOpen(true);
+            }}
+            onOpenUsageSummary={() => {
+              setPlatformSettingsTab('usage');
+              setPlatformSettingsOpen(true);
+            }}
+            onOpenDeviceSettings={() => {
+              setPlatformSettingsTab('devices');
+              setPlatformSettingsOpen(true);
+            }}
+            onOpenAccountSettings={openAccountSettings}
+            isAdmin={isAdmin}
+            onOpenAdminPanel={() => {
+              setPlatformSettingsTab('admin');
+              setPlatformSettingsOpen(true);
+            }}
+          />
+        </div>
 
         <div
           data-slot="desktop-workspace"
@@ -353,33 +424,48 @@ function App() {
         >
           <div
             data-slot="desktop-workbench"
-            className="flex min-h-0 flex-1 overflow-hidden @max-[760px]/workspace:flex-col"
+            className="relative flex min-h-0 flex-1 overflow-hidden"
           >
             <div
               data-slot="desktop-main"
               className="flex h-full min-w-0 flex-1 flex-col overflow-hidden @max-[760px]/workspace:min-h-[180px]"
             >
               <DesktopChatStage
-                sidebarCollapsed={sidebarCollapsed}
-                onExpandSidebar={expandSidebar}
+                controller={controller}
+                focusMode={focusMode}
+                onToggleFocus={() => {
+                  if (!focusMode) closePanels();
+                  dismissCompact();
+                  setFocusMode(!focusMode);
+                }}
+                onSelectBot={openConversation}
+                onConnect={openConnection}
+                onCreateBot={() => setCreatorOpen(true)}
+                connected={cloudConnected}
+                isBotUnread={isBotUnread}
+                period={period}
+                jump={jump}
+                onJumped={() => setJump(undefined)}
+                onOpenBrief={() => setBriefOpen(true)}
+                onReview={openInbox}
+                onOpenRoutines={openRoutines}
+                deliveries={deliveries}
+                appsRev={appsRev}
+                onOpenWork={() => selectInspectorTab('work')}
+                onOpenApps={() => setAppsOpen(true)}
+                onExpandSidebar={toggleSidebar}
                 activeInspectorTab={inspectorTab}
-                terminalOpen={terminalOpen}
                 onToggleInspectorTab={toggleInspectorTab}
                 onOpenCommandPalette={() => setCommandPaletteOpen(true)}
                 activeBot={activeBot}
+                failedSessionId={failedSessionId}
                 bots={bots}
                 botDetailOpen={botDetailOpen}
-                onToggleBotDetail={() => setBotDetailOpen((v) => !v)}
-                onOpenVaultIntegrations={() => {
-                  setBotDetailTab('integrations');
-                  setBotDetailOpen(true);
-                }}
-                onOpenTakeover={() =>
-                  setTakeoverState({ open: true, botId: activeBot?.bot_id, autoAcquire: false })
-                }
-                pendingCount={pendingItems.length}
-                onOpenPendingInbox={() => setPendingInboxOpen(true)}
-                desktopMode={isDesktopHost}
+                onToggleBotDetail={() => botDetailOpen ? setBotDetailOpen(false) : handleOpenBotDetail()}
+                onOpenVaultIntegrations={() => handleOpenBotDetail(undefined, 'integrations')}
+                onOpenTakeover={openTakeover}
+                pendingItems={pendingItems}
+                onOpenPendingInbox={() => openInbox()}
                 onOpenPlatformSettings={() => {
                   setPlatformSettingsTab('byok');
                   setPlatformSettingsOpen(true);
@@ -394,7 +480,7 @@ function App() {
               />
             </div>
 
-            {inspectorTab !== null && (
+            {paneOpen && (
               <div
                 role="separator"
                 aria-orientation="vertical"
@@ -406,15 +492,15 @@ function App() {
                 className="z-10 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors duration-100 hover:bg-primary focus-visible:bg-primary focus-visible:outline-none active:bg-primary @max-[760px]/workspace:hidden"
                 aria-label={
                   zh
-                    ? '调整审查区宽度，左右方向键调整，Home 恢复默认'
-                    : 'Resize review pane; arrows adjust, Home resets'
+                    ? '调整工作面板宽度，左右方向键调整，Home 恢复默认'
+                    : 'Resize work pane; arrows adjust, Home resets'
                 }
                 onMouseDown={handleResizeStart}
-                onDoubleClick={() => setInspectorWidth(560)}
+                onDoubleClick={() => setInspectorWidth(DEFAULT_INSPECTOR_WIDTH)}
                 onKeyDown={(event) => {
                   if (event.key === 'Home') {
                     event.preventDefault();
-                    setInspectorWidth(560);
+                    setInspectorWidth(DEFAULT_INSPECTOR_WIDTH);
                     return;
                   }
                   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -430,112 +516,120 @@ function App() {
               />
             )}
 
+            {paneOpen && (
+              <button type="button" aria-label={zh ? '收起工作面板' : 'Close work pane'}
+                onClick={closePanels}
+                className="absolute inset-0 z-30 hidden bg-black/25 @max-[760px]/workspace:block" />
+            )}
             <div
               data-slot="desktop-inspector-shell"
-              data-open={inspectorTab !== null ? 'true' : 'false'}
-              hidden={inspectorTab === null}
+              data-open={paneOpen ? 'true' : 'false'}
+              hidden={!paneOpen}
               className={cn(
-                'flex h-full max-w-[min(60vw,calc(100%-360px))] min-w-80 shrink-0 flex-col overflow-hidden @max-[760px]/workspace:h-[44%] @max-[760px]/workspace:w-full! @max-[760px]/workspace:max-w-full @max-[760px]/workspace:min-w-0 @max-[760px]/workspace:border-t @max-[760px]/workspace:border-border',
-                inspectorTab === null && 'hidden',
+                'flex h-full max-w-[min(60vw,calc(100%-360px))] min-w-80 shrink-0 flex-col overflow-hidden @max-[760px]/workspace:absolute @max-[760px]/workspace:inset-y-0 @max-[760px]/workspace:right-0 @max-[760px]/workspace:z-40 @max-[760px]/workspace:w-[min(25rem,100%)]! @max-[760px]/workspace:max-w-full @max-[760px]/workspace:min-w-0 @max-[760px]/workspace:shadow-xl',
+                !paneOpen && 'hidden',
               )}
               style={{ width: `${inspectorWidth}px` }}
             >
               <DesktopInspector
+                key={'work:' + activeBot?.bot_id}
+                botId={activeBot?.bot_id}
+                runnerId={activeBot?.runner_id}
                 work={activeBot ? {
                   controller,
                   sessionId: activeBot.session_id,
                   connected: cloudConnected,
+                  onOpenTakeover: openTakeover,
+                  onOpenDeliverables: () => handleOpenBotDetail(undefined, 'deliverables'),
+                  onOpenIntegrations: () => handleOpenBotDetail(undefined, 'integrations'),
                   side: cloudSnap.sessionDataBySession[activeBot.session_id],
                 } : undefined}
                 activeTab={inspectorTab}
                 onSelectTab={selectInspectorTab}
                 onClose={() => setInspectorTab(null)}
-                terminalPortalTarget={terminalPortalTarget}
-                terminalOpen={terminalOpen}
-                onCloseTerminal={() => setTerminalOpen(false)}
+              />
+              <BotDetailDrawer
+                key={activeBot?.bot_id}
+                onTabChange={setBotDetailTab}
+                open={botDetailOpen}
+                bot={activeBot}
+                initialTab={botDetailTab}
+                controller={controller}
+                machineInfo={machineInfo}
+                onOpenTakeover={openTakeover}
+                onOpenFiles={() => selectInspectorTab('files')}
+                onWakeMachine={wakeMachine}
+                appsRev={appsRev}
+                onGrantsChanged={bumpAppsRev}
+                onOpenRoutines={openRoutines}
+                onOpenApps={() => setAppsOpen(true)}
+                canDelete={bots.length > 1}
+                onClose={() => setBotDetailOpen(false)}
+                onUpdateBot={updateBot}
+                onDeleteBot={deleteBot}
               />
             </div>
-
-            <BotDetailDrawer
-              open={botDetailOpen}
-              bot={activeBot}
-              initialTab={botDetailTab}
-              controller={controller}
-              machineInfo={machineInfo}
-              onWakeMachine={wakeMachine}
-              appsRev={appsRev}
-              onOpenApps={() => setAppsOpen(true)}
-              canDelete={bots.length > 1}
-              onClose={() => setBotDetailOpen(false)}
-              onUpdateBot={updateBot}
-              onDeleteBot={deleteBot}
-            />
           </div>
 
-          {terminalOpen && (
-            <div
-              role="separator"
-              aria-orientation="horizontal"
-              tabIndex={0}
-              data-slot="desktop-terminal-resizer"
-              className="h-1 shrink-0 cursor-row-resize bg-border hover:bg-primary focus-visible:bg-primary focus-visible:outline-none"
-              aria-label={
-                zh
-                  ? '调整终端高度，上下方向键调整，Home 恢复默认'
-                  : 'Resize terminal; arrows adjust, Home resets'
-              }
-              aria-valuenow={terminalHeight}
-              aria-valuemin={150}
-              aria-valuemax={Math.floor(window.innerHeight * 0.55)}
-              onMouseDown={handleTerminalResize}
-              onDoubleClick={() => setTerminalHeight(240)}
-              onKeyDown={(event) => {
-                if (event.key === 'Home') {
-                  event.preventDefault();
-                  setTerminalHeight(240);
-                  return;
-                }
-                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-                event.preventDefault();
-                const step = event.key === 'ArrowUp' ? 24 : -24;
-                setTerminalHeight((height) =>
-                  Math.max(150, Math.min(window.innerHeight * 0.55, height + step)),
-                );
-              }}
-            />
-          )}
-
-          <div
-            ref={setTerminalPortalTarget}
-            data-slot="desktop-terminal-dock-host"
-            data-open={terminalOpen ? 'true' : 'false'}
-            className={cn(
-              'max-h-[55%] shrink-0 overflow-hidden border-t border-border [&_[data-slot=desktop-inspector]]:border-l-0 [&[hidden]]:hidden',
-              !terminalOpen && 'hidden',
-            )}
-            hidden={!terminalOpen}
-            style={{ height: terminalHeight }}
-            data-testid="desktop-terminal-dock-host"
-          />
         </div>
 
+        <WorkBrief
+          open={briefOpen} onClose={() => setBriefOpen(false)}
+          bots={bots} pendingItems={pendingItems} period={period} controller={controller}
+          onOpenAction={openInbox} onOpenBot={openConversation} onOpenFile={openFile}
+          isBotUnread={isBotUnread}
+        />
+        {routines && <RoutinesModal
+          open onClose={() => setRoutines(null)}
+          controller={controller} bots={bots} initial={routines.seed}
+          onJumpToBot={openConversation}
+        />}
+        {preview && <DeliverableFile
+          autoOpen id={preview.deliverable_id} controller={controller} name={preview.name || preview.target_ref}
+          onClose={() => setPreview(null)}
+        />}
+
+        <DeliverablesModal
+          open={deliverablesOpen}
+          onOpenChange={setDeliverablesOpen}
+          bots={bots}
+          controller={controller}
+          connected={cloudConnected}
+          onOpenFile={openFile}
+        />
+
         <PendingInboxModal
-          open={pendingInboxOpen}
+          bots={bots}
+          key={'inbox:' + scope}
+          open={!!inbox}
+          controller={controller}
+          focusActionId={inbox?.focus}
+          onRefresh={() => { void refreshAll(false); }}
           items={pendingItems}
-          onClose={() => setPendingInboxOpen(false)}
+          onClose={() => setInbox(null)}
           onJumpToBot={(botId, sessionId) => {
-            setPendingInboxOpen(false);
-            if (botId) {
-              void selectBot(botId);
+            setInbox(null);
+            const id = botId || bots.find((b) => b.session_id === sessionId)?.bot_id;
+            if (id) {
+              openConversation(id);
             } else if (sessionId) {
               void controller.openSession(sessionId);
             }
           }}
           onOpenTakeover={(botId, targetUrl) => {
-            void selectBot(botId);
+            openConversation(botId);
             setTakeoverState({ open: true, botId, targetUrl, autoAcquire: true });
           }}
-          onRespondApproval={respondApproval}
+          onRespondApproval={async (item, decision, options) => {
+            await respondApproval(item, decision, options);
+            if (isOutgoing(item)) {
+              deliveries.record({ ...item, arguments: options?.modifiedArguments ?? item.arguments }, decision);
+              if (activeBot?.session_id === item.session_id) {
+                // Return to the live status for a single-file review. A batch inbox stays open.
+                setInbox(current => current?.focus === item.action_id ? null : current);
+              }
+            }
+          }}
         />
 
         <DesktopTakeoverModal
@@ -551,6 +645,7 @@ function App() {
         />
 
         <BotCreatorModal
+          bots={bots}
           open={creatorOpen}
           templates={templates}
           controller={controller}
@@ -570,7 +665,8 @@ function App() {
         <AppsModal
           open={appsOpen}
           controller={controller}
-          bot={activeBot}
+          key={'apps:' + scope}
+          bots={bots}
           onClose={() => setAppsOpen(false)}
           onChanged={bumpAppsRev}
         />
@@ -587,6 +683,15 @@ function App() {
         />
 
         <DesktopCommandPalette
+          controller={controller}
+          onOpenFile={openFile}
+          onOpenMessage={(botId, messageId) => {
+            openConversation(botId);
+            setJump({ botId, messageId });
+          }}
+          bots={cloudConnected ? bots : []}
+          hasActiveBot={!!activeBot && cloudConnected}
+          onSelectBot={openConversation}
           open={commandPaletteOpen}
           onClose={() => setCommandPaletteOpen(false)}
           onExecuteAction={executeDesktopAction}

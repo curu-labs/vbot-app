@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
+import type { RuntimeEvent } from '@vbot/shared';
+import type { PendingActionView } from '../transport/c2.ts';
+import { canRememberAction, missingRequiredAnswer, submitPendingAction } from './pendingActions.ts';
+import { RpcError } from '../transport/socket.ts';
+
+const approval: PendingActionView = {
+  action_id: 'a', kind: 'approval', session_id: 's', tool_call_id: 'c', tool_name: 'local__edit',
+  created_at_ms: 123, preview: { kind: 'device_call', can_remember: true },
+};
+const question: PendingActionView = {
+  ...approval, kind: 'question', action_id: 'q', tool_name: 'AskUserQuestion',
+  preview: { kind: 'questions', questions: [{ id: 'day', question: '请选择日期', input_type: 'date', required: true }] },
+};
+
+test('a failed conflict check must never imply that the pending item was resolved', async () => {
+  const offline = new RpcError('approval.respond', -32009, '电脑已离线');
+  const reject = async () => { throw offline; };
+  await assert.rejects(submitPendingAction('a', reject, reject), offline);
+  await assert.rejects(submitPendingAction('a', reject, async () => ({ items: [approval] })), offline);
+  assert.equal(await submitPendingAction('a', reject, async () => ({ items: [question] })), 'alreadyHandled');
+});
+
+test('permanent approvals require an eligible action and required questions need their own non-empty answers', () => {
+  assert.equal(canRememberAction(approval), true);
+  assert.equal(canRememberAction({ ...approval, tainted: true }), false);
+  assert.equal(canRememberAction({ ...approval, tool_name: 'feishu.send_message', preview: { kind: 'mcp_call', can_remember: true } }), false);
+  assert.equal(canRememberAction({ ...approval, preview: { kind: 'mcp_call', can_remember: false } }), false);
+  assert.equal(missingRequiredAnswer(question, { wrong: 'ok', day: '  ' }), true);
+  assert.equal(missingRequiredAnswer(question, { day: '2026-12-15' }), false);
+  assert.equal(missingRequiredAnswer({ ...question, questions: [{ id: 'm', question: '?', input_type: 'multi_select', required: true }] }, { m: '[]' }), true);
+});
+
+// Exercise the actual bridge, store and card renderer. Vite resolves the same
+// workspace imports as the app without starting a network listener.
+const vite = await createServer({
+  root: fileURLToPath(new URL('../..', import.meta.url)),
+  server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => vite.close());
+const { CloudBotBridgeController } = await vite.ssrLoadModule('/src/cloudBotBridge.ts') as typeof import('../cloudBotBridge.ts');
+const { RpcError: BridgeRpcError } = await vite.ssrLoadModule('/src/transport/socket.ts') as typeof import('../transport/socket.ts');
+const bridge = new CloudBotBridgeController({
+  autoConnect: false, persistConfig: false,
+  emitToUi(message) {
+    const m = message as { type: string; data: { event: RuntimeEvent } };
+    if (m.type === 'runtimeEvent') useStore.getState().handleRuntimeEvent(m.data.event);
+  },
+});
+const host = bridge.createHostBridgeApi();
+const { registerHostBridge } = await vite.ssrLoadModule('@vbot/ui/bridge') as typeof import('@vbot/ui/bridge');
+registerHostBridge(host);
+const { useStore } = await vite.ssrLoadModule('@vbot/ui/store/useStore') as typeof import('@vbot/ui/store/useStore');
+const { QuestionCard } = await vite.ssrLoadModule('@vbot/ui/components/QuestionCard') as typeof import('@vbot/ui/components/QuestionCard');
+const pending = () => useStore.getState().pendingApprovals;
+let items: PendingActionView[] = [];
+let offline = false;
+const calls: string[] = [];
+bridge.callCloudRpc = async <T>(method: string, params?: Record<string, unknown>) => {
+  if (method === 'session.history') return { pending_actions: items, messages: [], session: { session_id: 's' } } as T;
+  if (method === 'session.subscribe') return {} as T;
+  if (method === 'pending.list') return { items } as T;
+  calls.push(method);
+  if (offline) throw new BridgeRpcError(method, -32009, '电脑已离线');
+  return { ok: true, action_id: params?.action_id } as T;
+};
+
+test('chat and inbox keep offline approvals, close on acknowledgement and ignore late answers', async () => {
+  items = [approval];
+  await bridge.openSession('s');
+  assert.equal(pending()[0].toolName, 'local__edit');
+  assert.equal(pending()[0].type, 'file_write');
+  offline = true;
+  useStore.getState().confirmTool('c', true, undefined, 's');
+  assert.equal(pending()[0].response?.submitting, true);
+  useStore.getState().confirmTool('c', true, undefined, 's');
+  await setImmediate();
+  assert.deepEqual(calls.splice(0), ['approval.respond']);
+  assert.match(pending()[0].response?.error ?? '', /离线/);
+  await assert.rejects(bridge.respondAction(approval, { decision: 'allow_once' }), /离线/);
+  assert.equal(pending().length, 1);
+  offline = false;
+  await bridge.respondAction(approval, { decision: 'allow_once' });
+  assert.equal(pending().length, 0);
+  calls.length = 0;
+  items = [question];
+  await bridge.openSession('s');
+  host.postMessage({ type: 'confirmTool', toolCallId: 'c', confirmed: true, confirmationId: 'a', sessionId: 's' });
+  await setImmediate();
+  assert.equal(calls.length, 0);
+  assert.equal(pending()[0].id, 'q');
+});
+
+test('required questions stay open on skip and resolve on a successful answer only', async () => {
+  items = [question];
+  await bridge.openSession('s');
+  calls.length = 0;
+  const html = renderToStaticMarkup(createElement(QuestionCard, { approval: pending()[0] }));
+  assert.doesNotMatch(html, /question-skip-btn|Esc skips|Esc 跳过/);
+  useStore.getState().answerQuestion('c', '', 's');
+  await setImmediate();
+  assert.match(pending()[0].response?.error ?? '', /必答/);
+  assert.equal(calls.length, 0);
+  useStore.getState().answerQuestion('c', '{"day":"2026-12-15"}', 's');
+  await setImmediate();
+  assert.deepEqual(calls, ['question.respond']);
+  assert.equal(pending().length, 0);
+});
+
+test('optional questions can be skipped and takeovers cannot pass through either card RPC', async () => {
+  const optional: PendingActionView = {
+    ...question, action_id: 'optional',
+    preview: { kind: 'questions', questions: [{ id: 'note', question: '补充说明' }] },
+  };
+  const takeover: PendingActionView = { ...approval, kind: 'takeover', action_id: 't', tool_call_id: 't' };
+  items = [optional, takeover];
+  await bridge.openSession('s');
+  calls.length = 0;
+  assert.equal(pending().length, 1);
+  const html = renderToStaticMarkup(createElement(QuestionCard, { approval: pending()[0] }));
+  assert.match(html, /question-skip-btn/);
+  await assert.rejects(bridge.respondAction(takeover, { decision: 'allow_once' }), /待办类型/);
+  await assert.rejects(bridge.respondAction(takeover, { answers: {} }), /待办类型/);
+  useStore.getState().answerQuestion('c', '', 's');
+  await setImmediate();
+  assert.deepEqual(calls, ['question.respond']);
+  assert.equal(pending().length, 0);
+  assert.equal(bridge.getSnapshot().takeoversBySession.s?.length, 1);
+});
+
+test('the inbox offers date answers directly and cannot skip a required question', async () => {
+  const { InboxQuestions } = await vite.ssrLoadModule('/src/components/InboxQuestions.tsx') as typeof import('../components/InboxQuestions.tsx');
+  const html = renderToStaticMarkup(createElement(InboxQuestions, {
+    item: { ...question, bot_id: 'b', bot_name: '小鲨' }, drafts: new Map(), update() {}, onAnswer() {}, onJump() {},
+  }));
+  assert.match(html, /请选择日期/);
+  assert.match(html, /date-picker-trigger/);
+  assert.match(html, /今天|Today/);
+  assert.doesNotMatch(html, /跳过|Skip/);
+});
+
+test('an outgoing request shows the exact target and message and offers only a single approval', async () => {
+  const { ApprovalReview } = await vite.ssrLoadModule('/src/components/ApprovalReview.tsx') as typeof import('../components/ApprovalReview.tsx');
+  const html = renderToStaticMarkup(createElement(ApprovalReview, {
+    item: { ...approval, bot_id: 'b', bot_name: '小鲸', tool_name: 'feishu.send_message', tainted: true,
+      arguments: { channel: '研发群', account: 'kwean', text: '本周已完成' } },
+    controller: bridge, draft: {}, update() {}, submit() {}, async onRespondApproval() {},
+  }));
+  assert.match(html, /研发群/);
+  assert.match(html, /kwean/);
+  assert.match(html, /<textarea[^>]*>本周已完成<\/textarea>/);
+  assert.match(html, /确认发送|Confirm send/);
+  assert.match(html, /外部内容|external content/);
+  assert.doesNotMatch(html, /记住本机规则|Remember device rule|Always allow tool|始终允许此工具/);
+});

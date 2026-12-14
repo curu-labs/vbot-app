@@ -1,310 +1,128 @@
-/**
- * 会话标题与工作区上下文；文件、变更、终端统一从这里打开。
- * 面板承载位置由 Desktop Shell 决定，标题栏不持有会话或终端状态。
- */
-import { ListChecks, ArrowUp, ChevronRight, Crown, Download, Ellipsis, Folder, Inbox, Monitor, Search, Settings, Terminal } from 'lucide-react';
-import { useMemo } from 'react';
-import { useStore } from '@vbot/ui/store/useStore';
-import { shallow } from '@vbot/ui/store/createStore';
-import { useI18n } from '@vbot/ui/i18n/I18nProvider';
-import { selectCurrentReviewDraftComments } from '@vbot/ui/utils/reviewDraftScope';
-import { sanitizeSessionTitle } from '@vbot/ui/utils/sanitizeTitle';
-import { cn } from '@vbot/ui/lib/utils';
-import { Button } from '@vbot/ui/components/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  BookOpen, ChevronDown, Contact, Download, Ellipsis, Folder, History, Inbox,
+  Maximize, Minimize2, Monitor, PanelLeft, Search, ShieldCheck,
+} from 'lucide-react';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@vbot/ui/components/dropdown-menu';
-import type { BotSummary } from '../botClient.ts';
+import { cn } from '@vbot/ui/lib/utils';
+import type { BotSummary, PendingInboxItem } from '../botClient';
 import type { InspectorTab } from './DesktopInspector';
 import { DesktopBotStatusPill } from './DesktopBotStatusPill';
+import { BotAvatar } from './BotAvatar';
+import { botRoleLabel, teammateStatus } from './botIdentity';
 
-export interface DesktopStageHeaderProps {
-  sidebarCollapsed: boolean;
+interface DesktopStageHeaderProps {
   onExpandSidebar: () => void;
   activeInspectorTab: InspectorTab | null;
-  /** 独立底部终端的展开状态；未传时兼容原 Inspector 终端。 */
-  terminalOpen?: boolean;
   onToggleInspectorTab: (tab: InspectorTab) => void;
   onOpenCommandPalette: () => void;
+  onOpenBrief: () => void;
+  onOpenAccess?: () => void;
+  focusMode: boolean;
+  onToggleFocus: () => void;
   activeBot?: BotSummary | null;
-  bots?: BotSummary[];
   botDetailOpen?: boolean;
   onToggleBotDetail?: () => void;
   onOpenTakeover?: () => void;
-  pendingCount?: number;
+  pendingItems: PendingInboxItem[];
   onOpenPendingInbox?: () => void;
-  desktopMode?: boolean;
-  onOpenPlatformSettings?: () => void;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
 }
 
+const toolClass = 'relative inline-flex size-[30px] shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:bg-muted aria-pressed:text-link aria-expanded:bg-muted aria-expanded:text-foreground focus-visible:outline-1 focus-visible:outline-ring [&_svg]:size-4 [&_svg]:stroke-[1.6]';
+
 export function DesktopStageHeader({
-  sidebarCollapsed,
-  onExpandSidebar,
-  activeInspectorTab,
-  terminalOpen,
-  onToggleInspectorTab,
-  onOpenCommandPalette,
-  activeBot,
-  botDetailOpen = false,
-  onToggleBotDetail,
-  onOpenTakeover,
-  pendingCount = 0,
-  onOpenPendingInbox,
-  desktopMode = false,
-  onOpenPlatformSettings,
-  onExportSessionMarkdown,
+  onExpandSidebar, activeInspectorTab, onToggleInspectorTab,
+  onOpenCommandPalette, onOpenBrief, onOpenAccess, focusMode, onToggleFocus, activeBot,
+  botDetailOpen, onToggleBotDetail, onOpenTakeover, pendingItems, onOpenPendingInbox, onExportSessionMarkdown,
 }: DesktopStageHeaderProps) {
-  const { t, language } = useI18n();
-  const zh = language.startsWith('zh');
-  const {
-    setMgmtOpen,
-    setMgmtTab,
-    currentSessionId,
-    historySessions,
-    reviewDraftComments,
-    submitReviewDraftComments,
-  } = useStore(
-    (s) => ({
-      setMgmtOpen: s.setMgmtOpen,
-      setMgmtTab: s.setMgmtTab,
-      currentSessionId: s.currentSessionId,
-      historySessions: s.historySessions,
-      reviewDraftComments: selectCurrentReviewDraftComments(s),
-      submitReviewDraftComments: s.submitReviewDraftComments,
-    }),
-    shallow,
-  );
-
-  const activeSessionTitle = useMemo(() => {
-    if (!currentSessionId) return t('Common.NewChat');
-    const found = historySessions.find((s) => s.id === currentSessionId);
-    return found ? sanitizeSessionTitle(found.title, found.id) : t('Common.NewChat');
-  }, [currentSessionId, historySessions, t]);
-
-  const terminalVisible = terminalOpen ?? (activeInspectorTab === 'terminal');
-  const labels = {
-    commands: zh ? '搜索会话、文件与命令' : 'Search conversations, files and commands',
-    panels: zh ? '会话工作区面板' : 'Conversation workspace panels',
-    files: zh ? '文件' : 'Files',
-    terminal: zh ? '终端' : 'Terminal',
-    review: zh ? '发送审查意见' : 'Submit Review',
-    more: zh ? '更多' : 'More',
-  };
-  const reviewLabel = `${labels.review} (${reviewDraftComments.length})`;
-  const settingsLabel = zh ? '模型 (BYOK) 与平台管理' : t('Common.Settings');
-
-  // 参照 bot-lite：左侧「头像 + 名字」药丸，右侧圆形图标按钮，低频入口收进「更多」菜单。
-  const paneBtn = (active: boolean) => cn('relative rounded-full', active && 'bg-accent text-foreground');
+  const zh = useI18n().language.startsWith('zh');
+  const status = activeBot && teammateStatus(activeBot, pendingItems, false, zh);
+  const expand = zh ? '展开团队侧栏' : 'Show team';
+  const details = zh ? '同事详情' : 'Teammate details';
+  const work = zh ? '工作记录' : 'Activity';
+  const more = zh ? '更多操作' : 'More actions';
+  const focus = focusMode ? (zh ? '退出专注模式' : 'Exit focus mode') : (zh ? '专注模式' : 'Focus mode');
+  const pending = zh ? '待我处理' : 'Pending inbox';
 
   return (
     <header
       data-slot="desktop-stage-header"
       data-testid="desktop-stage-header"
-      className="relative flex min-h-14 shrink-0 items-center justify-between gap-3 bg-background px-4 py-2.5 @max-[720px]/desktop-stage:gap-2 @max-[720px]/desktop-stage:px-2.5 @max-[420px]/desktop-stage:flex-wrap"
+      className="grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 border-b border-border px-5 @max-[670px]/desktop-stage:px-3 @max-[500px]/desktop-stage:gap-px @max-[500px]/desktop-stage:px-2"
     >
-      <div
-        data-slot="desktop-stage-heading"
-        className="flex min-w-0 flex-1 items-center gap-2.5 @max-[420px]/desktop-stage:basis-full"
-      >
-        {sidebarCollapsed && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="rounded-full"
-            data-slot="desktop-stage-expand-sidebar"
-            onClick={onExpandSidebar}
-            title={t('Common.ExpandSidebar')}
-            aria-label={t('Common.ExpandSidebar')}
-          >
-            <ChevronRight />
-          </Button>
-        )}
-        {activeBot ? (
-          <Button
-            variant="outline"
-            data-slot="desktop-stage-title-block"
-            // 悬浮并水平居中于标题栏；窄屏退回文档流，避免压住左右按钮。
-            className={cn(
-              'absolute top-2.5 left-1/2 z-10 h-9 max-w-[38%] min-w-0 -translate-x-1/2 gap-2 rounded-full bg-card/90 py-0 pr-2.5 pl-1.5 shadow-md backdrop-blur-md @max-[720px]/desktop-stage:max-w-[45%] @max-[420px]/desktop-stage:static @max-[420px]/desktop-stage:max-w-full @max-[420px]/desktop-stage:translate-x-0',
-              botDetailOpen && 'bg-accent',
-            )}
-            onClick={onToggleBotDetail}
-            aria-pressed={botDetailOpen}
-            title={`${activeBot.name} · ${activeSessionTitle}`}
-          >
-            <span className="relative flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-sm">
-              {activeBot.avatar || '🤖'}
-              {activeBot.is_primary && <Crown className="absolute -top-1 -right-1 size-3 text-amber-500" />}
-            </span>
-            <h1 data-slot="desktop-stage-title" className="m-0 truncate font-sans text-sm leading-5 font-medium">
-              {activeBot.name}
-            </h1>
-            {activeBot.is_primary && (
-              <span className="shrink-0 rounded-full bg-muted px-1.5 text-2xs font-normal text-muted-foreground">
-                {zh ? '首席' : 'Lead'}
-              </span>
-            )}
-            <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', botDetailOpen && 'rotate-180')} />
-          </Button>
-        ) : (
-          <h1 data-slot="desktop-stage-title" className="m-0 truncate font-sans text-sm font-medium" title={activeSessionTitle}>
-            {activeSessionTitle}
-          </h1>
+      <div className="flex min-w-0 items-center gap-1 @max-[500px]/desktop-stage:gap-0">
+        <button type="button" className={cn(toolClass, !focusMode && 'min-[806px]:hidden')}
+          onClick={onExpandSidebar} title={expand} aria-label={expand}>
+          <PanelLeft />
+          {pendingItems.length > 0 && !focusMode && (
+            <span aria-hidden className="absolute top-0 right-0 size-1.5 rounded-full bg-primary" />
+          )}
+        </button>
+        <DesktopBotStatusPill />
+        {focusMode && (
+          <button type="button" className={cn(toolClass, '@max-[495px]/desktop-stage:hidden')} onClick={onOpenPendingInbox} title={pending} aria-label={pending}>
+            <Inbox />
+            {pendingItems.length > 0 && <span className="absolute top-0 right-0 size-1.5 rounded-full bg-primary" />}
+          </button>
         )}
       </div>
-
-      <div
-        data-slot="desktop-stage-actions"
-        className="flex shrink-0 items-center gap-1 @max-[420px]/desktop-stage:w-full @max-[420px]/desktop-stage:justify-end"
-      >
-        <DesktopBotStatusPill />
-        {onOpenPendingInbox && pendingCount > 0 && (
-          <Button
-            variant="warning-subtle"
-            className="h-8 rounded-full px-2.5 text-xs"
-            onClick={onOpenPendingInbox}
-            title="打开待我处理收件箱 (⌥⇧I)"
-          >
-            <Inbox className="size-3.5" />
-            <span className="@max-[720px]/desktop-stage:hidden">待办</span>
-            <span className="rounded-full bg-warning px-1.5 text-2xs font-bold text-white">{pendingCount}</span>
-          </Button>
-        )}
-        {reviewDraftComments.length > 0 && (
-          <Button
-            data-slot="desktop-stage-review-submit"
-            data-testid="stage-submit-review-btn"
-            className="rounded-full"
-            onClick={() => submitReviewDraftComments(true)}
-            title={reviewLabel}
-            aria-label={reviewLabel}
-          >
-            <ArrowUp />
-            <span data-slot="desktop-stage-action-label" className="@max-[720px]/desktop-stage:hidden">
-              {labels.review}
-            </span>
-            <span>({reviewDraftComments.length})</span>
-          </Button>
-        )}
-        <div
-          data-slot="desktop-stage-inspector-group"
-          className="flex shrink-0 items-center gap-0.5"
-          role="group"
-          aria-label={labels.panels}
+      {activeBot && status ? (
+        <button
+          type="button"
+          data-slot="employee-pill"
+          onClick={onToggleBotDetail}
+          aria-expanded={botDetailOpen}
+          title={details + ' · ' + botRoleLabel(activeBot, zh) + ' · ' + status.label}
+          className="inline-flex h-9 min-w-0 max-w-[44cqw] items-center gap-2 rounded-full border border-input bg-muted/65 pr-[11px] pl-2 text-base transition-colors hover:bg-accent aria-expanded:border-primary/50 @max-[500px]/desktop-stage:max-w-[57cqw] @max-[500px]/desktop-stage:gap-[5px] @max-[500px]/desktop-stage:px-[7px]"
         >
-          {activeBot && (
-            <Button
-              variant="ghost"
-              size="icon"
-              data-slot="desktop-stage-pane-btn"
-              data-pane="work"
-              data-active={activeInspectorTab === 'work' ? 'true' : 'false'}
-              className={paneBtn(activeInspectorTab === 'work')}
-              onClick={() => onToggleInspectorTab('work')}
-              title={zh ? '后台任务、笔记与工作过程' : 'Tasks, notes and activity'}
-              aria-label={zh ? '员工工作记录' : 'Employee activity'}
-              aria-pressed={activeInspectorTab === 'work'}
-            >
-              <ListChecks />
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            data-slot="desktop-stage-pane-btn"
-            data-pane="files"
-            data-active={activeInspectorTab === 'files' ? 'true' : 'false'}
-            data-testid="stage-toggle-files"
-            className={paneBtn(activeInspectorTab === 'files')}
-            onClick={() => onToggleInspectorTab('files')}
-            title={labels.files}
-            aria-label={labels.files}
-            aria-pressed={activeInspectorTab === 'files'}
-          >
-            <Folder />
-          </Button>
-          {desktopMode && (
-            <Button
-              variant="ghost"
-              size="icon"
-              data-slot="desktop-stage-pane-btn"
-              data-pane="terminal"
-              data-active={terminalVisible ? 'true' : 'false'}
-              data-testid="stage-toggle-terminal"
-              className={paneBtn(terminalVisible)}
-              onClick={() => onToggleInspectorTab('terminal')}
-              title={labels.terminal}
-              aria-label={labels.terminal}
-              aria-pressed={terminalVisible}
-            >
-              <Terminal />
-            </Button>
-          )}
-        </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="rounded-full"
-          data-slot="desktop-stage-icon-btn"
-          data-testid="stage-command-palette-trigger"
-          onClick={onOpenCommandPalette}
-          title={labels.commands}
-          aria-label={labels.commands}
-        >
-          <Search />
-        </Button>
+          <BotAvatar bot={activeBot} size={24} />
+          <span className="truncate font-semibold dark:text-neutral-200">{activeBot.name}</span>
+          <span className={cn(
+            'inline-flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground',
+            status.tone === 'warning' && 'text-warning',
+            status.tone === 'running' && 'text-success',
+          )}>
+            <i className="size-1.5 rounded-full bg-current" />
+            <span className={cn(!zh && '@max-[450px]/desktop-stage:sr-only')}>{status.label}</span>
+          </span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      ) : <h1 className="mx-auto text-sm font-medium text-muted-foreground">VBot</h1>}
+      <div className="ml-auto flex items-center gap-1.5 @max-[670px]/desktop-stage:gap-0.5 @max-[500px]/desktop-stage:gap-0">
+        {activeBot && (
+          <button type="button" className={cn(toolClass, 'w-auto gap-1.5 px-2 text-[12.5px] @max-[500px]/desktop-stage:w-[30px] @max-[500px]/desktop-stage:px-0')}
+            onClick={() => onToggleInspectorTab('work')} title={work} aria-label={work} aria-pressed={activeInspectorTab === 'work'}>
+            <History />
+            <span className="@max-[500px]/desktop-stage:hidden">{work}</span>
+          </button>
+        )}
         <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon"
-                className="rounded-full"
-                title={labels.more}
-                aria-label={labels.more}
-              />
-            }
-          >
-            <Ellipsis />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-auto min-w-48 rounded-xl p-1">
-            {activeBot && onOpenTakeover && (
-              <DropdownMenuItem onClick={onOpenTakeover} title="打开持久云电脑远程桌面（登录 / 验证码人工接管）">
-                <Monitor />
-                云桌面
-              </DropdownMenuItem>
+          <DropdownMenuTrigger className={toolClass} title={more} aria-label={more}><Ellipsis /></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-44">
+            {activeBot && (
+              <>
+                <DropdownMenuItem onClick={onToggleBotDetail}><Contact />{details}</DropdownMenuItem>
+                {onOpenAccess && (
+                  <DropdownMenuItem onClick={onOpenAccess}><ShieldCheck />{zh ? '同事授权' : 'App access'}</DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => onToggleInspectorTab('files')}><Folder />{zh ? '云端文件' : 'Cloud files'}</DropdownMenuItem>
+                <DropdownMenuItem onClick={onOpenTakeover}><Monitor />{zh ? '云电脑桌面' : 'Cloud desktop'}</DropdownMenuItem>
+                {onExportSessionMarkdown && (
+                  <DropdownMenuItem onClick={() => void onExportSessionMarkdown(activeBot.session_id)}>
+                    <Download />{zh ? '导出对话' : 'Export chat'}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+              </>
             )}
-            {currentSessionId && onExportSessionMarkdown && (
-              <DropdownMenuItem
-                data-testid="stage-export-markdown-btn"
-                onClick={() => {
-                  void onExportSessionMarkdown(currentSessionId);
-                }}
-              >
-                <Download />
-                {zh ? '导出为 Markdown' : 'Export as Markdown'}
-              </DropdownMenuItem>
-            )}
-            {/* 常驻会话没有分叉 / 移交（C2 §2.1 移除 session.fork、bot.handoff_fork）。 */}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={() => {
-                if (onOpenPlatformSettings) {
-                  onOpenPlatformSettings();
-                } else {
-                  setMgmtTab('providers');
-                  setMgmtOpen(true);
-                }
-              }}
-            >
-              <Settings />
-              {settingsLabel}
-            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onOpenPendingInbox}><Inbox />{pending} ({pendingItems.length})</DropdownMenuItem>
+            <DropdownMenuItem onClick={onOpenBrief}><BookOpen />{zh ? '工作简报' : 'Team brief'}</DropdownMenuItem>
+            <DropdownMenuItem onClick={onOpenCommandPalette}><Search />{zh ? '搜索与操作' : 'Search and actions'}</DropdownMenuItem>
+            <DropdownMenuItem onClick={onToggleFocus}>{focusMode ? <Minimize2 /> : <Maximize />}{focus}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

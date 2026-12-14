@@ -1,3 +1,4 @@
+import { ConfirmAction } from './ConfirmAction';
 import { useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -13,6 +14,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import { BotAvatar } from './BotAvatar.tsx';
 import { Button } from '@vbot/ui/components/button';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -134,6 +136,7 @@ export function AdminConsoleSection({
   onReload,
   onTemplatesChanged,
 }: AdminConsoleSectionProps) {
+  const [confirmation, setConfirmation] = useState<{ description: string; remove: () => void } | null>(null);
   const [section, setSection] = useState<AdminTab>('users');
 
   // Users state
@@ -1347,12 +1350,14 @@ export function AdminConsoleSection({
                     disabled={busy}
                     className="text-destructive hover:text-destructive"
                     onClick={() => {
-                      if (!window.confirm(`确认删除应用目录项「${app.title}」？`)) return;
-                      void runAdminAction(async () => {
-                        await controller.callCloudRpc('admin.mcp.catalog.delete', {
-                          app_id: app.app_id,
-                        });
-                        return `已删除应用「${app.title}」`;
+                      setConfirmation({
+                        description: `确认删除应用目录项「${app.title}」？`,
+                        remove: () => void runAdminAction(async () => {
+                          await controller.callCloudRpc('admin.mcp.catalog.delete', {
+                            app_id: app.app_id,
+                          });
+                          return `已删除应用「${app.title}」`;
+                        }),
                       });
                     }}
                   >
@@ -1744,7 +1749,7 @@ export function AdminConsoleSection({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="text-lg">{tpl.avatar || '🤖'}</span>
+                      <BotAvatar bot={tpl} size={26} />
                       <span className="truncate font-semibold text-foreground">{tpl.name}</span>
                       <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                         {tpl.role}
@@ -1815,15 +1820,15 @@ export function AdminConsoleSection({
                       disabled={busy}
                       className="text-destructive hover:text-destructive"
                       onClick={() => {
-                        if (!window.confirm(`确认删除岗位模板「${tpl.name}」？（已创建的同事不受影响）`)) {
-                          return;
-                        }
-                        void runAdminAction(async () => {
-                          await controller.callCloudRpc('admin.market.delete', {
-                            template_id: tpl.template_id,
-                          });
-                          onTemplatesChanged?.();
-                          return `已删除岗位模板「${tpl.name}」`;
+                        setConfirmation({
+                          description: `确认删除岗位模板「${tpl.name}」？（已创建的同事不受影响）`,
+                          remove: () => void runAdminAction(async () => {
+                            await controller.callCloudRpc('admin.market.delete', {
+                              template_id: tpl.template_id,
+                            });
+                            onTemplatesChanged?.();
+                            return `已删除岗位模板「${tpl.name}」`;
+                          }),
                         });
                       }}
                     >
@@ -2092,12 +2097,14 @@ export function AdminConsoleSection({
                       disabled={busy}
                       className="text-destructive hover:text-destructive"
                       onClick={() => {
-                        if (!window.confirm(`确认删除公共技能「${sk.name}」？`)) return;
-                        void runAdminAction(async () => {
-                          await controller.callCloudRpc('admin.skills.delete', {
-                            skill_id: sk.skill_id,
-                          });
-                          return `已删除公共技能「${sk.name}」`;
+                        setConfirmation({
+                          description: `确认删除公共技能「${sk.name}」？`,
+                          remove: () => void runAdminAction(async () => {
+                            await controller.callCloudRpc('admin.skills.delete', {
+                              skill_id: sk.skill_id,
+                            });
+                            return `已删除公共技能「${sk.name}」`;
+                          }),
                         });
                       }}
                     >
@@ -2109,6 +2116,16 @@ export function AdminConsoleSection({
             ))}
           </div>
         </div>
+      )}
+      {confirmation && (
+        <ConfirmAction
+          title="确认删除" description={confirmation.description} confirmLabel="删除"
+          onClose={() => setConfirmation(null)}
+          onConfirm={() => {
+            setConfirmation(null);
+            if (!busy) confirmation.remove();
+          }}
+        />
       )}
     </div>
   );

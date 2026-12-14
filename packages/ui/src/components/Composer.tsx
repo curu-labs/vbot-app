@@ -4,7 +4,7 @@
  * foot 完整行：+附件、/slash、宿主控件、ctx 用量环。
  * @ mention 文件补全、provider 分组模型弹层、ctx 明细浮层属波二。
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   getAttachmentId,
   isSupportedAttachmentFile,
@@ -17,9 +17,9 @@ import { shallow } from '../store/createStore';
 import { postMessage, rpc } from '../bridge';
 import { RpcError } from '@vbot/shared/rpc';
 import { useI18n } from '../i18n/I18nProvider';
-import { useUIHost } from '../context/UIHostContext';
+import { useUIHost, type DesktopQuickAction } from '../context/UIHostContext';
 import { cn } from '../lib/utils';
-import { workspaceRoot, abbrevHome } from '../utils/pathUtils';
+import { workspaceRoot, workspaceDisplayPath } from '../utils/pathUtils';
 import { usePopoverExit } from '../hooks/usePopoverExit';
 import { usePopoverDismiss } from '../hooks/usePopoverDismiss';
 import { useSpotlight } from '../hooks/useSpotlight';
@@ -69,8 +69,18 @@ const EMPTY_MENTION_ENTRIES: WorkspaceEntry[] = [];
 
 /** 工作区根路径与 ~/ 缩写统一走 pathUtils（宿主注入全局，延迟读取）。 */
 
-/** footExtra：宿主在底栏斜杠命令按钮右侧注入的控件，例如桌面端的执行环境切换。 */
-export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNode; sendBlockedReason?: string } = {}) {
+interface ComposerProps {
+  footExtra?: ReactNode;
+  workspaceExtra?: ReactNode;
+  onOpenWorkspace?: () => void;
+  placeholder?: string;
+  sendBlockedReason?: string;
+  onSubmitted?: () => void;
+}
+
+export function Composer({
+  footExtra, workspaceExtra, onOpenWorkspace, placeholder, sendBlockedReason, onSubmitted,
+}: ComposerProps = {}) {
   const { t } = useI18n();
   const host = useUIHost();
   const [attachHint, setAttachHint] = useState<string | null>(null);
@@ -269,7 +279,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
   const effectiveProviderId = planMode ? providerCatalog?.planProvider : providerCatalog?.activeProvider;
   const effectiveModel = planMode ? providerCatalog?.planModel : providerCatalog?.activeModel;
   const effectiveProvider = providerCatalog?.providers.find((provider) => provider.id === effectiveProviderId);
-  const effectiveSupportsVision = effectiveModel
+  const effectiveSupportsVision = host.residentSession ? undefined : effectiveModel
     ? effectiveProvider?.modelCapabilities?.[effectiveModel]?.supportsVision ?? effectiveProvider?.supportsVision
     : effectiveProvider?.supportsVision;
   imagePolicyRef.current = {
@@ -292,9 +302,8 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
     if (activeFileLabel) return activeFileLabel;
     return viewer?.path?.split('/').pop() ?? '';
   }, [activeFileLabel, viewer?.path]);
-  const workspaceLabel = effectiveRoot
-    ? (inspectedFileLabel ? `${abbrevHome(effectiveRoot)} · ${inspectedFileLabel}` : abbrevHome(effectiveRoot))
-    : inspectedFileLabel;
+  const labelRoot = workspaceDisplayPath(effectiveRoot, host.homeDir);
+  const workspaceLabel = [labelRoot, inspectedFileLabel].filter(Boolean).join(' · ');
 
   // Rewind 检查点：流内 user 消息。
   // 保留消息 id/content，选中即进入该消息的内联编辑——提交时走 append-only
@@ -307,7 +316,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
   // 进入 answer 态：submit 走 store.answerQuestion，另有 Skip 跳过。
   const pendingFreeformQuestionToolCall = useStore(selectPendingFreeformQuestion);
 
-  const isAnswering = !!pendingFreeformQuestionToolCall;
+  const isAnswering = !host.residentSession && !!pendingFreeformQuestionToolCall;
   const questionText = pendingFreeformQuestionToolCall?.confirmationData?.question
     ?? pendingFreeformQuestionToolCall?.confirmationData?.questions?.[0]?.question
     ?? '';
@@ -374,7 +383,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
         name,
         content,
       }]);
-    }).catch(() => undefined).finally(() => releaseDraftOwner(owner));
+    }).catch(() => showAttachHint(t('Composer.AttachReadFailed', [name]))).finally(() => releaseDraftOwner(owner));
   };
 
   const addFiles = (files: FileList | File[]) => {
@@ -411,6 +420,28 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
       }
     });
   };
+
+  // In the desktop webview, Shift-drop outside the composer also attaches files.
+  // The normal composer drop handler already consumes drops inside the input.
+  const attachDroppedFiles = useEffectEvent((files: FileList) => addFiles(files));
+  useEffect(() => {
+    if (host.hostType !== 'desktop') return;
+    const handle = (event: DragEvent) => {
+      const transfer = event.dataTransfer;
+      if (event.defaultPrevented || !transfer?.types.includes('Files')) return;
+      event.preventDefault();
+      if (event.type === 'drop' && event.shiftKey && transfer.files.length &&
+        event.target instanceof Element && event.target.closest('[data-slot="desktop-stage-body"]')) {
+        attachDroppedFiles(transfer.files);
+      }
+    };
+    window.addEventListener('dragover', handle);
+    window.addEventListener('drop', handle);
+    return () => {
+      window.removeEventListener('dragover', handle);
+      window.removeEventListener('drop', handle);
+    };
+  }, [host.hostType]);
 
   // VSCode 原生文件选择框：普通文件为路径引用，图片由宿主转 base64；图片策略与本地上传一致。
   const pickHostAttachments = () => {
@@ -490,7 +521,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
       showAttachHint(t('Composer.ImageModelUnsupported', [effectiveModel ?? modelLabel]));
       return;
     }
-    const compactCommand = isCompactCommand(content);
+    const compactCommand = !host.residentSession && isCompactCommand(content);
     const state = useStore.getState();
     // Compaction changes the active transcript root. Never start another one
     // while a compaction is in flight. A /compact typed while a turn is running
@@ -521,7 +552,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
         id: messageId,
         content,
         includeEditorContext: activeFileIncluded,
-        ...(queuePriority && !content.startsWith('/') ? { priority: queuePriority } : {}),
+        ...(!host.residentSession && queuePriority && !content.startsWith('/') ? { priority: queuePriority } : {}),
         sessionId: state.currentSessionId ?? undefined,
       });
     } else if (state.isLoading) {
@@ -535,6 +566,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
       state.addMessage({
         id: messageId,
         role: 'user',
+        timestamp: new Date().toISOString(),
         content: content || `[${attachments.map((a) => a.name).join(', ')}]`,
         structuredInput,
         attachments: payload.length > 0 ? payload : undefined,
@@ -544,6 +576,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
       postMessage({ type: 'send', content, attachments: payload, includeEditorContext: activeFileIncluded, resumeSessionId, messageId });
     }
     state.clearComposerDraft(draftOwnerId);
+    onSubmitted?.();
     requestAnimationFrame(autosize);
   };
 
@@ -601,6 +634,12 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
         slashTriggerType === 'button' ? slashButtonRef.current : taRef.current,
         slashTriggerType === 'input' && /^\/[\w-]*$/.test(text.trim()),
       );
+      return;
+    }
+    if (host.residentSession) {
+      if (slashTriggerType === 'input') setTextAndCursor('', false);
+      if (command === '__attach_file') fileInputRef.current?.click();
+      else host.onQuickAction(command as DesktopQuickAction);
       return;
     }
     if (command === '__attach_file') {
@@ -717,7 +756,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
     setShowSlashMenu(false);
     // @ mention：检测尾随 @ 片段（`/@([\w./-]*)$/`）
     const m = val.match(/@([\w./-]*)$/);
-    if (m) {
+    if (m && !host.residentSession) {
       setMentionQuery(m[1]);
       setShowMention(true);
     } else {
@@ -845,7 +884,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
       <div
         id="composer"
         data-slot="composer"
-        data-mode={permissionMode}
+        data-mode={host.residentSession ? undefined : permissionMode}
         data-tinted={isTinted ? 'true' : undefined}
         className={cn(
           'relative overflow-visible rounded-3xl border border-border bg-secondary shadow-card transition-[border-color,box-shadow,background-color] duration-200 focus-within:shadow-focus',
@@ -856,7 +895,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
         )}
         ref={composerRef}
       >
-        <div
+        {!host.residentSession && <div
           data-slot="composer-workspace"
           className="relative flex h-8 items-center gap-2.5 overflow-hidden rounded-t-3xl px-4 text-sm font-medium text-foreground [&_svg]:size-[15px] [&_svg]:shrink-0 dot-grid [&>*]:relative [&>*]:z-1 after:pointer-events-none after:absolute after:inset-0 after:dot-grid after:[--dot-grid-alpha:100%] after:opacity-0 after:transition-opacity after:duration-200 hover:after:opacity-14 hover:after:duration-90 after:[mask-image:radial-gradient(ellipse_58px_28px_at_var(--sx,72%)_50%,#000_0%,transparent_72%)]"
           aria-label="Workspace context"
@@ -865,20 +904,34 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
         >
           {!isLoading && (
             <>
-              <GitBranch size={15} />
-              <span
-                data-slot="workspace-label"
-                className="min-w-0 flex-1 truncate animate-rise-in"
-              >
-                {workspaceLabel}
-              </span>
+              {onOpenWorkspace ? (
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-secondary-foreground hover:text-foreground"
+                  title={workspaceLabel || t('V2.Empty.QuickProjectTitle')}
+                  onClick={onOpenWorkspace}
+                >
+                  <GitBranch size={15} />
+                  <span data-slot="workspace-label" className="truncate">
+                    {workspaceLabel || t('V2.Empty.QuickProjectTitle')}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  {workspaceLabel && <GitBranch size={15} />}
+                  <span data-slot="workspace-label" className="min-w-0 flex-1 truncate animate-rise-in">
+                    {workspaceLabel}
+                  </span>
+                </>
+              )}
               <IdleTodoIndicator />
             </>
           )}
           {/* 工作状态行（composer 头部：融合实时待办步骤 + esc/秒/token） */}
           <WorkingIndicator active={isLoading} reconnectAttempt={reconnectAttempt} />
-        </div>
-        {showRewind && (
+          {workspaceExtra}
+        </div>}
+        {!host.residentSession && showRewind && (
           <RewindPopover
             checkpoints={rewindCheckpoints}
             closing={rewindPop.closing}
@@ -932,7 +985,10 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
         )}
         <div
           data-slot="composer-input-shell"
-          className="mx-1 mb-1 flex min-h-24 flex-col rounded-[20px] border border-border bg-muted @max-[320px]:mx-0.5"
+          className={cn(
+            'mx-1 mb-1 flex min-h-24 flex-col rounded-[20px] border border-border bg-muted @max-[320px]:mx-0.5',
+            host.residentSession && 'mt-1',
+          )}
         >
           <textarea
             id="input"
@@ -943,7 +999,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
             disabled={isCompacting}
             aria-busy={isCompacting}
             className="max-h-[130px] min-h-[50px] w-full resize-none border-0 bg-transparent px-4 pt-3.5 pb-0 font-sans text-base leading-normal text-foreground outline-none placeholder:text-base placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
-            placeholder={isCompacting ? t('ContextUsage.Compacting') : isAnswering ? t('Agent.QuestionPlaceholder') : isLoading ? t('Composer.QueuePlaceholder') : t('V2.Composer.Placeholder')}
+            placeholder={isCompacting ? t('ContextUsage.Compacting') : isAnswering ? t('Agent.QuestionPlaceholder') : isLoading ? t('Composer.QueuePlaceholder') : placeholder ?? t('V2.Composer.Placeholder')}
             onChange={(e) => { onInputChange(e.target.value); autosize(); }}
             onPaste={handlePaste}
             onKeyDown={(e) => {
@@ -974,7 +1030,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
               }
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composing) {
                 e.preventDefault();
-                submit(undefined, isLoading ? 'now' : undefined);
+                submit(undefined, !host.residentSession && isLoading ? 'now' : undefined);
                 return;
               }
               if (e.key === 'Enter' && !e.shiftKey && !composing) { e.preventDefault(); submit(); }
@@ -1011,8 +1067,7 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
             >
               <SquareSlash />
             </Button>
-            {footExtra}
-            {activeFileLabel && (
+            {!host.residentSession && activeFileLabel && (
               <button
                 type="button"
                 id="ctx-file-chip"
@@ -1036,8 +1091,9 @@ export function Composer({ footExtra, sendBlockedReason }: { footExtra?: ReactNo
               </button>
             )}
             <span id="cf-spacer" data-slot="composer-spacer" className="min-w-0 flex-1" />
-            <TaskPop open={showTaskPop} onOpenChange={setShowTaskPop} />
-            {host.hostType === 'vscode' ? (contextDetail || contextCommand) && (
+            {!host.residentSession && <TaskPop open={showTaskPop} onOpenChange={setShowTaskPop} />}
+            {footExtra}
+            {host.residentSession ? null : host.hostType === 'vscode' ? (contextDetail || contextCommand) && (
               <CtxPop
                 detail={contextDetail}
                 open={showContextPop}

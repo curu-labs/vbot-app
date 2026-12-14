@@ -37,6 +37,15 @@ export function homeDir(): string {
     return getHostHomeDir();
 }
 
+/** Hide the bridge's unassigned sentinel and abbreviate only a complete home prefix. */
+export function workspaceDisplayPath(path: string, home: string): string {
+    if (path === 'cloud://unassigned') return '';
+    if (home && (path === home || path.startsWith(home + '/') || path.startsWith(home + '\\'))) {
+        return '~' + path.slice(home.length);
+    }
+    return path;
+}
+
 /** 路径缩写：命中 home 前缀 → `~/…`，否则原样。 */
 export function abbrevHome(path: string): string {
     const h = homeDir();

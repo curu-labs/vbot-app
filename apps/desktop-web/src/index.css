@@ -1,4 +1,32 @@
 @import '@vbot/ui/styles/globals.css';
-@import '@xterm/xterm/css/xterm.css' layer(base);
 @source './**/*.{ts,tsx}';
 @source '../../../packages/ui/src/**/*.{ts,tsx}';
+
+/* The desktop workbench has room for a slightly larger conversation than the extension. */
+[data-slot="desktop-stage"] [data-slot="teammate-bubble"] .vc-markdown {
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+[data-slot="desktop-stage"] [data-slot="composer-input"],
+[data-slot="desktop-stage"] [data-slot="composer-input"]::placeholder {
+  font-size: 14px;
+}
+
+[data-slot="desktop-stage"] [data-slot="composer-input-shell"] {
+  min-height: 104px;
+}
+
+[data-slot="desktop-stage"] [data-slot="composer-send-btn"] {
+  width: 33px;
+  height: 33px;
+  border-radius: 50%;
+}
+
+[data-slot="desktop-stage"] [data-slot="composer"] {
+  box-shadow: 0 2px 8px rgb(0 0 0 / 6%);
+}
+
+[data-slot="desktop-stage"] [data-slot="composer"]:focus-within {
+  border-color: var(--vc-primary);
+}

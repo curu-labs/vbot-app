@@ -1,293 +1,190 @@
-/**
- * DesktopFilesPane —— 桌面端工作台 Files 页签：多标签页打开栏 + 虚拟滚动文件树 + 内嵌 FileViewerContent。
- */
-import { ChevronDown, ChevronRight, ChevronUp, Diff, File, Folder, RefreshCw, Search } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, ChevronUp, File, Folder, RefreshCw, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
-import { postMessage } from '@vbot/ui/bridge';
-import { fetchWorkspaceEntries } from '@vbot/ui/hostQueries';
-import { FileViewerContent } from '@vbot/ui/components/FileViewerPanel';
-import { Collapsible, CollapsibleContent } from '@vbot/ui/components/collapsible';
-import { useFixedVirtualWindow } from '@vbot/ui/components/virtual-list';
 import { cn } from '@vbot/ui/lib/utils';
-import type { FileViewerData } from '@vbot/shared';
-import {
-  buildFileTree,
-  flattenFileTree,
-  TREE_OVERSCAN,
-  TREE_ROW_HEIGHT,
-  TREE_VIRTUALIZE_THRESHOLD,
-} from './inspectorUtils';
+import type { CloudBotBridgeController } from '../../cloudBotBridge.ts';
+import { parseWorkspacePreview } from '../../chat/attachments.ts';
+import { listCloudFiles, readCloudFile, visibleWorkspacePath } from '../../transport/cloudFiles.ts';
+import { buildFileTree, flattenFileTree } from './inspectorUtils';
 
-export interface DesktopFilesPaneProps {
-  openTabs: FileViewerData[];
-  onSelectOpenTab: (tab: FileViewerData) => void;
-  onCloseOpenTab: (e: React.MouseEvent, tab: FileViewerData) => void;
+interface DesktopFilesPaneProps {
+  controller: CloudBotBridgeController;
+  connected: boolean;
+  botId?: string;
+  runnerId?: string;
 }
 
-export function DesktopFilesPane({
-  openTabs,
-  onSelectOpenTab,
-  onCloseOpenTab,
-}: DesktopFilesPaneProps) {
-  const { t } = useI18n();
+const iconButton = 'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50';
+
+export function DesktopFilesPane({ controller, connected, botId, runnerId }: DesktopFilesPaneProps) {
+  const { t, language } = useI18n();
+  const zh = language.startsWith('zh');
   const viewer = useStore((s) => s.viewer);
-  const workspaceEntries = useStore((s) => s.workspaceEntries);
+  const setViewer = useStore((s) => s.setViewer);
+  const current = viewer?.mode === 'file' && visibleWorkspacePath(viewer.path, botId) ? viewer : null;
+  const preview = useMemo(() => {
+    if (current?.content === undefined) return null;
+    try {
+      return parseWorkspacePreview(current.content);
+    } catch (err) {
+      return { kind: 'error', detail: String(err) } as const;
+    }
+  }, [current?.content]);
+  const [files, setFiles] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [filter, setFilter] = useState('');
+  const [showTree, setShowTree] = useState(true);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
-  const [fileFilter, setFileFilter] = useState('');
-  const [treeCollapsed, setTreeCollapsed] = useState(false);
-  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set());
-  const [treeScrollTop, setTreeScrollTop] = useState(0);
-  const [treeViewportHeight, setTreeViewportHeight] = useState(280);
-  const treeContainerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!connected || !runnerId) return;
+    let active = true;
+    setLoading(true);
+    setError('');
+    listCloudFiles(controller, runnerId, botId)
+      .then((items) => { if (active) setFiles(items); })
+      .catch((err) => { if (active) setError(String(err)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [controller, connected, runnerId, botId, refresh]);
 
-  const fileTree = useMemo(
-    () => buildFileTree(
-      workspaceEntries.filter((e) => e.type === 'file').map((e) => e.relativePath),
-      fileFilter,
-    ),
-    [workspaceEntries, fileFilter],
-  );
+  // 对话里的文件链接已经带有正文。只读取用户从目录选中、尚未加载的文件。
+  useEffect(() => {
+    if (!connected || !runnerId || !current || current.content !== undefined || current.error) return;
+    let active = true;
+    readCloudFile(controller, runnerId, current.path)
+      .then(({ content }) => {
+        if (active && useStore.getState().viewer === current) setViewer({ ...current, content });
+      })
+      .catch((err) => {
+        if (active && useStore.getState().viewer === current) {
+          setViewer({ ...current, error: 'readFailed', errorDetail: String(err) });
+        }
+      });
+    return () => { active = false; };
+  }, [controller, connected, runnerId, current, setViewer]);
 
-  const toggleFolder = useCallback((folderPath: string) => {
-    setCollapsedDirs((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderPath)) next.delete(folderPath);
-      else next.add(folderPath);
-      return next;
-    });
-  }, []);
+  const nodes = useMemo(() => flattenFileTree(
+    buildFileTree(files, filter), collapsed, Boolean(filter.trim()),
+  ), [files, filter, collapsed]);
 
-  const flatTreeNodes = useMemo(
-    () => flattenFileTree(fileTree, collapsedDirs, Boolean(fileFilter.trim())),
-    [fileTree, collapsedDirs, fileFilter],
-  );
-  const {
-    isVirtualized: isTreeVirtualized,
-    visibleItems: visibleTreeNodes,
-    topSpacerHeight: topTreeSpacer,
-    bottomSpacerHeight: bottomTreeSpacer,
-  } = useFixedVirtualWindow({
-    items: flatTreeNodes,
-    rowHeight: TREE_ROW_HEIGHT,
-    scrollTop: treeScrollTop,
-    viewportHeight: treeViewportHeight,
-    overscan: TREE_OVERSCAN,
-    threshold: TREE_VIRTUALIZE_THRESHOLD,
-  });
-
-  const iconBtnCls =
-    'inline-flex size-6 shrink-0 items-center justify-center rounded-sm border-none bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground [--ico-sz:13px] [&_svg]:size-[13px]';
+  const unavailable = !connected ? (zh ? '已离线，重新连接后可查看云端文件。' : 'Reconnect to browse cloud files.')
+    : !runnerId ? (zh ? '云电脑尚未就绪。' : 'The cloud computer is not ready yet.') : '';
+  const loadingText = zh ? '正在加载…' : 'Loading…';
+  const empty = !files.length ? (zh ? '云端目录快照中暂无文件。' : 'No files in the current snapshot.')
+    : t('FilePicker.NoMatch');
+  const toggleLabel = showTree ? (zh ? '收起目录' : 'Hide files') : (zh ? '展开目录' : 'Show files');
 
   return (
-    <div
-      data-slot="inspector-files-pane"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-    >
-      {/* Open File Tabs */}
-      {openTabs.length > 0 && (
+    <div data-slot="inspector-files-pane" className="flex min-h-0 flex-1 flex-col overflow-hidden text-xs">
+      <div data-slot="inspector-subbar" className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-2">
+        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-sm border border-border bg-muted/40 px-2 text-muted-foreground focus-within:border-ring">
+          <Search size={13} className="shrink-0" />
+          <input
+            type="search"
+            placeholder={zh ? '筛选云端文件' : 'Filter cloud files'}
+            aria-label={zh ? '筛选云端文件' : 'Filter cloud files'}
+            value={filter}
+            onChange={(e) => { setFilter(e.target.value); setShowTree(true); }}
+            className="min-w-0 flex-1 bg-transparent text-foreground outline-none"
+          />
+        </label>
+        {current && (
+          <button type="button" className={iconButton} aria-label={toggleLabel} title={toggleLabel}
+            aria-expanded={showTree} onClick={() => setShowTree(!showTree)}>
+            {showTree ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+        )}
+        <button type="button" data-slot="files-refresh-btn" className={iconButton}
+          disabled={!!unavailable || loading} onClick={() => { setRefresh((n) => n + 1); setShowTree(true); }}
+          title={t('Common.Refresh')} aria-label={t('Common.Refresh')}>
+          <RefreshCw size={13} className={loading && !unavailable ? 'motion-safe:animate-spin' : ''} />
+        </button>
+      </div>
+      {(showTree || !current) && (
         <div
-          data-slot="files-open-tabs"
-          className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-card px-1.5 pt-1"
-          role="tablist"
+          data-slot="files-tree"
+          data-testid="inspector-file-tree"
+          className={cn('min-h-0 overflow-y-auto py-1', current ? 'max-h-[40%] shrink' : 'flex-1')}
         >
-          {openTabs.map((tab) => {
-            const isCurrent =
-              viewer?.path === tab.path && viewer?.mode === tab.mode;
-            const fileName = tab.path.split('/').pop() ?? tab.path;
+          {unavailable || error || loading || !nodes.length ? (
+            <p role={!unavailable && error ? 'alert' : 'status'} className="break-words px-4 py-3 text-muted-foreground">
+              {unavailable || error || (loading ? loadingText : empty)}
+            </p>
+          ) : nodes.map((node) => {
+            const folder = node.kind === 'folder';
+            const selected = !folder && node.path === current?.path;
             return (
-              <div
-                key={`${tab.mode}:${tab.path}`}
-                role="tab"
-                tabIndex={0}
-                aria-selected={isCurrent}
-                data-slot="files-open-tab"
-                data-active={isCurrent ? 'true' : 'false'}
+              <button
+                key={node.path}
+                type="button"
+                data-slot={folder ? 'files-tree-folder' : 'files-tree-file'}
+                aria-expanded={folder ? !node.isCollapsed : undefined}
+                aria-current={selected || undefined}
+                title={node.path}
                 className={cn(
-                  'inline-flex h-[26px] max-w-40 shrink-0 cursor-pointer items-center gap-[5px] rounded-t-sm border border-b-0 border-transparent bg-transparent px-2 text-[11.5px] text-muted-foreground [--ico-sz:12px] [&_svg]:size-3 [&_svg]:shrink-0',
-                  isCurrent && 'border-border bg-background text-foreground',
+                  'flex h-6 w-full items-center gap-1.5 pr-2 text-left hover:bg-muted [&_svg]:size-3.5 [&_svg]:shrink-0',
+                  selected ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
-                onClick={() => onSelectOpenTab(tab)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectOpenTab(tab);
+                style={{ paddingLeft: 12 + node.depth * 14 + (folder ? 0 : 20) }}
+                onClick={() => {
+                  if (folder) {
+                    setCollapsed((prev) => {
+                      const next = new Set(prev);
+                      if (!next.delete(node.path)) next.add(node.path);
+                      return next;
+                    });
+                  } else {
+                    setViewer({ mode: 'file', path: node.path });
                   }
                 }}
-                title={tab.path}
               >
-                {tab.mode === 'diff' ? <Diff /> : <File />}
-                <span data-slot="files-open-tab-name" className="truncate">
-                  {fileName}
-                </span>
-                <button
-                  type="button"
-                  data-slot="files-open-tab-close"
-                  className="border-none bg-transparent px-0.5 text-base leading-none text-inherit opacity-65 hover:opacity-100"
-                  onClick={(e) => onCloseOpenTab(e, tab)}
-                  aria-label={t('Common.Close')}
-                >
-                  ×
-                </button>
-              </div>
+                {folder ? <>{node.isCollapsed ? <ChevronRight /> : <ChevronDown />}<Folder /></> : <File />}
+                <span className="truncate">{node.name}</span>
+              </button>
             );
           })}
         </div>
       )}
-
-      {/* File Tree Filter Bar */}
-      <div
-        data-slot="inspector-subbar"
-        className="flex shrink-0 items-center justify-between gap-1.5 border-b border-border bg-background px-2.5 py-1.5"
-      >
-        <div
-          data-slot="files-search"
-          className="flex h-[26px] flex-1 items-center gap-1.5 rounded-sm border border-border bg-muted px-2 [--ico-sz:12px] [&>svg]:size-3 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
-        >
-          <Search />
-          <input
-            type="text"
-            data-slot="files-search-input"
-            className="min-w-0 flex-1 border-none bg-transparent text-[11.5px] text-foreground outline-none"
-            placeholder={t('FilePicker.ContextFiles')}
-            value={fileFilter}
-            onChange={(e) => setFileFilter(e.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          data-slot="files-tree-toggle"
-          className={iconBtnCls}
-          onClick={() => setTreeCollapsed((v) => !v)}
-          title={treeCollapsed ? 'Show file tree' : 'Hide file tree'}
-        >
-          {treeCollapsed ? <ChevronDown /> : <ChevronUp />}
-        </button>
-        <button
-          type="button"
-          data-slot="files-refresh-btn"
-          className={iconBtnCls}
-          onClick={() => fetchWorkspaceEntries(() => useStore.getState())}
-          title={t('Common.Refresh')}
-        >
-          <RefreshCw />
-        </button>
-      </div>
-
-      <Collapsible
-        open={!treeCollapsed}
-        onOpenChange={(open) => setTreeCollapsed(!open)}
-      >
-        <CollapsibleContent>
-          <div
-            ref={treeContainerRef}
-            data-slot="files-tree"
-            className="max-h-[35%] min-h-[100px] shrink-0 overflow-y-auto border-b border-border py-1"
-            data-testid="inspector-file-tree"
-            data-virtualized={isTreeVirtualized ? 'true' : 'false'}
-            onScroll={(e) => {
-              setTreeScrollTop(e.currentTarget.scrollTop);
-              if (e.currentTarget.clientHeight > 0) {
-                setTreeViewportHeight(e.currentTarget.clientHeight);
-              }
-            }}
-          >
-            {flatTreeNodes.length === 0 ? (
-              <div
-                data-slot="inspector-empty"
-                className="px-3 py-4 text-center text-sm text-muted-foreground"
-              >
-                {t('FilePicker.NoMatch')}
-              </div>
-            ) : (
-              <>
-                {topTreeSpacer > 0 && (
-                  <div
-                    data-testid="tree-virtual-spacer-top"
-                    style={{ height: `${topTreeSpacer}px` }}
-                    aria-hidden="true"
-                  />
-                )}
-                {visibleTreeNodes.map((node) => {
-                  if (node.kind === 'folder') {
-                    return (
-                      <button
-                        key={`dir:${node.path}`}
-                        type="button"
-                        data-slot="files-tree-folder"
-                        data-collapsed={node.isCollapsed ? 'true' : 'false'}
-                        className="flex h-6 w-full items-center gap-1.5 border-none bg-transparent pr-2 text-left font-sans text-[11.5px] text-secondary-foreground hover:bg-muted hover:text-foreground [--ico-sz:12px] [&_svg]:size-3 [&_svg]:shrink-0"
-                        style={{ paddingLeft: `${8 + node.depth * 12}px` }}
-                        onClick={() => toggleFolder(node.path)}
-                      >
-                        <span
-                          data-slot="files-tree-chevron"
-                          className="inline-flex w-3 text-muted-foreground"
-                        >
-                          {node.isCollapsed ? <ChevronRight /> : <ChevronDown />}
-                        </span>
-                        <Folder />
-                        <span data-slot="files-tree-name" className="min-w-0 flex-1 truncate">
-                          {node.name}
-                        </span>
-                      </button>
-                    );
-                  }
-                  const isSelected = viewer?.path === node.path;
-                  return (
-                    <button
-                      key={`file:${node.path}`}
-                      type="button"
-                      data-slot="files-tree-file"
-                      data-active={isSelected ? 'true' : 'false'}
-                      className={cn(
-                        'flex h-6 w-full items-center gap-1.5 border-none bg-transparent pr-2 text-left font-sans text-[11.5px] text-secondary-foreground hover:bg-muted hover:text-foreground [--ico-sz:12px] [&_svg]:size-3 [&_svg]:shrink-0',
-                        isSelected &&
-                          'bg-[color-mix(in_srgb,var(--vc-primary)_14%,var(--vc-muted))] font-medium text-foreground',
-                      )}
-                      style={{ paddingLeft: `${22 + node.depth * 12}px` }}
-                      onClick={() =>
-                        postMessage({ type: 'openFile', path: node.path })
-                      }
-                      title={node.path}
-                    >
-                      <File />
-                      <span data-slot="files-tree-name" className="min-w-0 flex-1 truncate">
-                        {node.name}
-                      </span>
-                    </button>
-                  );
-                })}
-                {bottomTreeSpacer > 0 && (
-                  <div
-                    data-testid="tree-virtual-spacer-bottom"
-                    style={{ height: `${bottomTreeSpacer}px` }}
-                    aria-hidden="true"
-                  />
-                )}
-              </>
-            )}
+      {current && (
+        <section data-slot="inspector-viewer-pane" className="flex min-h-0 flex-1 flex-col border-t border-border">
+          <div className="flex shrink-0 items-center gap-1.5 bg-muted/30 px-3 py-1.5">
+            <File size={13} className="shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate" title={current.path}>{current.path}</span>
+            <button type="button" className={iconButton} onClick={() => setViewer(null)}
+              aria-label={zh ? '关闭文件预览' : 'Close file preview'} title={t('Common.Close')}>
+              <X size={14} />
+            </button>
           </div>
-        </CollapsibleContent>
-      </Collapsible>
-
-      <div
-        data-slot="inspector-viewer-pane"
-        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
-      >
-        {viewer ? (
-          <FileViewerContent viewer={viewer} />
-        ) : (
-          <div
-            data-slot="inspector-viewer-placeholder"
-            className="flex flex-1 items-center justify-center p-6 text-center text-sm leading-normal text-muted-foreground"
-          >
-            Select any project file from the tree above to preview code,
-            Markdown, or images.
-          </div>
-        )}
-      </div>
+          {current.error || preview?.kind === 'error' ? (
+            <p role="alert" className="p-3 text-destructive wrap-anywhere">
+              {preview?.kind === 'error' ? preview.detail : current.errorDetail || (zh ? '无法预览此文件。' : 'Preview unavailable.')}
+            </p>
+          ) : preview?.kind === 'image' ? (
+            <div className="min-h-0 flex-1 overflow-auto p-3">
+              <img className="mx-auto max-w-full" alt={current.path} src={preview.src} />
+            </div>
+          ) : preview?.kind === 'binary' ? (
+            <p className="p-3 text-muted-foreground">{zh ? '此格式暂不支持预览。' : 'Unsupported preview format.'}</p>
+          ) : preview?.text ? (
+            <pre key={current.path} className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
+              {preview.text}
+            </pre>
+          ) : (
+            <p role="status" className="p-3 text-muted-foreground">
+              {preview ? (zh ? '文件内容为空。' : 'Empty file.') : unavailable || loadingText}
+            </p>
+          )}
+        </section>
+      )}
+      {!unavailable && (
+        <p className="shrink-0 border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+          {zh ? '目录快照 · 最多 3 层、500 项' : 'Snapshot · Up to 3 levels and 500 entries'}
+        </p>
+      )}
     </div>
   );
 }

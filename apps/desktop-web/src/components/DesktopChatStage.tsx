@@ -1,30 +1,26 @@
-/**
- * DesktopChatStage —— 桌面端专属中央工作区舞台（组件级复用 @vbot/ui，告别插件端单栏整页照搬）。
- *
- * 与 VSCode 插件端 ChatView 的核心区别：
- * 1. 顶部以会话标题与真实工作区上下文为主，集中提供命令和面板入口。
- * 2. 按需组合 @vbot/ui 的核心领域组件（MessageStream / Composer / PermissionCard / TodoWidget 等），
- *    剔除插件端冗余的侧滑历史 Drawer 与全屏遮罩 FileViewerPanel。
- * 3. 当右侧 Changes 审查抽屉已展开时，自动隐藏输入框上方重复的 PendingChangesBar。
- */
-import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, Lock, Monitor, ShieldAlert, SlidersHorizontal, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Activity, ShieldCheck, ChevronRight, Lock, Monitor, ShieldAlert, SlidersHorizontal, X } from 'lucide-react';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { useStore } from '@vbot/ui/store/useStore';
+import { DeliveryStatus, type DeliveryControls } from './ChatDeliverable';
+import { isOutgoing } from '../chat/actionReview';
+import { TeammateStart } from './TeammateStart';
+import type { useReturnWindow } from './WorkBrief';
+import type { CloudBotBridgeController } from '../cloudBotBridge';
+import { DesktopMessage } from './DesktopMessage';
+import { BotAvatar } from './BotAvatar';
+import { botRoleLabel } from './botIdentity';
 import {
   EmptyState,
-  DesktopGettingStarted,
   MessageStream,
   PermissionCard,
   approvalIdentityKey,
   Composer,
-  PendingChangesBar,
-  CompactSuggestion,
   ErrorLine,
   ErrorToasts,
-  SubagentSubView,
   useChatStageController,
 } from '@vbot/ui/index';
-import { cn } from '@vbot/ui/lib/utils';
-import type { BotSummary } from '../botClient.ts';
+import type { BotSummary, PendingInboxItem } from '../botClient.ts';
 import type { TakeoverCard } from '../chat/c2Chat.ts';
 import type { InspectorTab } from './DesktopInspector';
 import { DesktopStageHeader } from './DesktopStageHeader';
@@ -32,28 +28,38 @@ import { DesktopStageHeader } from './DesktopStageHeader';
 const HIGH_ENTROPY_SECRET_RE =
   /\b(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,})\b/;
 
-export interface DesktopChatStageProps {
-  sidebarCollapsed: boolean;
+export interface DesktopChatStageProps extends DeliveryControls {
+  controller: CloudBotBridgeController;
   onExpandSidebar: () => void;
   activeInspectorTab: InspectorTab | null;
-  terminalOpen?: boolean;
   onToggleInspectorTab: (tab: InspectorTab) => void;
   onOpenCommandPalette: () => void;
   activeBot?: BotSummary | null;
-  bots?: BotSummary[];
+  failedSessionId: string | null;
+  bots: BotSummary[];
+  period?: ReturnType<typeof useReturnWindow>;
+  isBotUnread: (bot: BotSummary) => boolean;
+  jump?: { botId: string; messageId: string };
+  onJumped: () => void;
+  onOpenBrief: () => void;
+  onOpenApps: () => void;
+  appsRev: number;
+  connected: boolean;
+  focusMode: boolean;
+  onToggleFocus: () => void;
+  onSelectBot: (id: string) => void;
+  onConnect: () => void;
+  onCreateBot: () => void;
   botDetailOpen?: boolean;
   onToggleBotDetail?: () => void;
   onOpenVaultIntegrations?: () => void;
   onOpenTakeover?: () => void;
-  pendingCount?: number;
+  pendingItems: PendingInboxItem[];
   onOpenPendingInbox?: () => void;
-  desktopMode?: boolean;
   onOpenPlatformSettings?: () => void;
   /** 平台模型或个人网关是否可用，null 表示未知。 */
   llmReady?: boolean | null;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
-  /** 输入框底栏的宿主控件。 */
-  composerFootExtra?: ReactNode;
   /** 员工此刻在做什么（C2 activity），空闲时为 null。 */
   activityText?: string | null;
   /** 员工等待你接管云电脑的待办；只有 takeover.release 能完成它们。 */
@@ -62,56 +68,110 @@ export interface DesktopChatStageProps {
 }
 
 export function DesktopChatStage({
-  sidebarCollapsed,
+  controller,
   onExpandSidebar,
   activeInspectorTab,
-  terminalOpen,
   onToggleInspectorTab,
   onOpenCommandPalette,
   activeBot,
+  failedSessionId,
   bots,
   botDetailOpen,
   onToggleBotDetail,
   onOpenVaultIntegrations,
   onOpenTakeover,
-  pendingCount,
+  pendingItems,
   onOpenPendingInbox,
-  desktopMode = false,
   onOpenPlatformSettings,
   llmReady,
   onExportSessionMarkdown,
-  composerFootExtra,
+  isBotUnread,
+  period,
+  jump,
+  onJumped,
+  onOpenBrief,
+  onOpenApps,
+  appsRev,
+  deliveries,
+  onReview,
+  onOpenWork,
+  onOpenRoutines,
+  connected,
+  focusMode,
+  onToggleFocus,
+  onSelectBot,
+  onConnect,
+  onCreateBot,
   activityText,
   takeovers,
   onOpenTakeoverCard,
 }: DesktopChatStageProps) {
+  const zh = useI18n().language === 'zh-CN';
+  const controls = { deliveries, onReview, onOpenWork, onOpenRoutines };
+  const [dismissed, setDismissed] = useState<string>();
+  const loading = useStore((state) => state.isLoading);
+  const currentSessionId = useStore((state) => state.currentSessionId);
   const [secretPasteWarn, setSecretPasteWarn] = useState(false);
   const {
     messages,
     subagentRuns,
     error,
-    mgmtOpen,
-    teamsOpen,
-    usageOpen,
-    setMgmtOpen,
-    setTeamsOpen,
-    setUsageOpen,
     childToolCalls,
     visibleApproval,
-    subagentViewOpen,
-    selectedSubagentId,
-    setSelectedSubagentId,
-    closeSubagentView,
   } = useChatStageController({ ignoreViewerOnEscape: true });
 
-  useEffect(() => {
-    if (mgmtOpen || usageOpen || teamsOpen) {
-      setMgmtOpen(false);
-      setUsageOpen(false);
-      setTeamsOpen(false);
-      onOpenPlatformSettings?.();
+  const accountLabel = zh ? '连接云端' : 'Connect to cloud';
+  const createLabel = zh ? '添加 AI 同事' : 'Add an AI teammate';
+  const ready = connected && activeBot;
+  const showWelcome = !activeBot || !messages.length;
+  const permissions = zh ? '同事授权' : 'App access';
+  const work = zh ? '查看工作记录' : 'View activity';
+  const activity = activityText || ((loading || activeBot?.turn_status === 'running') && !visibleApproval && !takeovers?.length
+    ? (zh ? '工作中…' : 'Working…') : null);
+  const placeholder = !ready
+    ? (connected ? createLabel : accountLabel)
+    : (zh ? `给${activeBot.name}发消息…` : `Message ${activeBot.name}…`);
+  const switching = !!ready && currentSessionId !== activeBot.session_id;
+  const blocked = !ready ? placeholder
+    : switching ? (zh ? '正在切换对话，请稍候。' : 'Switching conversations…')
+    : llmReady === false ? (zh ? '请先配置模型，再发送消息。' : 'Configure a model before sending.')
+    : undefined;
+
+  const { prompts, files, lastReply } = useMemo(() => {
+    const prompts = new Map<string, string>();
+    const files = new Set<string>();
+    let request = '';
+    let lastReply = '';
+    for (const m of messages) {
+      if (m.role === 'user') request = m.content;
+      if (m.role !== 'assistant') continue;
+      lastReply = m.id;
+      if (m.deliverables?.length) prompts.set(m.id, request);
+      for (const f of m.deliverables ?? []) if (f.deliverable_id) files.add(f.deliverable_id);
     }
-  }, [mgmtOpen, usageOpen, teamsOpen, setMgmtOpen, setUsageOpen, setTeamsOpen, onOpenPlatformSettings]);
+    return { prompts, files, lastReply };
+  }, [messages]);
+  const unread = bots.filter(b => b.bot_id !== activeBot?.bot_id && isBotUnread(b)).length;
+  const summary = [
+    pendingItems.length && (zh ? pendingItems.length + ' 件事等你处理' : 'Pending requests · ' + pendingItems.length),
+    unread && (zh ? unread + ' 位同事有新进展' : 'Teammates with updates · ' + unread),
+  ].filter(Boolean).join(zh ? '，' : ' · ');
+  const brief = ready && (activeBot.is_primary || period?.returned) && summary ? (
+    <aside className="mb-2 flex flex-wrap items-center gap-x-3 text-[13.5px] leading-6 text-muted-foreground">
+      {summary}
+      <button type="button" onClick={onOpenBrief} className="inline-flex items-center gap-1 text-[13px] text-link hover:underline">
+        {zh ? '查看简报' : 'Team brief'}<ChevronRight size={13}/>
+      </button>
+    </aside>
+  ) : null;
+  const approval = visibleApproval && pendingItems.find(item =>
+    item.session_id === currentSessionId && item.action_id === (visibleApproval.confirmationId || visibleApproval.id));
+  // Without a matching file ID the action belongs to the conversation, never
+  // to an arbitrary nearby file. Keep outstanding actions visible after reload.
+  const unlinked = deliveries.rows.filter(row => row.actionId && !row.fileIds.some(id => files.has(id)));
+  const pending = unlinked.filter(row => row.status === 'pending');
+  const recent = unlinked.find(row => row.status !== 'pending');
+  const standalone = pending.length ? pending : recent && recent.actionId !== dismissed ? [recent] : [];
 
   return (
     <div
@@ -120,65 +180,76 @@ export function DesktopChatStage({
       className="@container/desktop-stage flex h-full w-full min-h-0 min-w-0 flex-col bg-background text-foreground"
     >
       <DesktopStageHeader
-        sidebarCollapsed={sidebarCollapsed}
+        focusMode={focusMode}
+        onToggleFocus={onToggleFocus}
+        onOpenBrief={connected ? onOpenBrief : onConnect}
+        onOpenAccess={connected ? onOpenVaultIntegrations : undefined}
         onExpandSidebar={onExpandSidebar}
         activeInspectorTab={activeInspectorTab}
-        terminalOpen={terminalOpen}
         onToggleInspectorTab={onToggleInspectorTab}
         onOpenCommandPalette={onOpenCommandPalette}
         activeBot={activeBot}
-        bots={bots}
         botDetailOpen={botDetailOpen}
         onToggleBotDetail={onToggleBotDetail}
         onOpenTakeover={onOpenTakeover}
-        pendingCount={pendingCount}
+        pendingItems={pendingItems}
         onOpenPendingInbox={onOpenPendingInbox}
-        desktopMode={desktopMode}
-        onOpenPlatformSettings={onOpenPlatformSettings}
         onExportSessionMarkdown={onExportSessionMarkdown}
       />
 
-      {subagentViewOpen && (
-        <SubagentSubView
-          selectedRunId={selectedSubagentId}
-          onSelectRun={setSelectedSubagentId}
-          onBack={closeSubagentView}
-          childToolCalls={childToolCalls}
-        />
-      )}
-
       <div
         data-slot="desktop-stage-body"
-        className={cn(
-          'relative flex min-h-0 flex-1 flex-col overflow-hidden [&_[data-slot=message-scroller-content]]:mx-auto [&_[data-slot=message-scroller-content]]:w-full [&_[data-slot=message-scroller-content]]:max-w-[940px] [&_[data-slot=message-scroller-viewport]]:px-[clamp(18px,5cqw,48px)] [&_[data-slot=message-scroller-viewport]]:pt-4.5 [&_[data-slot=message-scroller-viewport]]:pb-3',
-          subagentViewOpen && 'hidden',
-        )}
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden [&_[data-slot=message-scroller-content]]:mx-auto [&_[data-slot=message-scroller-content]]:w-full [&_[data-slot=message-scroller-content]]:max-w-[802px] [&_[data-slot=message-scroller-viewport]]:px-[clamp(18px,5cqw,48px)] [&_[data-slot=message-scroller-viewport]]:pt-4.5 [&_[data-slot=message-scroller-viewport]]:pb-3"
       >
-        {messages.length === 0 ? (
+        {!lastReply && !switching && brief && <div className="mx-auto w-full max-w-[834px] px-4 pt-3">{brief}</div>}
+        {switching ? (
+          <div role="status" className="m-auto text-sm text-muted-foreground">
+            {failedSessionId === activeBot.session_id ? (
+              <>
+                {zh ? '暂时无法加载对话。' : 'Unable to load this conversation.'}
+                <button type="button" className="ml-2 text-link hover:underline" onClick={() => onSelectBot(activeBot.bot_id)}>
+                  {zh ? '重试' : 'Retry'}
+                </button>
+              </>
+            ) : blocked}
+          </div>
+        ) : showWelcome ? (
           <EmptyState
+            emblem={ready ? <BotAvatar bot={activeBot} size={72} /> : undefined}
+            heading={ready ? activeBot.name : 'VBot'}
+            subtitle={ready ? botRoleLabel(activeBot, zh) : (zh ? '你的 AI 同事工作台' : 'Your AI team workspace')}
             onboardingSlot={
-              activeBot ? (
-                <div
-                  data-slot="bot-empty-onboarding"
-                  className="mt-4 flex w-full max-w-[520px] flex-col items-center gap-3 rounded-xl border border-border bg-card/85 px-5 py-4 text-center"
+              !ready ? (
+                <button
+                  type="button"
+                  className="mt-6 rounded-md px-3 py-1.5 text-sm text-link hover:bg-muted"
+                  onClick={connected ? onCreateBot : onConnect}
                 >
-                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <span className="text-lg">{activeBot.avatar || '🤖'}</span>
-                    <span>{activeBot.name}</span>
-                  </div>
-                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    {activeBot.turn_status === 'running'
-                      ? '正在为你准备首次引导开场，请稍候…'
-                      : '新同事已就位，直接在输入框交代具体任务即可。'}
-                  </p>
-                </div>
+                  {connected ? createLabel : accountLabel} →
+                </button>
               ) : (
-                <DesktopGettingStarted />
+                <TeammateStart key={activeBot.bot_id} bot={activeBot} controller={controller} appsRev={appsRev} onGrants={onOpenVaultIntegrations}/>
               )
             }
           />
         ) : (
           <MessageStream
+            jumpTo={jump?.botId === activeBot?.bot_id ? jump : undefined}
+            onJumped={onJumped}
+            renderRow={activeBot && activeBot.session_id === currentSessionId ? (message, previous, body) => (
+              <DesktopMessage
+                message={message}
+                controls={controls}
+                brief={lastReply === message.id ? brief : undefined}
+                task={prompts.get(message.id)}
+                previous={previous}
+                bot={activeBot}
+                controller={controller}
+                onOpenDetails={onToggleBotDetail}
+              >
+                {body}
+              </DesktopMessage>
+            ) : undefined}
             messages={messages}
             subagentRuns={subagentRuns}
             childToolCalls={childToolCalls}
@@ -196,21 +267,22 @@ export function DesktopChatStage({
               setSecretPasteWarn(true);
             }
           }}
-          className="mx-auto flex w-full max-w-[964px] shrink-0 flex-col px-[clamp(6px,calc(5cqw-12px),36px)] [&_#composer]:rounded-[18px] [&_#composer]:shadow-none [&_#composer:focus-within]:shadow-[0_0_0_1px_var(--vc-border)]"
+          className="mx-auto flex max-h-[75%] w-full max-w-[836px] shrink-0 flex-col overflow-y-auto pt-1.5 pb-3 [&>*]:shrink-0"
         >
-          {activityText && (
-            <div
+          {activity && ready && !switching && (
+            <button
+              type="button"
               data-slot="bot-activity-line"
-              role="status"
-              aria-live="polite"
-              className="mb-1.5 flex min-w-0 items-center gap-1.5 px-2 text-xs text-muted-foreground"
+              title={work}
+              aria-expanded={activeInspectorTab === 'work'}
+              onClick={() => onToggleInspectorTab('work')}
+              className="mx-3 mb-1.5 flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             >
-              <Activity className="size-3.5 shrink-0 animate-pulse text-primary" aria-hidden />
-              <span className="min-w-0 truncate">
-                {activeBot ? `${activeBot.name}：` : ''}
-                {activityText}
-              </span>
-            </div>
+              <Activity className="size-3.5 shrink-0 text-primary motion-safe:animate-pulse" aria-hidden />
+              <span className="min-w-0 flex-1 truncate" role="status">{activity}</span>
+              <span className="shrink-0 text-link">{zh ? '查看详情' : 'Details'}</span>
+              <ChevronRight className="size-3" />
+            </button>
           )}
 
           {(takeovers ?? []).map((card) => (
@@ -222,7 +294,7 @@ export function DesktopChatStage({
               <div className="flex min-w-0 items-start gap-2">
                 <Monitor className="mt-0.5 size-4 shrink-0 text-primary" />
                 <div className="min-w-0">
-                  <div className="font-medium text-foreground">需要你接管云电脑：{card.reason}</div>
+                  <div className="font-medium text-foreground">{zh ? '需要你接管云电脑' : 'Take over the cloud desktop'} · {card.reason}</div>
                   {card.url && <div className="truncate font-mono text-2xs text-muted-foreground">{card.url}</div>}
                 </div>
               </div>
@@ -232,38 +304,36 @@ export function DesktopChatStage({
                   onClick={() => onOpenTakeoverCard(card)}
                   className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border-0 bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-92"
                 >
-                  打开云桌面接管
+                  {zh ? '接管云桌面' : 'Take over'}
                 </button>
               )}
             </div>
           ))}
 
           {secretPasteWarn && (
-            <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2 text-xs text-warning">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="size-4 shrink-0" />
                 <span>
-                  检测到高熵密钥（Token / API Key / JWT）粘贴操作！为防止明文进入聊天记录与模型上下文，已自动拦截，请存入控制面加密凭据库。
+                  {zh ? '粘贴内容可能包含密钥，已拦截。请在应用连接中添加凭据。' : 'Paste blocked. This may contain a secret. Add credentials through Connections.'}
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                {onOpenVaultIntegrations && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSecretPasteWarn(false);
-                      onOpenVaultIntegrations();
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 text-2xs font-medium hover:bg-amber-500/30"
-                  >
-                    <Lock className="size-3" /> 打开连接授权加密保管
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSecretPasteWarn(false);
+                    onOpenApps();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-warning/20 px-2.5 py-1 text-2xs font-medium hover:bg-warning/30"
+                >
+                  <Lock className="size-3" /> {zh ? '应用连接' : 'Connections'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setSecretPasteWarn(false)}
-                  className="rounded p-0.5 hover:bg-amber-500/20"
-                  aria-label="关闭提示"
+                  className="rounded p-0.5 hover:bg-warning/20"
+                  aria-label={zh ? '关闭提示' : 'Dismiss'}
                 >
                   <X className="size-3.5" />
                 </button>
@@ -273,40 +343,68 @@ export function DesktopChatStage({
 
           {error && !error.recoverable && <ErrorLine error={error} />}
 
-          {llmReady === false && (
+          {ready && llmReady === false && (
             <div
               data-slot="llm-not-ready-banner"
-              className="mx-3 mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300"
+              className="mx-3 mb-2 flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2 text-xs text-warning"
             >
               <div className="flex items-center gap-2">
                 <ShieldAlert className="size-4 shrink-0" />
-                <span>还没有配置可用的模型。请先配置模型，再开始对话。</span>
+                <span>{zh ? '请先配置模型，再开始对话。' : 'Configure a model to start chatting.'}</span>
               </div>
               {onOpenPlatformSettings && (
                 <button
                   type="button"
                   onClick={onOpenPlatformSettings}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 text-2xs font-medium hover:bg-amber-500/30"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-warning/20 px-2.5 py-1 text-2xs font-medium hover:bg-warning/30"
                 >
-                  <SlidersHorizontal className="size-3" /> 去配置模型
+                  <SlidersHorizontal className="size-3" /> {zh ? '去配置模型' : 'Configure'}
                 </button>
               )}
             </div>
           )}
 
-          {visibleApproval ? (
+          {ready && !switching && standalone.map(row => (
+            <div key={row.actionId} className="mx-3 mb-2 flex items-center rounded-xl border border-border bg-card [&>div]:flex-1">
+              <DeliveryStatus {...controls} row={row}/>
+              {row.status !== 'pending' && (
+                <button type="button" className="mr-2 rounded p-1 text-muted-foreground hover:bg-muted"
+                  aria-label={zh ? '收起发送状态' : 'Dismiss delivery status'} onClick={() => setDismissed(row.actionId)}>
+                  <X size={14}/>
+                </button>
+              )}
+            </div>
+          ))}
+          {ready && visibleApproval && !switching && (visibleApproval.appConnect || visibleApproval.type === 'user_question') ? (
             <PermissionCard
               key={approvalIdentityKey(visibleApproval)}
               approval={visibleApproval}
             />
+          ) : ready && visibleApproval && !switching && (!approval || !isOutgoing(approval)) ? (
+            <button type="button" onClick={() => approval ? onReview(approval.action_id) : onOpenPendingInbox?.()}
+              className="mx-3 mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-left text-[13px] hover:bg-muted">
+              <ShieldAlert className="shrink-0 text-warning" size={16}/>
+              <span className="min-w-0 flex-1 truncate">{approval?.reason || visibleApproval.summary || visibleApproval.toolName}</span>
+              <span className="shrink-0 text-link">{zh ? '核对请求' : 'Review request'}</span><ChevronRight size={14}/>
+            </button>
           ) : null}
 
-          <PendingChangesBar />
-          <CompactSuggestion />
-          <Composer
-            footExtra={composerFootExtra}
-            sendBlockedReason={llmReady === false ? '请先配置模型，再发送消息。' : undefined}
-          />
+          {activeBot && <Composer
+            placeholder={placeholder}
+            footExtra={ready && (
+              <button
+                type="button"
+                className="mr-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                onClick={onOpenVaultIntegrations}
+                title={permissions}
+                aria-label={permissions}
+              >
+                <ShieldCheck size={15} strokeWidth={1.6} />
+                <span className="@max-[360px]/desktop-stage:hidden">{permissions}</span>
+              </button>
+            )}
+            sendBlockedReason={blocked}
+          />}
         </div>
       </div>
     </div>

@@ -39,7 +39,10 @@ test('history: in → user, out → assistant; colleague traffic is dropped', ()
   ]);
   assert.deepEqual(out.map((m) => [m.id, m.role]), [['a', 'user'], ['c', 'assistant']]);
   assert.equal(out[0].timestamp, new Date(1765435200000).toISOString());
-  assert.match(out[1].content, /^收到\n\n- 📎 r\.md/);
+  assert.match(out[1].content, /^收到/);
+  assert.doesNotMatch(out[1].content, /r[.]md/);
+  assert.equal(out[1].deliverables?.[0].deliverable_id, 'd1');
+  assert.equal(out[1].standalone, true);
   assert.match(out[1].content, /\[PR\]\(https:\/\/x\/pr\/1\)/);
 });
 
@@ -214,4 +217,21 @@ test('drafts the turn did not close are dropped when it ends', () => {
   drafts.opened('m_before_reconnect');
   drafts.reset(['m_inflight']);
   assert.deepEqual(drafts.turnEnded(), ['m_inflight']);
+});
+
+test('report cards survive reconnect without swallowing other files or merging replies', () => {
+  const report = msg({ id: 'report', direction: 'out', peer: 'user', text: '', attachments: [
+    { kind: 'deliverable', name: 'weekly.pdf', deliverable_id: 'd1', size_bytes: 400 },
+    { kind: 'deliverable', name: 'notes.txt' },
+    { kind: 'file', name: 'table.csv' },
+  ] });
+  const history = historyToChatMessages([report, { ...report, id: 'next' }]);
+  assert.deepEqual(history.map((row) => row.id), ['report', 'next']);
+  assert.ok(history.every((row) => row.standalone));
+  assert.deepEqual(history[0].deliverables, bubbleFromMessage(report).deliverables);
+  assert.equal(history[0].deliverables?.[0].size_bytes, 400);
+  assert.match(history[0].content, /notes[.]txt/);
+  assert.match(history[0].content, /table[.]csv/);
+  assert.doesNotMatch(history[0].content, /weekly[.]pdf/);
+  assert.equal(bubbleFromMessage({ ...report, direction: 'in' }).deliverables, undefined);
 });

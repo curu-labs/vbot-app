@@ -10,6 +10,7 @@
  * 5. 当前会话可见权限审批卡过滤（`visibleApproval`）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useUIHost } from '../context/UIHostContext';
 import { useStore } from '../store/useStore';
 import { shallow } from '../store/createStore';
 import { postMessage } from '../bridge';
@@ -25,6 +26,7 @@ export interface UseChatStageControllerOptions {
 }
 
 export function useChatStageController(options?: UseChatStageControllerOptions) {
+  const { residentSession } = useUIHost();
   const ignoreViewerOnEscape = options?.ignoreViewerOnEscape ?? false;
 
   // 按字段挑选 + shallow：整 store 订阅会让每次流式冲刷都重渲染整个聊天区
@@ -34,6 +36,7 @@ export function useChatStageController(options?: UseChatStageControllerOptions) 
       tasks: s.tasks,
       subagentRuns: s.subagentRuns,
       pendingApprovals: s.pendingApprovals,
+      preferredApprovalId: s.preferredApprovalId,
       error: s.error,
       mgmtOpen: s.mgmtOpen,
       sessionHistoryOpen: s.sessionHistoryOpen,
@@ -49,13 +52,14 @@ export function useChatStageController(options?: UseChatStageControllerOptions) 
     }),
     shallow,
   );
-  const { messages, pendingApprovals, currentSessionId } = selected;
+  const { messages, pendingApprovals, preferredApprovalId, currentSessionId } = selected;
 
   // 用量自动刷新（每 5s 请求一次内存上下文统计）
   useEffect(() => {
+    if (residentSession) return;
     const timer = setInterval(() => postMessage({ type: 'refreshContext' }), 5000);
     return () => clearInterval(timer);
-  }, []);
+  }, [residentSession]);
 
   // 工作台胶囊定位事件（vcoder:focus* CustomEvent）
   useEffect(() => {
@@ -123,7 +127,8 @@ export function useChatStageController(options?: UseChatStageControllerOptions) 
         s.usageOpen ||
         (!ignoreViewerOnEscape && Boolean(s.viewer));
       if (modalBlocking) return;
-      if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (e.key === 'Escape' && !e.shiftKey && !e.isComposing && !e.defaultPrevented) {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
         if (subagentViewOpenRef.current) {
           e.preventDefault();
           setSubagentViewOpen(false);
@@ -154,10 +159,10 @@ export function useChatStageController(options?: UseChatStageControllerOptions) 
   }, [messages]);
 
   // 仅展示归属当前会话（或未标记 sessionId 的旧事件）的审批卡
-  const visibleApproval = useMemo(
-    () => pendingApprovals.find((a) => !a.sessionId || a.sessionId === currentSessionId),
-    [pendingApprovals, currentSessionId],
-  );
+  const visibleApproval = useMemo(() => {
+    const cards = pendingApprovals.filter((a) => !a.sessionId || a.sessionId === currentSessionId);
+    return cards.find((a) => a.id === preferredApprovalId) ?? cards[0];
+  }, [pendingApprovals, preferredApprovalId, currentSessionId]);
 
   return {
     ...selected,

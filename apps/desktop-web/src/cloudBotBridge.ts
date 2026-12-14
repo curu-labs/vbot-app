@@ -1,5 +1,5 @@
 /**
- * Cloud Bot Host Bridge (`HostBridgeApi` implementation over WebSocket JSON-RPC 2.0)
+ * VBot cloud session transport over WebSocket JSON-RPC 2.0
  *
  * Connects `@vbot/ui` to `vbot-controld` (`/ws/client`, client contract C2
  * v2.0.2 — `vbot-controld/api/`) and translates its JSON-RPC into the webview
@@ -13,9 +13,8 @@
  */
 import {
   encodeHostMessageForWire,
-  registerHostBridge,
   stampHostMessage,
-  type DesktopWorkspaceState,
+  type Attachment,
   type EcosystemData,
   type FileViewerData,
   type HistorySession,
@@ -24,15 +23,16 @@ import {
   type ProviderCatalogData,
   type RuntimeEvent,
   type Session,
-  type WorkspaceEntriesQuery,
-  type WorkspaceEntry,
 } from '@vbot/shared';
 import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/shared/rpc';
 import {
   C2ErrorCode,
   isStreamDetailKind,
-  type ActionPreview,
+  type ActionRespondResult,
+  type ApprovalRespondParams,
+  type QuestionRespondParams,
   type ActivityPayload,
+  type AttachmentView,
   type ApprovalResolvedPayload,
   type BackgroundTaskView,
   type C2EventPayloads,
@@ -44,7 +44,6 @@ import {
   type PendingActionView,
   type QuestionAnsweredPayload,
   type QuestionRequestedPayload,
-  type QuestionSpec,
   type ReminderView,
   type SessionEventFrame,
   type SessionHistoryResult,
@@ -57,6 +56,10 @@ import {
   type TurnFailedPayload,
   type TurnSubmitResult,
 } from './transport/c2.ts';
+import { buildModelCatalog, type PlatformModel } from './chat/modelCatalog.ts';
+import { uploadChatFiles } from './chat/attachments.ts';
+import { readCloudFile, visibleWorkspacePath } from './transport/cloudFiles.ts';
+import { canRememberAction, missingRequiredAnswer, pendingActionError, submitPendingAction, type PendingCard } from './chat/pendingActions.ts';
 import { mergeTasks } from './chat/work.ts';
 import { buildClientWsUrl, clientWsProtocols, RpcError } from './transport/socket.ts';
 import {
@@ -76,75 +79,6 @@ import {
   type TakeoverCard,
 } from './chat/c2Chat.ts';
 
-/**
- * Derives `WorkspaceEntry[]` (folders + files) from a runner's flat relative file list,
- * matching `DesktopRuntime.listWorkspaceEntries` semantics:
- * - Empty query without `recursive: true` returns only root-level entries (folders first, sorted).
- * - Non-empty query or `recursive: true` returns matching folders followed by matching files.
- */
-export function buildWorkspaceEntriesFromFiles(
-  filePaths: readonly string[],
-  rootPath: string,
-  params: WorkspaceEntriesQuery = {},
-  dirPaths: readonly string[] = [],
-): WorkspaceEntry[] {
-  const cleanRoot = rootPath.replace(/[\\/]+$/, '');
-  const q = params.query?.trim().toLowerCase() ?? '';
-  const matches = (rel: string) => !q || rel.toLowerCase().includes(q);
-  const makeEntry = (relativePath: string, type: WorkspaceEntry['type']): WorkspaceEntry => ({
-    name: relativePath.slice(relativePath.lastIndexOf('/') + 1),
-    path: cleanRoot ? `${cleanRoot}/${relativePath}` : relativePath,
-    relativePath,
-    type,
-  });
-
-  const normalizedFiles: string[] = [];
-  const seenFiles = new Set<string>();
-  const allFolders = new Set<string>();
-  for (const rawDir of dirPaths) {
-    if (typeof rawDir !== 'string') continue;
-    const relDir = rawDir.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
-    if (!relDir) continue;
-    allFolders.add(relDir);
-    for (let slash = relDir.indexOf('/'); slash > 0; slash = relDir.indexOf('/', slash + 1)) {
-      allFolders.add(relDir.slice(0, slash));
-    }
-  }
-  for (const raw of filePaths) {
-    if (typeof raw !== 'string') continue;
-    const rel = raw.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
-    if (!rel || seenFiles.has(rel)) continue;
-    seenFiles.add(rel);
-    normalizedFiles.push(rel);
-    for (let slash = rel.indexOf('/'); slash > 0; slash = rel.indexOf('/', slash + 1)) {
-      allFolders.add(rel.slice(0, slash));
-    }
-  }
-
-  if (!q && !params.recursive) {
-    const rootEntries: WorkspaceEntry[] = [];
-    for (const dir of allFolders) {
-      if (!dir.includes('/')) rootEntries.push(makeEntry(dir, 'folder'));
-    }
-    for (const rel of normalizedFiles) {
-      if (!rel.includes('/')) rootEntries.push(makeEntry(rel, 'file'));
-    }
-    return rootEntries.sort((a, b) =>
-      a.type !== b.type ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name),
-    );
-  }
-
-  const folders = Array.from(allFolders)
-    .filter(matches)
-    .sort((a, b) => a.localeCompare(b))
-    .map((dir) => makeEntry(dir, 'folder'));
-  const files = normalizedFiles
-    .filter(matches)
-    .sort((a, b) => a.localeCompare(b))
-    .map((rel) => makeEntry(rel, 'file'));
-  return [...folders, ...files];
-}
-
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
 export interface CloudBotConfig {
@@ -152,8 +86,6 @@ export interface CloudBotConfig {
   serverUrl: string;
   /** Enterprise user JWT (the server is fail-closed: `org:user` dev tokens are rejected). */
   authToken: string;
-  /** Runner whose workspace the file pane shows; follows the open session's cloud computer. */
-  selectedRunnerId: string;
   /** Default LLM model ID */
   defaultModel: string;
   /** True when hosted inside `vcoder-desktop` native shell */
@@ -262,8 +194,7 @@ export interface CloudBotBridgeOptions {
   autoConnect?: boolean;
   /** Native hosts persist connection credentials outside browser storage. */
   persistConfig?: boolean;
-  /** Suppresses synthetic cloud `desktopWorkspaceState` when hosted inside `RustDesktopHostController`. */
-  suppressWorkspaceState?: boolean;
+
 }
 
 const STORAGE_KEY = 'vcoder.cloudBot.config.v1';
@@ -279,25 +210,6 @@ const FALLBACK_PLATFORM_MODELS: readonly PlatformModel[] = [
   { id: 'claude-sonnet-5.5', tier: 'standard' },
   { id: 'claude-opus-5.5', tier: 'heavy' },
 ];
-
-/** One model of the platform gateway's catalogue (`llm.models`). */
-interface PlatformModel {
-  id: string;
-  name?: string;
-  /** Subagent difficulty the model serves: light, standard or heavy. */
-  tier?: string;
-  context_window?: number;
-  max_output_tokens?: number;
-}
-
-/** A pending approval / question card, by the tool call id the UI keys it on. */
-interface ActionRef {
-  actionId: string;
-  kind: 'approval' | 'question';
-  toolCallId: string;
-  questions: QuestionSpec[];
-  preview?: ActionPreview;
-}
 
 const NO_RESIDENT_SESSION_ERROR = '还没有打开同事的会话：请先在左侧选择一位同事再发送。';
 const RESIDENT_SESSION_ONLY = '每位同事只有一个常驻会话，不支持新建、删除或分叉对话。';
@@ -330,7 +242,6 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
   if (typeof window !== 'undefined' && window.location?.search) {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get('server')) queryCfg.serverUrl = sp.get('server')!;
-    if (sp.get('runner')) queryCfg.selectedRunnerId = sp.get('runner')!;
     if (sp.get('model')) queryCfg.defaultModel = sp.get('model')!;
   }
 
@@ -379,13 +290,6 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
         injected.authToken,
         persisted.authToken,
       ) ?? '',
-    selectedRunnerId:
-      firstNonEmpty(
-        overrides?.selectedRunnerId,
-        queryCfg.selectedRunnerId,
-        injected.selectedRunnerId,
-        persisted.selectedRunnerId,
-      ) ?? '',
     defaultModel:
       firstNonEmpty(
         overrides?.defaultModel,
@@ -405,7 +309,6 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
         JSON.stringify({
           serverUrl: resolved.serverUrl,
           authToken: resolved.authToken,
-          selectedRunnerId: resolved.selectedRunnerId,
           defaultModel: resolved.defaultModel,
         }),
       );
@@ -426,10 +329,6 @@ export function buildServerHttpOrigin(serverUrl: string): string {
     return `http://${trimmed.slice('ws://'.length).replace(/\/ws\/client$/, '')}`;
   }
   return trimmed;
-}
-
-function isConflict(err: unknown): boolean {
-  return err instanceof RpcError && err.code === C2ErrorCode.Conflict;
 }
 
 function emptySideData(): SessionSideData {
@@ -498,15 +397,17 @@ export class CloudBotBridgeController {
   private inboxBySession = new Map<string, SessionInbox>();
   private knownMessageIdsBySession = new Map<string, Set<string>>();
   private draftsBySession = new Map<string, OpenDrafts>();
-  private actionsBySession = new Map<string, Map<string, ActionRef>>();
+  private actionsBySession = new Map<string, Map<string, PendingCard>>();
+  private responding = new Set<string>();
   private activityBySession: Record<string, string | null> = {};
   private takeoversBySession: Record<string, readonly TakeoverCard[]> = {};
   private sessionDataBySession: Record<string, SessionSideData> = {};
-  private botBySession = new Map<string, { botId: string; name: string }>();
+  private botBySession = new Map<string, { botId: string; name: string; runnerId?: string }>();
   private queueRevision = 0;
 
   private userDefaultModel = '';
   private userByokEnabled = false;
+  private personalContext?: number;
   private llmReady: boolean | null = null;
   private discoveredModels: string[] = [];
   private platformModels: readonly PlatformModel[] = FALLBACK_PLATFORM_MODELS;
@@ -521,12 +422,10 @@ export class CloudBotBridgeController {
   private readonly createSocket: (wsUrl: string, protocols: string[]) => SocketLike;
   private readonly emitToUi: (wireMessage: unknown) => void;
   private readonly fetchImpl: typeof fetch | undefined;
-  private readonly suppressWorkspaceState: boolean;
   private readonly persistConfig: boolean;
 
   constructor(options: CloudBotBridgeOptions = {}) {
     this.config = resolveInitialCloudBotConfig(options.initialConfig);
-    this.suppressWorkspaceState = Boolean(options.suppressWorkspaceState);
     this.persistConfig = options.persistConfig !== false;
     this.createSocket =
       options.createSocket ??
@@ -613,7 +512,6 @@ export class CloudBotBridgeController {
           JSON.stringify({
             serverUrl: this.config.serverUrl,
             authToken: this.config.authToken,
-            selectedRunnerId: this.config.selectedRunnerId,
             defaultModel: this.config.defaultModel,
           }),
         );
@@ -625,13 +523,11 @@ export class CloudBotBridgeController {
     if (reconnectNeeded) {
       this.subscribedSessions.clear();
       this.connect();
-    } else if (patch.selectedRunnerId !== undefined) {
-      void this.refreshWorkspaceContext();
     }
   }
 
   /** Switch server/account only after the host has accepted the configuration. */
-  replaceConnectionConfig(config: Pick<CloudBotConfig, 'serverUrl' | 'authToken' | 'selectedRunnerId'>): void {
+  replaceConnectionConfig(config: Pick<CloudBotConfig, 'serverUrl' | 'authToken'>): void {
     this.connectionGeneration += 1;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -670,25 +566,17 @@ export class CloudBotBridgeController {
     } catch { /* unavailable browser storage */ }
   }
 
-  /**
-   * Points the file pane at a runner's workspace. The chat stays on the open
-   * resident session: the session belongs to its employee, not to a runner.
-   */
-  selectRunner(runnerId: string): void {
-    this.updateConfig({ selectedRunnerId: runnerId });
-  }
-
   /** Bot names and ids of the resident sessions (sessions carry no title in C2). */
-  setBotDirectory(bots: ReadonlyArray<{ bot_id: string; session_id: string; name: string }>): void {
+  setBotDirectory(bots: ReadonlyArray<{ bot_id: string; session_id: string; name: string; runner_id?: string }>): void {
     let changed = bots.length !== this.botBySession.size;
     for (const b of bots) {
       if (!b.session_id) continue;
       const prev = this.botBySession.get(b.session_id);
-      if (!prev || prev.name !== b.name || prev.botId !== b.bot_id) changed = true;
+      if (!prev || prev.name !== b.name || prev.botId !== b.bot_id || prev.runnerId !== b.runner_id) changed = true;
     }
     if (!changed) return;
     this.botBySession = new Map(
-      bots.filter((b) => b.session_id).map((b) => [b.session_id, { botId: b.bot_id, name: b.name }]),
+      bots.filter((b) => b.session_id).map((b) => [b.session_id, { botId: b.bot_id, name: b.name, runnerId: b.runner_id }]),
     );
     this.emitSessionLists();
   }
@@ -759,7 +647,7 @@ export class CloudBotBridgeController {
 
   logout(): void {
     this.clearConnectionState();
-    this.updateConfig({ authToken: '', selectedRunnerId: '' });
+    this.updateConfig({ authToken: '' });
   }
 
   private clearConnectionState(): void {
@@ -785,6 +673,7 @@ export class CloudBotBridgeController {
     this.botBySession.clear();
     this.userDefaultModel = '';
     this.userByokEnabled = false;
+    this.personalContext = undefined;
     this.llmReady = null;
     this.discoveredModels = [];
     this.sendHostMessage({ type: 'sessions', data: [] });
@@ -1096,43 +985,6 @@ export class CloudBotBridgeController {
     this.sendHostMessage({ type: 'historySessions', data: histSessions });
   }
 
-  private async refreshWorkspaceContext(): Promise<void> {
-    if (this.suppressWorkspaceState) return;
-    const runnerId = this.config.selectedRunnerId;
-    let root = runnerId ? `runner://${runnerId}` : 'cloud://unassigned';
-    let gitBranch: string | null = null;
-    if (runnerId && this.socket?.readyState === WS_OPEN) {
-      try {
-        const snap = await this.callCloudRpc<{
-          workspace_root?: string;
-          git_branch?: string;
-          files?: string[];
-        }>('workspace.files', { runner_id: runnerId, max_files: 250 });
-        gitBranch = snap.git_branch ?? null;
-        if (snap.workspace_root) root = snap.workspace_root;
-        if (Array.isArray(snap.files)) {
-          this.sendHostMessage({
-            type: 'workspaceEntries',
-            data: buildWorkspaceEntriesFromFiles(snap.files, root, { recursive: true }),
-          });
-        }
-      } catch {
-        // the cloud computer may be asleep
-      }
-    }
-
-    const wsState: DesktopWorkspaceState = {
-      workspaceRoot: root,
-      workspaceName: root.split(/[\\/]/).filter(Boolean).pop() || 'VBot Cloud',
-      gitBranch,
-      isGitRepo: Boolean(gitBranch),
-      recentProjects: [],
-      worktrees: [],
-      gitChanges: [],
-    };
-    this.sendHostMessage({ type: 'desktopWorkspaceState', data: wsState });
-  }
-
   private async ensureSubscribed(sessionId: string): Promise<void> {
     if (!sessionId || this.subscribedSessions.has(sessionId)) return;
     if (!this.socket || this.socket.readyState !== WS_OPEN) return;
@@ -1195,7 +1047,7 @@ export class CloudBotBridgeController {
     return ids;
   }
 
-  private actions(sessionId: string): Map<string, ActionRef> {
+  private actions(sessionId: string): Map<string, PendingCard> {
     let refs = this.actionsBySession.get(sessionId);
     if (!refs) {
       refs = new Map();
@@ -1204,15 +1056,10 @@ export class CloudBotBridgeController {
     return refs;
   }
 
-  private findAction(sessionId: string, toolCallId: string, actionId?: string): ActionRef | undefined {
-    const refs = this.actionsBySession.get(sessionId);
-    if (actionId) {
-      for (const ref of refs?.values() ?? []) if (ref.actionId === actionId) return ref;
-      for (const all of this.actionsBySession.values()) {
-        for (const ref of all.values()) if (ref.actionId === actionId) return ref;
-      }
-    }
-    return refs?.get(toolCallId);
+  private findAction(sessionId: string, toolCallId: string, actionId?: string): PendingCard | undefined {
+    const card = this.actionsBySession.get(sessionId)?.get(toolCallId);
+    // A delayed response must never target a replacement with the same tool id.
+    return !actionId || card?.action_id === actionId ? card : undefined;
   }
 
   private setActivity(sessionId: string, text: string | null): void {
@@ -1233,16 +1080,9 @@ export class CloudBotBridgeController {
   }
 
   /** Shows the card of a pending approval or question. */
-  private showAction(sessionId: string, action: PendingActionView & { questions?: QuestionSpec[] }, ts: number): void {
+  private showAction(sessionId: string, action: PendingCard, ts: number, error?: string): void {
     if (action.kind === 'takeover') return;
-    const questions = action.questions ?? action.preview?.questions ?? [];
-    this.actions(sessionId).set(action.tool_call_id, {
-      actionId: action.action_id,
-      kind: action.kind,
-      toolCallId: action.tool_call_id,
-      questions,
-      ...(action.preview ? { preview: action.preview } : {}),
-    });
+    this.actions(sessionId).set(action.tool_call_id, { ...action, session_id: sessionId });
     const card = confirmationFor(action);
     this.sendRuntimeEvent({
       type: 'confirmation_request',
@@ -1251,6 +1091,9 @@ export class CloudBotBridgeController {
       request: {
         id: action.action_id,
         confirmationId: action.action_id,
+        response: { submitting: this.responding.has(action.action_id), error },
+        canRemember: canRememberAction(action),
+        toolName: action.tool_name,
         confirmationType: card.confirmationType,
         toolCallId: action.tool_call_id,
         summary: card.summary,
@@ -1261,22 +1104,14 @@ export class CloudBotBridgeController {
 
   /** Withdraws the card of a resolved approval or question. */
   private hideAction(sessionId: string, toolCallId: string, actionId?: string): void {
-    const ref = this.findAction(sessionId, toolCallId, actionId);
-    const callId = ref?.toolCallId ?? toolCallId;
-    this.actionsBySession.get(sessionId)?.delete(callId);
-    if (!callId) return;
+    if (!this.findAction(sessionId, toolCallId, actionId)) return;
+    this.actionsBySession.get(sessionId)?.delete(toolCallId);
     this.sendRuntimeEvent({
       type: 'permission_resolved',
       sessionId,
       timestamp: Date.now(),
-      request: { id: callId },
+      request: { id: toolCallId },
     });
-  }
-
-  private clearActions(sessionId: string): void {
-    for (const ref of Array.from(this.actionsBySession.get(sessionId)?.values() ?? [])) {
-      this.hideAction(sessionId, ref.toolCallId);
-    }
   }
 
   private emitQueueSnapshot(sessionId: string): void {
@@ -1309,12 +1144,6 @@ export class CloudBotBridgeController {
   /** Applies a `session.history` snapshot to the chat of `sessionId`. */
   private applyHistory(sessionId: string, hist: SessionHistoryResult): void {
     const ts = Date.now();
-    if (hist.session?.runner_id && hist.session.runner_id !== this.config.selectedRunnerId) {
-      this.config = { ...this.config, selectedRunnerId: hist.session.runner_id };
-      this.notifyListeners();
-      void this.refreshWorkspaceContext();
-    }
-
     const messages = Array.isArray(hist.messages) ? hist.messages : [];
     this.knownMessageIdsBySession.set(sessionId, new Set(messages.map((m) => m.id)));
     const inbox = this.inbox(sessionId);
@@ -1359,8 +1188,12 @@ export class CloudBotBridgeController {
       });
     }
 
-    this.clearActions(sessionId);
     const pending = Array.isArray(hist.pending_actions) ? hist.pending_actions : [];
+    // Preserve drafts on reconnect when the same card is still pending.
+    const pendingIds = new Set(pending.map((item) => item.action_id));
+    for (const card of this.actionsBySession.get(sessionId)?.values() ?? []) {
+      if (!pendingIds.has(card.action_id)) this.hideAction(sessionId, card.tool_call_id, card.action_id);
+    }
     const botId = hist.session?.bot_id ?? this.botBySession.get(sessionId)?.botId ?? '';
     this.setTakeovers(
       sessionId,
@@ -1453,8 +1286,7 @@ export class CloudBotBridgeController {
 
   /** Models the user's own gateway serves, else the platform's. */
   getSelectableModels(): string[] {
-    const own = this.userByokEnabled ? this.discoveredModels : [];
-    return own.length > 0 ? [...own] : this.getPlatformModels();
+    return this.userByokEnabled ? [...this.discoveredModels] : this.getPlatformModels();
   }
 
   /** The model the platform runs on when the user names none. */
@@ -1463,6 +1295,7 @@ export class CloudBotBridgeController {
   }
 
   getEffectiveDefaultModel(): string {
+    if (this.userByokEnabled) return this.userDefaultModel.trim();
     return (
       this.userDefaultModel.trim() ||
       this.config.defaultModel.trim() ||
@@ -1472,6 +1305,7 @@ export class CloudBotBridgeController {
 
   async syncUserLLMConfig(hint?: {
     defaultModel?: string;
+    contextWindow?: number;
     models?: string[];
     enabled?: boolean;
     llmReady?: boolean | null;
@@ -1480,6 +1314,7 @@ export class CloudBotBridgeController {
       if (hint.defaultModel !== undefined) {
         const dm = hint.defaultModel.trim();
         this.userDefaultModel = dm;
+        this.personalContext = hint.contextWindow;
         this.updateConfig({ defaultModel: dm || this.platformDefaultModel });
       }
       if (hint.enabled !== undefined) {
@@ -1511,12 +1346,15 @@ export class CloudBotBridgeController {
         llm_ready?: boolean;
         key_mask?: string;
         default_model?: string;
+        context_window?: number;
         enabled?: boolean;
       }>('user.llm.get', {});
       if (generation !== this.connectionGeneration || this.disposed) return;
       const dm = typeof cfg?.default_model === 'string' ? cfg.default_model.trim() : '';
       this.userDefaultModel = dm;
       this.userByokEnabled = Boolean(cfg?.enabled);
+      this.personalContext = cfg?.context_window;
+      this.discoveredModels = [];
       this.llmReady = cfg?.llm_ready ?? null;
       this.updateConfig({ defaultModel: dm || this.platformDefaultModel });
       this.emitModelState(this.activeSessionId);
@@ -1581,62 +1419,14 @@ export class CloudBotBridgeController {
   }
 
   private buildProviderCatalog(): ProviderCatalogData {
-    const defaultModel = this.getEffectiveDefaultModel();
-    const models: string[] = [];
-    for (const m of [...this.getSelectableModels(), defaultModel]) {
-      const trimmed = m.trim();
-      if (trimmed && !models.includes(trimmed)) models.push(trimmed);
-    }
-
-    const modelCapabilities: NonNullable<
-      ProviderCatalogData['providers'][number]['modelCapabilities']
-    > = {};
-    for (const pm of this.platformModels) {
-      if (!pm?.id) continue;
-      const cw = typeof pm.context_window === 'number' && pm.context_window > 0 ? pm.context_window : undefined;
-      const badge =
-        cw === undefined
-          ? undefined
-          : cw >= 1_000_000
-            ? `${Math.round(cw / 100_000) / 10}M`
-            : `${Math.round(cw / 1000)}K`;
-      const tier =
-        pm.tier === 'heavy'
-          ? 'ultra'
-          : pm.tier === 'standard'
-            ? 'high'
-            : pm.tier === 'light'
-              ? 'fast'
-              : undefined;
-      modelCapabilities[pm.id] = {
-        supportsVision: true,
-        ...(pm.name ? { displayName: pm.name } : {}),
-        ...(cw ? { contextWindow: cw, contextBadge: badge } : {}),
-        ...(tier ? { intelligenceTier: tier } : {}),
-      };
-    }
-
-    const light = this.platformModels.find((m) => m.tier === 'light')?.id;
-    return {
-      activeProvider: 'vbot-cloud',
-      activeModel: defaultModel,
-      planProvider: 'vbot-cloud',
-      planModel: defaultModel,
-      providers: [
-        {
-          id: 'vbot-cloud',
-          name: this.userByokEnabled ? 'Custom LLM Gateway (BYOK)' : 'VBot Cloud Gateway',
-          models,
-          defaultModel,
-          smallFastModel: light && models.includes(light) ? light : defaultModel,
-          planModel: defaultModel,
-          supportsVision: true,
-          ...(Object.keys(modelCapabilities).length > 0 ? { modelCapabilities } : {}),
-          credentialEnvName: 'VBOT_API_KEY',
-          credentialSource: 'env',
-        },
-      ],
-    };
+    return buildModelCatalog({
+      platformModels: this.platformModels,
+      platformDefault: this.platformDefaultModel,
+      personalModels: this.discoveredModels,
+      personalEnabled: this.userByokEnabled,
+      personalContext: this.personalContext,
+      activeModel: this.getEffectiveDefaultModel(),
+    });
   }
 
   private async handleRpcRequestFromWebview(req: RpcRequestEnvelope): Promise<void> {
@@ -1662,23 +1452,10 @@ export class CloudBotBridgeController {
           replyOk(eco);
           return;
         }
-        case 'getWorkspaceEntries': {
-          if (!this.config.selectedRunnerId || this.socket?.readyState !== WS_OPEN) {
-            replyOk([]);
-            return;
-          }
-          const queryParams = (req.params ?? {}) as WorkspaceEntriesQuery;
-          const snap = await this.callCloudRpc<{ workspace_root?: string; files?: string[] }>(
-            'workspace.files',
-            {
-              runner_id: this.config.selectedRunnerId,
-              max_files: 400,
-            },
-          );
-          const files = Array.isArray(snap?.files) ? snap.files : [];
-          replyOk(buildWorkspaceEntriesFromFiles(files, snap?.workspace_root || '', queryParams));
+        case 'getWorkspaceEntries':
+          // The employee file pane loads cloud files on demand. There is no IDE workspace.
+          replyOk([]);
           return;
-        }
         case 'pickAttachments':
           replyOk({ attachments: [], rejected: [] });
           return;
@@ -1743,7 +1520,9 @@ export class CloudBotBridgeController {
   }
 
   /** Writes a user message into the employee's inbox (`turn.submit`). */
-  private async submitTurn(sessionId: string, localId: string, prompt: string, queued: boolean): Promise<void> {
+  private async submitTurn(
+    sessionId: string, localId: string, prompt: string, queued: boolean, attachments?: AttachmentView[],
+  ): Promise<void> {
     const inbox = this.inbox(sessionId);
     inbox.submit(localId, prompt, queued);
     if (queued) this.emitQueueSnapshot(sessionId);
@@ -1752,6 +1531,7 @@ export class CloudBotBridgeController {
       const res = await this.callCloudRpc<TurnSubmitResult>('turn.submit', {
         session_id: sessionId,
         prompt,
+        ...(attachments?.length ? { attachments } : {}),
         // The local bubble id doubles as the idempotency key of the send.
         client_message_id: localId,
       });
@@ -1769,18 +1549,41 @@ export class CloudBotBridgeController {
     }
   }
 
-  /** Answers a card; a card another entry point already handled just closes. */
-  private async respondAction(sessionId: string, call: () => Promise<unknown>): Promise<void> {
+  /** Shared by the inbox and chat. The card stays mounted until C2 confirms resolution. */
+  async respondAction(
+    item: PendingCard,
+    decision: Omit<ApprovalRespondParams, 'action_id'> | Omit<QuestionRespondParams, 'action_id'>,
+  ): Promise<void> {
+    const { session_id: sid, tool_call_id: callId, action_id: id } = item;
+    if (this.responding.has(id)) throw new Error('正在提交此待办，请稍候。');
+    const updateCard = (error?: string) => {
+      const card = this.findAction(sid, callId, id);
+      if (card) this.showAction(sid, card, Date.now(), error);
+    };
+    this.responding.add(id);
+    let failure: string | undefined;
     try {
-      await call();
-    } catch (err) {
-      if (!isConflict(err)) throw err;
-      this.sendRuntimeEvent({
-        type: 'error',
-        sessionId,
-        timestamp: Date.now(),
-        error: { code: 'INVALID_REQUEST', message: '该待办已在其他入口处理。', recoverable: true },
-      });
+      updateCard();
+      const question = 'answers' in decision;
+      if (item.kind !== (question ? 'question' : 'approval')) throw new Error('请选择与待办类型匹配的操作。');
+      if (question && missingRequiredAnswer(item, decision.answers)) throw new Error('请回答所有必答问题。');
+      if (!question && decision.decision === 'allow_always' && !canRememberAction(item)) {
+        throw new Error('此操作需要逐次确认。');
+      }
+      const result = await submitPendingAction(id,
+        () => this.callCloudRpc<ActionRespondResult>(question ? 'question.respond' : 'approval.respond', {
+          action_id: id, ...decision,
+        }),
+        () => this.callCloudRpc<{ items: PendingActionView[] }>('pending.list', {}),
+      );
+      this.hideAction(sid, callId, id);
+      if (result === 'alreadyHandled') throw new Error('该待办已在其他入口处理。');
+    } catch (error) {
+      failure = pendingActionError(error);
+      throw error;
+    } finally {
+      this.responding.delete(id);
+      if (failure !== undefined) updateCard(failure);
     }
   }
 
@@ -1814,11 +1617,6 @@ export class CloudBotBridgeController {
           this.sendHostMessage({ type: 'providerCatalog', data: this.buildProviderCatalog() });
           break;
 
-        case 'getDesktopWorkspaceState':
-        case 'refreshContext':
-          void this.refreshWorkspaceContext();
-          break;
-
         case 'listSessions':
         case 'listHistory':
           await this.refreshSessions();
@@ -1843,17 +1641,24 @@ export class CloudBotBridgeController {
         case 'send': {
           requestSelectionGeneration = this.sessionSelectionGeneration;
           const rawContent = typeof msg.content === 'string' ? msg.content : '';
-          const attachments = Array.isArray(msg.attachments)
-            ? (msg.attachments as Array<{ name?: string; path?: string; content?: string }>)
-            : [];
-          const prompt = formatPromptWithAttachments(rawContent, attachments);
-          if (!prompt.trim()) break;
+          const attachments = Array.isArray(msg.attachments) ? (msg.attachments as Attachment[]) : [];
+          if (!rawContent.trim() && !attachments.length) break;
           const sessionId =
             (typeof msg.resumeSessionId === 'string' && msg.resumeSessionId) || this.activeSessionId;
           if (!sessionId) throw new Error(NO_RESIDENT_SESSION_ERROR);
           const localId = typeof msg.messageId === 'string' && msg.messageId ? msg.messageId : crypto.randomUUID();
           try {
-            await this.submitTurn(sessionId, localId, prompt, false);
+            // Bind uploads to the original employee even if the user switches
+            // conversations or browses a different runner while they finish.
+            const botId = this.botBySession.get(sessionId)?.botId ||
+              this.sessions.find((s) => s.session_id === sessionId)?.bot_id || '';
+            const uploaded = attachments.length
+              ? await uploadChatFiles(botId, attachments, (params) =>
+                this.callCloudRpc('workspace.upload_file', params, 35_000))
+              : [];
+            // C2 rejects empty prompts, including turns consisting only of files.
+            const prompt = rawContent.trim() ? rawContent : `[${uploaded.map((file) => file.name).join(', ')}]`;
+            await this.submitTurn(sessionId, localId, prompt, false, uploaded);
           } catch (err) {
             // The composer already shows the message and a waiting reply: end that
             // reply with the error instead of leaving it waiting.
@@ -1862,6 +1667,7 @@ export class CloudBotBridgeController {
               sessionId,
               timestamp: Date.now(),
               reason: 'error',
+              ...(attachments.length ? { failedSend: { messageId: localId, text: rawContent } } : {}),
               error: { code: 'INVALID_REQUEST', message: `发送失败：${err instanceof Error ? err.message : String(err)}` },
             });
           }
@@ -1927,54 +1733,24 @@ export class CloudBotBridgeController {
         case 'queueReorder':
           break;
 
-        case 'confirmTool': {
-          const sid = this.resolveSessionId(msg);
-          const toolCallId = typeof msg.toolCallId === 'string' ? msg.toolCallId : '';
-          const actionId = typeof msg.confirmationId === 'string' ? msg.confirmationId : undefined;
-          const ref = this.findAction(sid, toolCallId, actionId);
-          if (!ref) break;
-          this.actionsBySession.get(sid)?.delete(ref.toolCallId);
-          const confirmed = Boolean(msg.confirmed);
-          if (ref.kind === 'question') {
-            // A question card answered through the approval path can only be declined.
-            await this.respondAction(sid, () =>
-              this.callCloudRpc('question.respond', { action_id: ref.actionId, answers: {}, feedback: '用户跳过了提问' }));
-            break;
-          }
-          const choice = (msg.options ?? undefined) as ConfirmChoice | undefined;
-          await this.respondAction(sid, () =>
-            this.callCloudRpc('approval.respond', {
-              action_id: ref.actionId,
-              ...approvalDecision(confirmed, choice, ref.preview),
-            }));
-          break;
-        }
-
+        case 'confirmTool':
         case 'answerQuestion': {
           const sid = this.resolveSessionId(msg);
           const toolCallId = typeof msg.toolCallId === 'string' ? msg.toolCallId : '';
           const actionId = typeof msg.confirmationId === 'string' ? msg.confirmationId : undefined;
-          const rawAnswer = typeof msg.answer === 'string' ? msg.answer : '';
-          const ref = this.findAction(sid, toolCallId, actionId);
-          if (!ref) break;
-          this.actionsBySession.get(sid)?.delete(ref.toolCallId);
-          if (ref.kind === 'approval') {
-            // Feedback typed on an approval card approves with that note.
-            await this.respondAction(sid, () =>
-              this.callCloudRpc('approval.respond', {
-                action_id: ref.actionId,
-                decision: 'allow_once',
-                ...(rawAnswer.trim() ? { feedback: rawAnswer.trim() } : {}),
-              }));
-            break;
+          const card = this.findAction(sid, toolCallId, actionId);
+          if (!card || this.responding.has(card.action_id)) break;
+          const raw = typeof msg.answer === 'string' ? msg.answer : '';
+          const answers = questionAnswers(raw, card.questions ?? card.preview?.questions ?? []);
+          const decision = type === 'answerQuestion'
+            ? { answers, ...(Object.keys(answers).length ? {} : { feedback: '用户跳过了提问' }) }
+            : approvalDecision(Boolean(msg.confirmed), msg.options as ConfirmChoice | undefined, card.preview);
+          try {
+            await this.respondAction(card, decision);
+          } catch (error) {
+            // A still-pending card shows the error inline, preserving the user's answers.
+            if (!this.findAction(sid, toolCallId, actionId)) throw error;
           }
-          const answers = questionAnswers(rawAnswer, ref.questions);
-          await this.respondAction(sid, () =>
-            this.callCloudRpc('question.respond', {
-              action_id: ref.actionId,
-              answers,
-              ...(Object.keys(answers).length === 0 ? { feedback: '用户跳过了提问' } : {}),
-            }));
           break;
         }
 
@@ -1992,14 +1768,11 @@ export class CloudBotBridgeController {
         case 'openFile':
         case 'readFile': {
           const path = typeof msg.path === 'string' ? msg.path : '';
-          if (!path || !this.config.selectedRunnerId) break;
-          const res = await this.callCloudRpc<{ path: string; content: string }>(
-            'workspace.read_file',
-            {
-              runner_id: this.config.selectedRunnerId,
-              path,
-            },
-          );
+          const generation = this.sessionSelectionGeneration;
+          const member = this.botBySession.get(this.activeSessionId ?? '');
+          if (!member?.runnerId || !visibleWorkspacePath(path, member.botId)) break;
+          const res = await readCloudFile(this, member.runnerId, path);
+          if (generation !== this.sessionSelectionGeneration) break;
           if (type === 'openFile') {
             const viewerData: FileViewerData = {
               mode: 'file',
@@ -2016,43 +1789,10 @@ export class CloudBotBridgeController {
           break;
         }
 
-        case 'getWorkspaceEntries': {
-          if (!this.config.selectedRunnerId || this.socket?.readyState !== WS_OPEN) {
-            this.sendHostMessage({ type: 'workspaceEntries', data: [] });
-            break;
-          }
-          const snap = await this.callCloudRpc<{ workspace_root?: string; files?: string[] }>(
-            'workspace.files',
-            {
-              runner_id: this.config.selectedRunnerId,
-              max_files: 400,
-            },
-          );
-          const files = Array.isArray(snap?.files) ? snap.files : [];
-          this.sendHostMessage({
-            type: 'workspaceEntries',
-            data: buildWorkspaceEntriesFromFiles(files, snap?.workspace_root || '', {
-              query: typeof msg.query === 'string' ? msg.query : undefined,
-              recursive: msg.recursive === true,
-            }),
-          });
-          break;
-        }
-
         case 'getChangeLedger': {
           // File changes are stream detail in C2; the main chat keeps no ledger.
           const sid = typeof msg.sessionId === 'string' ? msg.sessionId : this.activeSessionId;
           this.sendHostMessage({ type: 'changeLedger', data: { sessionId: sid, entries: [] } });
-          break;
-        }
-
-        case 'openDiff': {
-          const path = typeof msg.path === 'string' ? msg.path : '';
-          const diff = typeof msg.diff === 'string' ? msg.diff : '';
-          this.sendHostMessage({
-            type: 'fileViewerContent',
-            data: { mode: 'diff', path, diff, diffSource: 'provided' },
-          });
           break;
         }
 
@@ -2338,36 +2078,8 @@ export class CloudBotBridgeController {
   }
 }
 
-function formatPromptWithAttachments(
-  content: string,
-  attachments: Array<{ name?: string; path?: string; content?: string }>,
-): string {
-  if (attachments.length === 0) return content;
-  const blocks = attachments.map((att) => {
-    const label = att.path || att.name || 'attachment';
-    if (att.content) {
-      return `<attachment path="${label}">\n${att.content}\n</attachment>`;
-    }
-    return `[Attached file: ${label}]`;
-  });
-  return `${blocks.join('\n\n')}\n\n${content}`.trim();
-}
-
 let singletonController: CloudBotBridgeController | null = null;
 
-/**
- * Registers the Cloud Bot `HostBridgeApi` before `@vbot/ui` modules communicate.
- */
-export function installGlobalCloudBotBridge(
-  options?: CloudBotBridgeOptions,
-): CloudBotBridgeController {
-  if (!singletonController) {
-    singletonController = new CloudBotBridgeController(options);
-    registerHostBridge(singletonController.createHostBridgeApi());
-  }
-  return singletonController;
-}
-
 export function getCloudBotBridge(): CloudBotBridgeController {
-  return installGlobalCloudBotBridge();
+  return singletonController ??= new CloudBotBridgeController();
 }

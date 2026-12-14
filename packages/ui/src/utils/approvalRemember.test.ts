@@ -41,3 +41,9 @@ test('device reason pattern matches edit and shell reasons only', () => {
   assert.equal(DEVICE_REASON_RE.test("running commands on the user's computer requires confirmation"), true);
   assert.equal(DEVICE_REASON_RE.test('Edit src/a.ts'), false);
 });
+
+test('explicit device approval metadata takes precedence over localized summaries', () => {
+  assert.equal(canRemember({ ...base, summary: '在我的电脑上修改文件', canRemember: true }), true);
+  assert.equal(canRemember({ ...base, summary: deviceEdit, canRemember: false }), false);
+  assert.equal(canRemember({ ...base, canRemember: true, tainted: true }), false);
+});
