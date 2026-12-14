@@ -466,6 +466,18 @@ function App() {
                 onOpenTakeover={openTakeover}
                 pendingItems={pendingItems}
                 onOpenPendingInbox={() => openInbox()}
+                onRespondApproval={async (item, decision, options) => {
+                  await respondApproval(item, decision, options);
+                  if (isOutgoing(item)) {
+                    const matchedBot = bots.find((b) => b.session_id === item.session_id) ?? activeBot;
+                    deliveries.record({
+                      ...item,
+                      bot_id: matchedBot?.bot_id ?? '',
+                      bot_name: matchedBot?.name ?? '',
+                      arguments: options?.modifiedArguments ?? item.arguments,
+                    }, decision);
+                  }
+                }}
                 onOnboardingCompleted={() => {
                   bumpAppsRev();
                   void refreshAll(false);
@@ -628,11 +640,9 @@ function App() {
             await respondApproval(item, decision, options);
             if (isOutgoing(item)) {
               deliveries.record({ ...item, arguments: options?.modifiedArguments ?? item.arguments }, decision);
-              if (activeBot?.session_id === item.session_id) {
-                // Return to the live status for a single-file review. A batch inbox stays open.
-                setInbox(current => current?.focus === item.action_id ? null : current);
-              }
             }
+            // Return directly to the conversation after a single-item focused review; batch inbox stays open.
+            setInbox(current => current?.focus === item.action_id ? null : current);
           }}
         />
 

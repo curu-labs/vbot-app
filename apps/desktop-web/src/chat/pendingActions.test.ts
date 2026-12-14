@@ -160,3 +160,73 @@ test('an outgoing request shows the exact target and message and offers only a s
   assert.match(html, /外部内容|external content/);
   assert.doesNotMatch(html, /记住本机规则|Remember device rule|Always allow tool|始终允许此工具/);
 });
+
+test('schedule_create approval renders friendly schedule fields and editable prompt', async () => {
+  const { ApprovalReview } = await vite.ssrLoadModule('/src/components/ApprovalReview.tsx') as typeof import('../components/ApprovalReview.tsx');
+  const html = renderToStaticMarkup(createElement(ApprovalReview, {
+    item: {
+      ...approval,
+      bot_id: 'b',
+      bot_name: '首席助理',
+      tool_name: 'schedule_create',
+      preview: { kind: 'schedule_create' },
+      arguments: { name: '问候提醒', after_minutes: 5, prompt: '对用户说你好' },
+    },
+    controller: bridge, draft: {}, update() {}, submit() {}, async onRespondApproval() {},
+  }));
+  assert.match(html, /问候提醒/);
+  assert.match(html, /5 分钟后|In 5 min/);
+  assert.match(html, /<textarea[^>]*>对用户说你好<\/textarea>/);
+  assert.match(html, /确认创建|Create task/);
+});
+
+test('ChatPendingActionCard separates schedule, skill, and real tool permission cards inline', async () => {
+  const { ChatPendingActionCard } = await vite.ssrLoadModule('/src/components/ChatActionCards.tsx') as typeof import('../components/ChatActionCards.tsx');
+
+  const schedDeleteHtml = renderToStaticMarkup(createElement(ChatPendingActionCard, {
+    item: {
+      ...approval,
+      tool_name: 'schedule_delete',
+      preview: { kind: 'schedule_delete', title: '巡检 cpp_sort', description: '每 10 分钟' },
+      arguments: { schedule_id: 'sched_abc' },
+    },
+    controller: bridge,
+    async onRespondApproval() {},
+  }));
+  assert.match(schedDeleteHtml, /data-slot="schedule-action-card"/);
+  assert.match(schedDeleteHtml, /删除定时任务|Delete scheduled task/);
+  assert.match(schedDeleteHtml, /巡检 cpp_sort/);
+  assert.match(schedDeleteHtml, /确认删除|Delete task/);
+  assert.doesNotMatch(schedDeleteHtml, /data-slot="inline-permission-card"/);
+  assert.doesNotMatch(schedDeleteHtml, /原始请求/);
+
+  const skillSaveHtml = renderToStaticMarkup(createElement(ChatPendingActionCard, {
+    item: {
+      ...approval,
+      tool_name: 'skill_save',
+      preview: { kind: 'skill_save', title: 'release-check', description: '发布前检查清单' },
+      arguments: { name: 'release-check', description: '发布前检查清单', body: '# Steps' },
+    },
+    controller: bridge,
+    async onRespondApproval() {},
+  }));
+  assert.match(skillSaveHtml, /data-slot="skill-action-card"/);
+  assert.match(skillSaveHtml, /保存云端技能|Save cloud skill/);
+  assert.match(skillSaveHtml, /release-check/);
+
+  const bashHtml = renderToStaticMarkup(createElement(ChatPendingActionCard, {
+    item: {
+      ...approval,
+      tool_name: 'local__bash',
+      preview: { kind: 'device_call', tool_name: 'local__bash', device_name: 'MacBook', can_remember: true },
+      arguments: { command: 'ls -la ~/cpp_sort', description: '检查本地目录' },
+    },
+    controller: bridge,
+    async onRespondApproval() {},
+  }));
+  assert.match(bashHtml, /data-slot="inline-permission-card"/);
+  assert.match(bashHtml, /在本机执行命令|Run command on your device/);
+  assert.match(bashHtml, /ls -la ~\/cpp_sort/);
+  assert.match(bashHtml, /记住本机规则|Remember device/);
+  assert.match(bashHtml, /允许|Allow/);
+});

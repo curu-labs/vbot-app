@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarClock, CalendarDays, ChevronLeft, MessageSquare, Pause, Pencil, Play, Plus, RefreshCw, Repeat2, Trash2 } from 'lucide-react';
+import { Bell, CalendarClock, CalendarDays, ChevronLeft, MessageSquare, Pause, Pencil, Play, Plus, RefreshCw, Repeat2, Trash2 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@vbot/ui/components/dialog';
 import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
-import type { BotSchedule, BotSummary } from '../botClient.ts';
+import type { BotReminder, BotSchedule, BotSummary } from '../botClient.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import { BotAvatar } from './BotAvatar.tsx';
 import { ConfirmAction } from './ConfirmAction';
@@ -24,7 +24,10 @@ interface RoutinesModalProps {
   onJumpToBot: (botId: string) => void;
 }
 
-type Action = { kind: 'delete' | 'run'; item: BotSchedule };
+type Action =
+  | { kind: 'delete' | 'run'; item: BotSchedule }
+  | { kind: 'cancel_reminder'; bot: BotSummary; reminder: BotReminder };
+type BotScheduleResult = { schedules: BotSchedule[]; reminders: BotReminder[] };
 const field = 'flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground';
 const control = 'w-full min-w-0 rounded-lg border border-input bg-background px-2.5 py-2 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const weekdays = [1, 2, 3, 4, 5, 6, 0];
@@ -149,7 +152,7 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
   const zh = language.startsWith('zh');
   const [draft, setDraft] = useState<RoutineDraft | null>(() => initial ? newRoutine(initial) : null);
   const [fromConversation, setFromConversation] = useState(!!initial);
-  const [results, setResults] = useState<Record<string, BotSchedule[] | null>>({});
+  const [results, setResults] = useState<Record<string, BotScheduleResult | null>>({});
   const [revision, setRevision] = useState(0);
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
@@ -167,7 +170,7 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
     let current = true;
     setResults({});
     for (const id of JSON.parse(roster) as string[]) {
-      void controller.callCloudRpc<{ schedules: BotSchedule[] }>('bot.schedules.list', { bot_id: id })
+      void controller.callCloudRpc<{ schedules: BotSchedule[]; reminders?: BotReminder[] }>('bot.schedules.list', { bot_id: id })
         .then((res) => {
           if (!current) return;
           if (!Array.isArray(res?.schedules)) throw new Error('Missing schedule list');
@@ -176,7 +179,8 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
             if (existing) setDraft(editRoutine(existing));
             seed.current = undefined;
           }
-          setResults((prev) => ({ ...prev, [id]: res.schedules }));
+          const reminders = Array.isArray(res.reminders) ? res.reminders : [];
+          setResults((prev) => ({ ...prev, [id]: { schedules: res.schedules, reminders } }));
         })
         .catch(() => {
           if (current) setResults((prev) => ({ ...prev, [id]: null }));
@@ -185,10 +189,18 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
     return () => { current = false; };
   }, [controller, roster, revision]);
 
+  useEffect(() => controller.onSessionEvent((evt) => {
+    if (evt.kind === 'reminder_set' || evt.kind === 'messages_cancelled' || evt.kind === 'approval_resolved') {
+      setRevision((n) => n + 1);
+    }
+  }), [controller]);
+
   const pending = bots.some((b) => results[b.bot_id] === undefined);
   const failed = bots.filter((b) => results[b.bot_id] === null);
-  const items = bots.flatMap((bot) => (results[bot.bot_id] ?? []).map((item) => ({ bot, item })))
+  const items = bots.flatMap((bot) => (results[bot.bot_id]?.schedules ?? []).map((item) => ({ bot, item })))
     .sort((a, b) => Number(b.item.enabled) - Number(a.item.enabled) || a.item.next_run_ms - b.item.next_run_ms);
+  const reminderItems = bots.flatMap((bot) => (results[bot.bot_id]?.reminders ?? []).map((reminder) => ({ bot, reminder })))
+    .sort((a, b) => a.reminder.deliver_at_ms - b.reminder.deliver_at_ms);
 
   const edit = (value: RoutineDraft | null) => {
     setDraft(value);
@@ -223,7 +235,15 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
     return [result.name, result.enabled ? (next(result) || (zh ? '已保存' : 'Saved')) : (zh ? '已暂停' : 'Paused')].join(' · ');
   };
 
-  const doAction = ({ item, kind }: Action) => mutate(async () => {
+  const doAction = (action: Action) => mutate(async () => {
+    if (action.kind === 'cancel_reminder') {
+      await controller.callCloudRpc('queue.remove', {
+        session_id: action.bot.session_id,
+        inbox_id: action.reminder.inbox_id,
+      });
+      return zh ? '已取消提醒' : 'Reminder cancelled';
+    }
+    const { item, kind } = action;
     const params = { bot_id: item.bot_id, schedule_id: item.schedule_id };
     if (kind === 'delete') {
       const result = await controller.callCloudRpc<{ deleted: boolean }>('bot.schedules.delete', params);
@@ -271,14 +291,21 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
             </form>
           ) : (
             <>
-              {!items.length && !pending && !failed.length && (
+              {!items.length && !reminderItems.length && !pending && !failed.length && (
                 <div className="flex flex-col items-center gap-3 py-9 text-center text-sm text-muted-foreground">
                   <Repeat2 className="size-6" />
                   {bots.length ? (zh ? '安排同事定期整理周报、跟踪进度或巡检应用。' : 'Schedule weekly reports, project updates or routine checks.')
                     : (zh ? '添加同事后即可安排例行工作。' : 'Add a teammate before scheduling work.')}
                 </div>
               )}
-              {items.map(({ bot, item }) => (
+              {items.length > 0 && reminderItems.length > 0 && (
+                <div className="mb-2 text-xs font-medium text-muted-foreground">
+                  {zh ? `定时任务与例行工作 (${items.length})` : `Scheduled tasks (${items.length})`}
+                </div>
+              )}
+              {items.map(({ bot, item }) => {
+                const completedOnce = !item.enabled && !!item.once_at_ms && item.last_status === 'triggered';
+                return (
                 <article key={item.schedule_id} className="space-y-2.5 border-b border-border py-4 first:pt-0 last:border-0 last:pb-0">
                   <div className="flex items-center gap-3">
                     <BotAvatar bot={bot} size={32} />
@@ -287,7 +314,7 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
                       <div className="mt-0.5 text-sm text-muted-foreground wrap-anywhere">{bot.name} · {cadence(item, zh)}</div>
                     </div>
                     <span className={item.enabled ? 'text-xs text-link' : 'text-xs text-muted-foreground'}>
-                      {item.enabled ? (zh ? '已启用' : 'Active') : (zh ? '已停用' : 'Inactive')}
+                      {item.enabled ? (zh ? '已启用' : 'Active') : completedOnce ? (zh ? '已完成' : 'Completed') : (zh ? '已停用' : 'Inactive')}
                     </span>
                   </div>
                   <p className="line-clamp-2 text-sm leading-relaxed wrap-anywhere text-muted-foreground">{editRoutine(item).task}</p>
@@ -307,7 +334,44 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
                       onClick={() => setConfirm({ kind: 'delete', item })}><Trash2 /></Button>
                   </div>
                 </article>
-              ))}
+                );
+              })}
+              {reminderItems.length > 0 && (
+                <section className={items.length > 0 ? 'mt-4 border-t border-border pt-4' : ''}>
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <Bell className="size-3.5" />
+                    {zh ? `待触发的一次性提醒 (${reminderItems.length})` : `Upcoming reminders (${reminderItems.length})`}
+                  </div>
+                  {reminderItems.map(({ bot, reminder }) => (
+                    <article key={reminder.inbox_id} className="space-y-2 border-b border-border py-3 first:pt-0 last:border-0 last:pb-0">
+                      <div className="flex items-center gap-3">
+                        <BotAvatar bot={bot} size={32} />
+                        <div className="min-w-0 flex-1">
+                          <h3 className="truncate text-base font-medium">
+                            {reminder.promise_to === 'user' ? (zh ? '答应你的提醒' : 'Reminder for you') : (zh ? '一次性提醒' : 'One-time reminder')}
+                          </h3>
+                          <div className="mt-0.5 text-sm text-muted-foreground wrap-anywhere">
+                            {bot.name} · {zh ? '仅执行一次' : 'One time'}
+                          </div>
+                        </div>
+                        <span className="text-xs text-link">{zh ? '待触发' : 'Scheduled'}</span>
+                      </div>
+                      <p className="line-clamp-2 text-sm leading-relaxed wrap-anywhere text-muted-foreground">
+                        {reminder.note || (zh ? '无备注' : 'No note')}
+                      </p>
+                      <p className="text-sm">{(zh ? '触发时间　' : 'Trigger at  ') + format.format(reminder.deliver_at_ms)}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button size="sm" variant="outline" disabled={busy}
+                          onClick={() => setConfirm({ kind: 'cancel_reminder', bot, reminder })}>
+                          <Trash2 />{zh ? '取消提醒' : 'Cancel reminder'}
+                        </Button>
+                        <Button size="icon-sm" variant="ghost" disabled={busy} aria-label={zh ? '查看对话' : 'Open chat'}
+                          onClick={() => { onClose(); onJumpToBot(bot.bot_id); }}><MessageSquare /></Button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
             </>
           )}
         </div>
@@ -332,12 +396,22 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
       </DialogContent>
       {confirm && (
         <ConfirmAction
-          destructive={confirm.kind === 'delete'}
-          title={confirm.kind === 'delete' ? (zh ? '删除这项例行工作？' : 'Delete this routine?') : (zh ? '现在执行一次？' : 'Run this routine now?')}
-          description={confirm.kind === 'delete'
-            ? (zh ? `「${confirm.item.name}」将停止执行。已生成的文件会保留。` : `Stop “${confirm.item.name}”. Existing files will be kept.`)
-            : (zh ? `按已有指令立即执行「${confirm.item.name}」，不改变原定时间。` : `Run “${confirm.item.name}” once without changing its schedule.`)}
-          confirmLabel={confirm.kind === 'delete' ? (zh ? '删除' : 'Delete') : (zh ? '立即执行' : 'Run now')}
+          destructive={confirm.kind === 'delete' || confirm.kind === 'cancel_reminder'}
+          title={confirm.kind === 'cancel_reminder'
+            ? (zh ? '取消这条提醒？' : 'Cancel this reminder?')
+            : confirm.kind === 'delete'
+              ? (zh ? '删除这项例行工作？' : 'Delete this routine?')
+              : (zh ? '现在执行一次？' : 'Run this routine now?')}
+          description={confirm.kind === 'cancel_reminder'
+            ? [confirm.reminder.note, format.format(confirm.reminder.deliver_at_ms)].filter(Boolean).join(' · ')
+            : confirm.kind === 'delete'
+              ? (zh ? `「${confirm.item.name}」将停止执行。已生成的文件会保留。` : `Stop “${confirm.item.name}”. Existing files will be kept.`)
+              : (zh ? `按已有指令立即执行「${confirm.item.name}」，不改变原定时间。` : `Run “${confirm.item.name}” once without changing its schedule.`)}
+          confirmLabel={confirm.kind === 'cancel_reminder'
+            ? (zh ? '取消提醒' : 'Cancel reminder')
+            : confirm.kind === 'delete'
+              ? (zh ? '删除' : 'Delete')
+              : (zh ? '立即执行' : 'Run now')}
           onConfirm={() => void doAction(confirm)} onClose={() => setConfirm(null)}
         />
       )}

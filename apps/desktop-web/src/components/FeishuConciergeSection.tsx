@@ -1,12 +1,234 @@
-/** 飞书外勤管家专属：飞书应用连接（扫码或 App ID）、私聊配对、外出模式。其他同事没有这些能力，不显示。 */
+/** 飞书外勤管家专属：飞书应用连接（扫码或 App ID）、私聊配对、外出模式与待办超时推送策略。 */
 import { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, Moon, QrCode } from 'lucide-react';
+import { Bell, ExternalLink, Moon, QrCode } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Field, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
+import { SwitchControl } from '@vbot/ui/components/SwitchControl';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { FeishuScanStatusInfo, FeishuStatusInfo } from '../botClient.ts';
+
+const PUSH_DELAY_PRESETS = [
+  { sec: 30, zh: '30 秒', en: '30s' },
+  { sec: 60, zh: '1 分钟', en: '1 min' },
+  { sec: 180, zh: '3 分钟', en: '3 min' },
+  { sec: 300, zh: '5 分钟', en: '5 min' },
+  { sec: 600, zh: '10 分钟', en: '10 min' },
+  { sec: 0, zh: '立即', en: 'Immediate' },
+] as const;
+
+function formatPushDelay(sec: number, zh: boolean): string {
+  if (sec <= 0) return zh ? '立即推送' : 'immediately';
+  if (sec % 60 === 0) {
+    const mins = sec / 60;
+    return zh ? `${mins} 分钟` : `${mins} min`;
+  }
+  if (sec > 60) {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return zh ? `${mins} 分 ${rem} 秒` : `${mins}m ${rem}s`;
+  }
+  return zh ? `${sec} 秒` : `${sec}s`;
+}
+
+export interface FeishuPushPolicyControlsProps {
+  controller: CloudBotBridgeController;
+  info?: FeishuStatusInfo | null;
+  onUpdated?: (next: FeishuStatusInfo) => void;
+  onStatus?: (msg: string | null) => void;
+  onError?: (msg: string | null) => void;
+  standalone?: boolean;
+}
+
+/** 飞书待办超时推送策略：开关 + 可配置未响应超时时间（默认 3 分钟）。 */
+export function FeishuPushPolicyControls({
+  controller,
+  info: externalInfo,
+  onUpdated,
+  onStatus,
+  onError,
+  standalone = false,
+}: FeishuPushPolicyControlsProps) {
+  const zh = useI18n().language.startsWith('zh');
+  const [localInfo, setLocalInfo] = useState<FeishuStatusInfo | null>(externalInfo ?? null);
+  const info = externalInfo !== undefined ? externalInfo : localInfo;
+  const pushEnabled = info?.push_enabled ?? true;
+  const pushDelaySec = info?.push_delay_sec ?? 180;
+  const [customSec, setCustomSec] = useState(String(pushDelaySec));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setCustomSec(String(pushDelaySec));
+  }, [pushDelaySec]);
+
+  useEffect(() => {
+    if (externalInfo !== undefined) return;
+    let cancelled = false;
+    void controller
+      .callCloudRpc<FeishuStatusInfo>('channel.feishu.status', {})
+      .then((st) => {
+        if (!cancelled) setLocalInfo(st);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [controller, externalInfo]);
+
+  const applyPolicy = async (patch: { push_enabled?: boolean; push_delay_sec?: number }) => {
+    if (busy) return;
+    setBusy(true);
+    onError?.(null);
+    try {
+      const saved = await controller.callCloudRpc<FeishuStatusInfo>('channel.feishu.push_policy', patch);
+      if (externalInfo === undefined) setLocalInfo(saved);
+      onUpdated?.(saved);
+      if (patch.push_enabled === false) {
+        onStatus?.(zh ? '已关闭飞书消息推送' : 'Feishu push notifications disabled');
+      } else if (patch.push_enabled === true) {
+        onStatus?.(
+          saved.push_delay_sec
+            ? (zh ? `已开启飞书推送：未响应超过 ${formatPushDelay(saved.push_delay_sec, true)} 后推送` : `Feishu push enabled after ${formatPushDelay(saved.push_delay_sec, false)}`)
+            : (zh ? '已开启飞书立即推送' : 'Feishu immediate push enabled'),
+        );
+      } else if (typeof patch.push_delay_sec === 'number') {
+        onStatus?.(
+          patch.push_delay_sec > 0
+            ? (zh ? `飞书推送超时已设为 ${formatPushDelay(patch.push_delay_sec, true)}` : `Feishu push delay set to ${formatPushDelay(patch.push_delay_sec, false)}`)
+            : (zh ? '已设为立即推送到飞书' : 'Set to push immediately to Feishu'),
+        );
+      }
+    } catch (e) {
+      onError?.(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveCustom = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number(customSec.trim());
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 86400) {
+      onError?.(zh ? '请输入 0 到 86400 之间的整数秒数' : 'Enter a whole number of seconds between 0 and 86400');
+      return;
+    }
+    void applyPolicy({ push_delay_sec: parsed });
+  };
+
+  const connected = Boolean(info?.app_id);
+  const bound = Boolean(info?.bound_open_id);
+
+  const body = (
+    <div className="space-y-2.5" data-slot="feishu-push-policy">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <Bell className="size-3.5 text-muted-foreground" />
+            <span>{zh ? '待办超时推送到飞书' : 'Push unanswered requests to Feishu'}</span>
+          </div>
+          <p className="m-0 text-2xs leading-relaxed text-muted-foreground">
+            {!pushEnabled
+              ? (zh ? '已关闭：待审批、提问、接管与外出通知均不再主动推送到飞书。' : 'Off: approvals, questions, takeovers and away updates will not push to Feishu.')
+              : pushDelaySec > 0
+                ? (zh
+                  ? `在 App 端待办超过 ${formatPushDelay(pushDelaySec, true)} 未响应时自动推送到飞书；外出模式下立即推送。`
+                  : `Pushes to Feishu if unanswered in the app after ${formatPushDelay(pushDelaySec, false)}. Immediate when away.`)
+                : (zh ? '有新的审批、提问或接管请求时立即推送到飞书。' : 'Pushes new approvals, questions and takeovers to Feishu immediately.')}
+          </p>
+        </div>
+        <SwitchControl
+          checked={pushEnabled}
+          disabled={busy}
+          slot="feishu-push-enabled-switch"
+          label={zh ? '开关飞书消息推送' : 'Toggle Feishu push notifications'}
+          onToggle={() => void applyPolicy({ push_enabled: !pushEnabled })}
+        />
+      </div>
+
+      {pushEnabled && (
+        <div className="space-y-2 rounded-lg bg-muted/40 p-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-2xs text-muted-foreground">
+              {zh ? '未响应等待时间：' : 'Wait before pushing:'}
+            </span>
+            {PUSH_DELAY_PRESETS.map((preset) => {
+              const active = pushDelaySec === preset.sec;
+              return (
+                <button
+                  key={preset.sec}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={active}
+                  onClick={() => void applyPolicy({ push_delay_sec: preset.sec })}
+                  className={cn(
+                    'rounded-md px-2 py-0.5 text-2xs font-medium transition-colors',
+                    active
+                      ? 'bg-primary text-primary-foreground'
+                      : 'border border-border bg-background text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {zh ? preset.zh : preset.en}
+                </button>
+              );
+            })}
+          </div>
+          <form onSubmit={saveCustom} className="flex items-center gap-2">
+            <label htmlFor={standalone ? 'feishu-push-delay-global' : 'feishu-push-delay-drawer'} className="shrink-0 text-2xs text-muted-foreground">
+              {zh ? '自定义（秒）' : 'Custom (sec)'}
+            </label>
+            <Input
+              id={standalone ? 'feishu-push-delay-global' : 'feishu-push-delay-drawer'}
+              type="number"
+              min={0}
+              max={86400}
+              step={1}
+              value={customSec}
+              disabled={busy}
+              onChange={(e) => setCustomSec(e.target.value)}
+              className="h-7 w-24 text-xs"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              disabled={busy || customSec.trim() === String(pushDelaySec)}
+            >
+              {zh ? '应用' : 'Apply'}
+            </Button>
+          </form>
+        </div>
+      )}
+
+      {standalone && !bound && (
+        <p className="m-0 text-2xs text-muted-foreground">
+          {connected
+            ? (zh ? '飞书应用已连接，绑定飞书私聊后生效（在「飞书外勤管家」详情中配对）。' : 'Feishu app connected; pair your Feishu DM in Feishu assistant details.')
+            : (zh ? '尚未连接飞书应用；完成「飞书外勤管家」接入后按此策略生效。' : 'Connect Feishu via the Feishu assistant to activate pushes.')}
+        </p>
+      )}
+    </div>
+  );
+
+  if (standalone) {
+    return (
+      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-medium text-foreground">{zh ? '飞书消息推送' : 'Feishu notifications'}</div>
+          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+            <i className={cn('size-2 rounded-full', bound ? 'bg-success' : connected ? 'bg-warning' : 'bg-muted-foreground/40')} aria-hidden />
+            {bound ? (zh ? '已绑定飞书' : 'Bound') : connected ? (zh ? '待绑定私聊' : 'Unpaired') : (zh ? '未连接' : 'Not connected')}
+          </span>
+        </div>
+        {body}
+      </div>
+    );
+  }
+
+  return <div className="border-t border-border pt-3">{body}</div>;
+}
 
 /** 服务端以 role 为 feishu 识别飞书外勤管家（见 controld 的 BotFeishuOnboardingToolSpecs）。 */
 export const isFeishuConcierge = (bot: { role?: string } | null | undefined) => bot?.role === 'feishu';
@@ -178,6 +400,14 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
       {bindInstruction && (
         <p className="m-0 rounded-lg border border-primary/30 bg-primary/10 px-2.5 py-2 font-mono text-2xs text-foreground [overflow-wrap:anywhere]">{bindInstruction}</p>
       )}
+
+      <FeishuPushPolicyControls
+        controller={controller}
+        info={info}
+        onUpdated={setInfo}
+        onStatus={onStatus}
+        onError={onError}
+      />
     </section>
   );
 }

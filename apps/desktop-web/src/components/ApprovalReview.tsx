@@ -4,7 +4,7 @@ import { Button } from '@vbot/ui/components/button';
 import type { PendingInboxItem } from '../botClient.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { ApprovalDecision } from '../transport/c2.ts';
-import { isComment, isOutgoing, isPreviewedReference, patchReview, reviewAttachments, reviewFields, reviewTarget } from '../chat/actionReview.ts';
+import { isComment, isOutgoing, isPreviewedReference, isScheduleCreate, patchReview, reviewAttachments, reviewFields, reviewTarget } from '../chat/actionReview.ts';
 import { canRememberAction } from '../chat/pendingActions.ts';
 import { DeliverableFile } from './DeliverableFile.tsx';
 import feishu from '../assets/apps/feishu.svg';
@@ -29,7 +29,8 @@ const labels = new Map(Object.entries({
   connection_id: '应用连接', account: '发送账号', sender: '发送人', from: '发件人', cc: '抄送', bcc: '密送',
   account_id: '账号 ID', msg_type: '消息类型', file: '文件', files: '文件', attachments: '附件',
   attachment: '附件', deliverable_id: '交付物', deliverable_ids: '交付物', name: '名称',
-  cron_expr: '执行周期', prompt: '工作要求', query: '查询内容', old_string: '原文', new_string: '替换为',
+  cron_expr: '执行周期', interval_minutes: '执行间隔', once_at: '执行时间', after_minutes: '延迟执行', once_at_ms: '执行时间',
+  prompt: '工作指令', query: '查询内容', old_string: '原文', new_string: '替换为',
 }));
 
 const inputClass = 'block w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-base leading-relaxed focus-visible:outline-1 focus-visible:outline-ring';
@@ -46,6 +47,19 @@ function displayValue(value: unknown, zh: boolean, depth = 0): string {
   if (!value || typeof value !== 'object' || depth > 3 || !Object.keys(value).length) return JSON.stringify(value);
   if (Array.isArray(value)) return value.map(v => displayValue(v, zh, depth + 1)).join('\n');
   return Object.entries(value).map(([key, v]) => argumentLabel(key, zh) + ' · ' + displayValue(v, zh, depth + 1)).join('\n');
+}
+
+function formatArgumentValue(key: string, value: unknown, zh: boolean): string {
+  if (key === 'interval_minutes' && typeof value === 'number' && Number.isFinite(value)) {
+    return zh ? `每 ${value} 分钟` : `Every ${value} min`;
+  }
+  if (key === 'after_minutes' && typeof value === 'number' && Number.isFinite(value)) {
+    return zh ? `${value} 分钟后` : `In ${value} min`;
+  }
+  if (key === 'once_at_ms' && typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return new Date(value).toLocaleString();
+  }
+  return displayValue(value, zh);
 }
 
 function ApprovalDetails({ item }: { item: PendingInboxItem }) {
@@ -105,7 +119,7 @@ function ApprovalDetails({ item }: { item: PendingInboxItem }) {
               {argumentLabel(key, zh)}
             </dt>
             <dd className="m-0 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
-              {displayValue(value, zh)}
+              {formatArgumentValue(key, value, zh)}
             </dd>
           </div>
         ))}
@@ -129,6 +143,7 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
 }) {
   const zh = useI18n().language.startsWith('zh');
   const outgoing = isOutgoing(item);
+  const schedule = isScheduleCreate(item);
   const { body, metadata } = reviewFields(item);
   const attachments = reviewAttachments(item);
   const source = body?.text ?? JSON.stringify(item.arguments ?? {}, null, 2);
@@ -137,6 +152,7 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
   const canRemember = canRememberAction(item) && !edited;
   const bodyLabel = !body ? (zh ? '修改 JSON 参数' : 'Edit JSON arguments')
     : body.key === 'command' ? (zh ? '命令' : 'Command')
+    : schedule ? (zh ? '工作指令' : 'Task instructions')
     : outgoing && metadata.some(entry => entry.key === 'channel') ? (zh ? '群消息正文' : 'Group message')
     : outgoing ? (zh ? '消息正文' : 'Message')
     : (zh ? '评审内容' : 'Review comment');
@@ -147,7 +163,9 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
       : onRespondApproval(item, 'allow_once'),
     outgoing
       ? (zh ? '已批准本次发送。请在对话中查看发送结果。' : 'Send approved. Check the chat for delivery status.')
-      : (zh ? '已批准本次操作。请在对话中查看执行结果。' : 'Approved. Check the chat for the result.'),
+      : schedule
+        ? (zh ? '已批准创建定时任务。可在「例行工作」中查看。' : 'Scheduled task approved. View it in Routines.')
+        : (zh ? '已批准本次操作。请在对话中查看执行结果。' : 'Approved. Check the chat for the result.'),
   );
 
   return (
@@ -159,7 +177,7 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
             : 'This action uses external content. Check its target and arguments. Lasting access is unavailable.'}
         </div>
       )}
-      {!outgoing && !isComment(item) && (
+      {!outgoing && !isComment(item) && !schedule && (
         <div className="text-base font-medium wrap-anywhere">{item.tool_name}</div>
       )}
       <ApprovalDetails item={item} />
@@ -245,6 +263,7 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
           <Button disabled={!!body && !text.trim()} onClick={approve}>
             {outgoing ? <Send /> : <Check />}
             {outgoing ? (zh ? '确认发送' : 'Confirm send')
+              : schedule ? (edited ? (zh ? '修改并创建' : 'Save & create') : (zh ? '确认创建' : 'Create task'))
               : edited ? (zh ? '修改并批准' : 'Approve changes')
               : (zh ? '仅批准这次' : 'Approve once')}
           </Button>

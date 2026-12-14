@@ -7,9 +7,10 @@ import { cn } from '@vbot/ui/lib/utils';
 import { useStore } from '@vbot/ui/store/useStore';
 import { BotAvatar } from './BotAvatar.tsx';
 import { ApprovalReview, type ApprovalDraft, type ApprovalSubmit } from './ApprovalReview.tsx';
+import { ScheduleActionCard, SkillActionCard } from './ChatActionCards.tsx';
 import { InboxQuestions, type AnswerDrafts } from './InboxQuestions.tsx';
 import { pendingActionError } from '../chat/pendingActions.ts';
-import { isComment, isOutgoing } from '../chat/actionReview.ts';
+import { isComment, isOutgoing, isPrResolveThread, scheduleActionKind, skillActionKind } from '../chat/actionReview.ts';
 import { onboardingSetupKind } from '../chat/c2Chat.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary, PendingInboxItem } from '../botClient.ts';
@@ -72,6 +73,8 @@ export function PendingInboxModal({
     ? focused ? [focused] : []
     : pending.filter(i => filter === 'all' || i.kind === filter).sort((a, b) => b.created_at_ms - a.created_at_ms);
   const outgoing = focused && isOutgoing(focused);
+  const focusedScheduleKind = scheduleActionKind(focused);
+  const focusedSkillKind = skillActionKind(focused);
   const focusedSetupKind = onboardingSetupKind(focused);
 
   return (
@@ -83,6 +86,11 @@ export function PendingInboxModal({
         <DialogTitle className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border py-3 pr-12 pl-5 text-[15px] font-medium">
           {outgoing ? <Send className="size-4 text-muted-foreground" /> : <Inbox className="size-4 text-muted-foreground" />}
           {outgoing ? (zh ? '核对并发送' : 'Review and send')
+            : focusedScheduleKind === 'create' ? (zh ? '新建定时任务' : 'New scheduled task')
+            : focusedScheduleKind === 'update' ? (zh ? '修改定时任务' : 'Update scheduled task')
+            : focusedScheduleKind === 'delete' ? (zh ? '删除定时任务' : 'Delete scheduled task')
+            : focusedSkillKind === 'save' ? (zh ? '保存云端技能' : 'Save cloud skill')
+            : focusedSkillKind === 'delete' ? (zh ? '删除云端技能' : 'Delete cloud skill')
             : focusedSetupKind === 'app_grant' ? (zh ? '应用授权' : 'App access')
             : focusedSetupKind ? (zh ? '引导设置' : 'Setup')
             : focused ? labels[focused.kind] : (zh ? '待我处理' : 'Pending inbox')}
@@ -123,6 +131,8 @@ export function PendingInboxModal({
             const employee = bots.find(bot => bot.bot_id === item.bot_id || bot.session_id === item.session_id);
             const preview = item.preview;
             const setupKind = onboardingSetupKind(item);
+            const schedKind = scheduleActionKind(item);
+            const skKind = skillActionKind(item);
             const reason = item.reason || preview?.description;
             const setupHeading = setupKind === 'feishu_connect'
               ? (zh ? '连接飞书应用' : 'Connect Feishu')
@@ -135,6 +145,12 @@ export function PendingInboxModal({
                     : '';
             const heading = isOutgoing(item) ? (zh ? '发送消息' : 'Send message')
               : isComment(item) ? (zh ? '提交评审意见' : 'Post review')
+              : isPrResolveThread(item) ? (zh ? '标记评审已解决' : 'Resolve review thread')
+              : schedKind === 'create' ? (zh ? '新建定时任务' : 'New scheduled task')
+              : schedKind === 'update' ? (zh ? '修改定时任务' : 'Update scheduled task')
+              : schedKind === 'delete' ? (zh ? '删除定时任务' : 'Delete scheduled task')
+              : skKind === 'save' ? (zh ? '保存云端技能' : 'Save cloud skill')
+              : skKind === 'delete' ? (zh ? '删除云端技能' : 'Delete cloud skill')
               : setupHeading || labels[item.kind];
             function jump() {
               useStore.setState({ preferredApprovalId: item.action_id });
@@ -153,7 +169,11 @@ export function PendingInboxModal({
               try {
                 await perform();
                 update({ handled: true, busy: false });
-                if (origin === session.current) setNotice(success);
+                if (focusActionId && id === focusActionId) {
+                  onClose();
+                } else if (origin === session.current) {
+                  setNotice(success);
+                }
               } catch (error) {
                 update({ error: pendingActionError(error), busy: false });
               } finally {
@@ -244,6 +264,34 @@ export function PendingInboxModal({
                         {zh ? '授权使用' : 'Grant access'}
                       </Button>
                     </div>
+                  ) : schedKind ? (
+                    <ScheduleActionCard
+                      embedded
+                      item={item}
+                      controller={controller}
+                      onRespondApproval={async (_action, decision, options) => {
+                        await submit(
+                          () => onRespondApproval(item, decision, options),
+                          decision === 'deny'
+                            ? (zh ? '已取消定时任务操作。' : 'Schedule change cancelled.')
+                            : (zh ? '已完成定时任务变更。' : 'Schedule updated.'),
+                        );
+                      }}
+                    />
+                  ) : skKind ? (
+                    <SkillActionCard
+                      embedded
+                      item={item}
+                      controller={controller}
+                      onRespondApproval={async (_action, decision, options) => {
+                        await submit(
+                          () => onRespondApproval(item, decision, options),
+                          decision === 'deny'
+                            ? (zh ? '已取消技能操作。' : 'Skill change cancelled.')
+                            : (zh ? '已完成云端技能变更。' : 'Skill updated.'),
+                        );
+                      }}
+                    />
                   ) : (
                     <ApprovalReview item={item} controller={controller} draft={draft} update={update}
                       submit={submit} onRespondApproval={onRespondApproval} />

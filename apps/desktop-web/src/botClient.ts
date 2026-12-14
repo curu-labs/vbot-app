@@ -9,7 +9,7 @@ import {
   type CloudSandboxSummary,
 } from './cloudBotBridge.ts';
 import { getRustDesktopController } from './rustDesktopBridge.ts';
-import { type ApprovalDecision, type PendingActionItem, type ReminderView, type TakeoverLeaseView } from './transport/c2.ts';
+import { type ApprovalDecision, type PendingActionItem, type PendingActionView, type ReminderView, type TakeoverLeaseView } from './transport/c2.ts';
 
 export interface BotSummary {
   bot_id: string;
@@ -204,6 +204,8 @@ export interface FeishuStatusInfo {
   api_base_url?: string;
   bound_open_id?: string;
   away?: boolean;
+  push_enabled?: boolean;
+  push_delay_sec?: number;
 }
 
 export interface FeishuScanStatusInfo {
@@ -702,7 +704,7 @@ export function useBotWorkspace() {
   /** `approval.respond` for an approval item; a takeover is completed only by `takeover.release`. */
   const respondApproval = useCallback(
     async (
-      item: PendingInboxItem,
+      item: PendingActionView,
       decision: ApprovalDecision,
       options?: { modifiedArguments?: Record<string, unknown>; feedback?: string },
     ) => {

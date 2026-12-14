@@ -9,7 +9,7 @@ const destinations = ['to', 'channel', 'recipient', 'recipients', 'receive_id', 
 const files = new Set(['attachment', 'attachments', 'file', 'files', 'deliverable_id', 'deliverable_ids']);
 const isRecord = (value: unknown): value is Args => !!value && typeof value === 'object' && !Array.isArray(value);
 
-type ActionName = { kind: string; tool_name?: string; preview?: { tool_name?: string } };
+type ActionName = { kind: string; tool_name?: string; preview?: { kind?: string; tool_name?: string } };
 
 function operation(item: ActionName) {
   return (item.preview?.tool_name || item.tool_name || '').replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
@@ -24,6 +24,42 @@ export function isComment(item: PendingActionView) {
   const op = operation(item);
   return /(^|[._-])pr_comment$/.test(op) ||
     (/(^|[._-])comment$/.test(op) && (item.arguments?.pr != null || item.arguments?.pr_number != null));
+}
+
+export type ScheduleActionKind = 'create' | 'update' | 'delete';
+export type SkillActionKind = 'save' | 'delete';
+
+export function scheduleActionKind(item: ActionName | null | undefined): ScheduleActionKind | null {
+  if (!item || item.kind !== 'approval') return null;
+  const kind = item.preview?.kind;
+  if (kind === 'schedule_create') return 'create';
+  if (kind === 'schedule_update') return 'update';
+  if (kind === 'schedule_delete') return 'delete';
+  const op = operation(item);
+  if (op === 'schedule_create') return 'create';
+  if (op === 'schedule_update') return 'update';
+  if (op === 'schedule_delete') return 'delete';
+  return null;
+}
+
+export function isScheduleCreate(item: ActionName) {
+  return scheduleActionKind(item) === 'create';
+}
+
+export function skillActionKind(item: ActionName | null | undefined): SkillActionKind | null {
+  if (!item || item.kind !== 'approval') return null;
+  const kind = item.preview?.kind;
+  if (kind === 'skill_save') return 'save';
+  if (kind === 'skill_delete') return 'delete';
+  const op = operation(item);
+  if (op === 'skill_save') return 'save';
+  if (op === 'skill_delete') return 'delete';
+  return null;
+}
+
+export function isPrResolveThread(item: ActionName | null | undefined): boolean {
+  if (!item || item.kind !== 'approval') return false;
+  return operation(item) === 'pr_resolve_thread';
 }
 
 /** MCP servers may wrap request fields under data/params, e.g. im_v1_message_create. */
@@ -78,8 +114,12 @@ export function isPreviewedReference({ key, value }: Field): boolean {
 }
 
 function editableField(item: PendingActionView, entries: Field[]): EditableField | undefined {
+  const sched = scheduleActionKind(item);
+  const skill = skillActionKind(item);
   const keys = isOutgoing(item) ? ['text', 'message', 'content', 'body']
     : isComment(item) ? ['body']
+    : (sched === 'create' || sched === 'update') ? ['prompt']
+    : skill === 'save' ? ['body']
     : ['bash', 'bash.exec', 'local__bash'].includes(operation(item)) ? ['command'] : [];
   const candidates = entries.filter((e) => keys.includes(e.key) && typeof e.value === 'string');
   // Never pick a field to patch if more than one candidate could be the message.

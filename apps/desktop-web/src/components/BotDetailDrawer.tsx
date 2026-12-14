@@ -44,6 +44,7 @@ import type {
   BotSummary,
   BotUsageSummary,
   BotReminder,
+  BotSchedule,
   MachineStatusInfo,
   RemoteMcpToolItem,
   UpdateBotParams,
@@ -176,6 +177,7 @@ export function BotDetailDrawer({
   const [factVal, setFactVal] = useState('');
   const [memBusy, setMemBusy] = useState(false);
 
+  const [schedules, setSchedules] = useState<BotSchedule[]>([]);
   const [reminders, setReminders] = useState<BotReminder[]>([]);
   const [confirmRemoval, setConfirmRemoval] = useState<{ title: string; description: string; action: () => Promise<void> } | null>(null);
   const [dismissal, setDismissal] = useState<'ask' | 'force' | null>(null);
@@ -248,8 +250,10 @@ export function BotDetailDrawer({
     if (!botId) return;
     try {
       const res = await controller.callCloudRpc<{
+        schedules?: BotSchedule[];
         reminders: BotReminder[];
       }>('bot.schedules.list', { bot_id: botId });
+      setSchedules(Array.isArray(res?.schedules) ? res.schedules : []);
       setReminders(Array.isArray(res?.reminders) ? res.reminders : []);
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
@@ -293,7 +297,7 @@ export function BotDetailDrawer({
     if (!open || !botId || collapsed) return;
     return controller.onSessionEvent((evt) => {
       if (evt.session_id !== bot?.session_id) return;
-      if (tab === 'routines' && (evt.kind === 'reminder_set' || evt.kind === 'messages_cancelled')) void loadSchedules();
+      if (tab === 'routines' && (evt.kind === 'reminder_set' || evt.kind === 'messages_cancelled' || evt.kind === 'approval_resolved')) void loadSchedules();
       if (tab === 'deliverables' && evt.kind === 'deliverable_added') void loadDeliverables();
     });
   }, [open, botId, bot?.session_id, tab, collapsed, controller, loadSchedules, loadDeliverables]);
@@ -724,6 +728,48 @@ export function BotDetailDrawer({
               </DetailSection>
               <DetailSection id="routines" label={zh ? '巡检与提醒' : 'Routines and reminders'} {...sectionProps}>
                 <div className="space-y-5">
+                  {/* 例行工作与定时任务（bot_schedules） */}
+                  <section className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="m-0 text-sm font-medium text-foreground">
+                        {zh ? '例行与定时任务' : 'Scheduled routines'} ({schedules.length})
+                      </h3>
+                    </div>
+                    {schedules.length === 0 ? (
+                      <p className="text-muted-foreground">
+                        {zh ? '暂未配置定时任务。' : 'No scheduled routines yet.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {schedules.map((sc) => {
+                          const scheduleDesc = sc.cron_expr
+                            ? `Cron · ${sc.cron_expr}`
+                            : sc.interval_minutes
+                              ? (zh ? `每 ${sc.interval_minutes} 分钟` : `Every ${sc.interval_minutes} min`)
+                              : (zh ? '仅执行一次' : 'One time');
+                          const doneOnce = !sc.enabled && !!sc.once_at_ms && sc.last_status === 'triggered';
+                          return (
+                            <div
+                              key={sc.schedule_id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-medium text-foreground">{sc.name}</div>
+                                <div className="truncate text-2xs text-muted-foreground">
+                                  {scheduleDesc}
+                                  {sc.enabled && sc.next_run_ms > 0 ? ` · ${new Date(sc.next_run_ms).toLocaleString()}` : ''}
+                                </div>
+                              </div>
+                              <span className={sc.enabled ? 'shrink-0 text-2xs text-link' : 'shrink-0 text-2xs text-muted-foreground'}>
+                                {sc.enabled ? (zh ? '已启用' : 'Active') : doneOnce ? (zh ? '已完成' : 'Completed') : (zh ? '已停用' : 'Inactive')}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
                   {/* 员工给自己设的提醒（收件箱里未到期的 reminder） */}
                   <section className="space-y-2">
                     <div className="flex items-center justify-between">

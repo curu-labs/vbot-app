@@ -25,6 +25,7 @@ import { onboardingSetupKind, type TakeoverCard } from '../chat/c2Chat.ts';
 import type { InspectorTab } from './DesktopInspector';
 import { DesktopStageHeader } from './DesktopStageHeader';
 import { OnboardingSetupCard } from './OnboardingSetupCard';
+import { ChatPendingActionCard, type InlineApprovalSubmit } from './ChatActionCards';
 
 const HIGH_ENTROPY_SECRET_RE =
   /\b(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,})\b/;
@@ -57,6 +58,7 @@ export interface DesktopChatStageProps extends DeliveryControls {
   onOpenTakeover?: () => void;
   pendingItems: PendingInboxItem[];
   onOpenPendingInbox?: () => void;
+  onRespondApproval?: InlineApprovalSubmit;
   onOnboardingCompleted?: () => void;
   onOpenPlatformSettings?: () => void;
   /** 平台模型或个人网关是否可用，null 表示未知。 */
@@ -84,6 +86,7 @@ export function DesktopChatStage({
   onOpenTakeover,
   pendingItems,
   onOpenPendingInbox,
+  onRespondApproval,
   onOnboardingCompleted,
   onOpenPlatformSettings,
   llmReady,
@@ -180,8 +183,18 @@ export function DesktopChatStage({
   const setupKind = onboardingSetupKind(activePendingAction);
   // Without a matching file ID the action belongs to the conversation, never
   // to an arbitrary nearby file. Keep outstanding actions visible after reload.
+  // When an unlinked pending outgoing action is already rendered inline by
+  // ChatPendingActionCard, avoid duplicating it as a separate DeliveryStatus bar.
+  const inlineActionShown = Boolean(
+    ready && visibleApproval && !switching && !setupKind
+    && visibleApproval.type !== 'user_question'
+    && activePendingAction && onRespondApproval,
+  );
+  const inlineOutgoingActionId = inlineActionShown && activePendingAction && isOutgoing(activePendingAction)
+    ? activePendingAction.action_id
+    : undefined;
   const unlinked = deliveries.rows.filter(row => row.actionId && !row.fileIds.some(id => files.has(id)));
-  const pending = unlinked.filter(row => row.status === 'pending');
+  const pending = unlinked.filter(row => row.status === 'pending' && row.actionId !== inlineOutgoingActionId);
   const recent = unlinked.find(row => row.status !== 'pending');
   const standalone = pending.length ? pending : recent && recent.actionId !== dismissed ? [recent] : [];
 
@@ -400,6 +413,13 @@ export function DesktopChatStage({
             <PermissionCard
               key={approvalIdentityKey(visibleApproval)}
               approval={visibleApproval}
+            />
+          ) : inlineActionShown && activePendingAction && onRespondApproval ? (
+            <ChatPendingActionCard
+              key={approvalIdentityKey(visibleApproval!)}
+              item={activePendingAction}
+              controller={controller}
+              onRespondApproval={onRespondApproval}
             />
           ) : ready && visibleApproval && !switching && (!approval || !isOutgoing(approval)) ? (
             <button type="button" onClick={() => approval ? onReview(approval.action_id) : onOpenPendingInbox?.()}

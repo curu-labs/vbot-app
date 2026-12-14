@@ -15,6 +15,7 @@ import type {
   UserLLMConfigInfo,
 } from '../botClient.ts';
 import { AdminConsoleSection } from './AdminConsoleSection.tsx';
+import { FeishuPushPolicyControls } from './FeishuConciergeSection.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
 
@@ -489,6 +490,12 @@ export function PlatformSettingsModal({
                   </form>
                 )}
               </div>
+              <FeishuPushPolicyControls
+                standalone
+                controller={controller}
+                onStatus={(m) => setMsg(m)}
+                onError={(e) => setErr(e)}
+              />
               <p className="text-muted-foreground">
                 {zh ? '在「应用连接」中管理其他应用账号，在同事详情的「同事授权」中设置访问权限。'
                   : 'Manage other accounts in App connections. To grant access, open App permissions in a teammate’s profile.'}
