@@ -191,7 +191,7 @@ export interface RemoteMcpToolItem {
   exposed_name: string;
   description: string;
   read_only: boolean;
-  effective_mode: string;
+  effective_mode?: string;
 }
 
 /** A desktop takeover lease; takeover.acquire returns C2 TakeoverLeaseView. */
@@ -428,6 +428,157 @@ export interface AdminOverviewInfo {
   public_skills: BotSkillItem[];
   market: MarketTemplateItem[];
   hub_status?: HubSyncStatusInfo;
+}
+
+export interface AdminRuntimeInfo {
+  started_at_ms: number;
+  uptime_sec: number;
+  db_driver: string;
+  redis_enabled: boolean;
+  sandbox_driver: string;
+  sandbox_idle_ttl_sec: number;
+  max_sandboxes_per_user: number;
+  provider_kind: string;
+  llm_base_url: string;
+  default_model: string;
+  compact_model: string;
+  memory_model: string;
+  catalog_models: string[];
+  oidc_enabled: boolean;
+  oidc_provider_name: string;
+  dev_sso: boolean;
+  single_org_id: string;
+  websearch_enabled: boolean;
+  allow_private_mcp: boolean;
+  web_hosted: boolean;
+  hub_dir: string;
+  hub_status?: HubSyncStatusInfo;
+}
+
+export interface AdminQuotasInfo {
+  max_tpm_per_org: number;
+  max_tpm_per_user: number;
+  max_turns_per_user: number;
+  allow_private_mcp: boolean;
+  updated_by: string;
+  updated_at_ms: number;
+}
+
+export interface AdminSystemStatusInfo {
+  runtime: AdminRuntimeInfo;
+  quotas: AdminQuotasInfo;
+  metrics: {
+    total_users: number;
+    disabled_users: number;
+    admin_users: number;
+    total_bots: number;
+    total_sessions: number;
+    active_sessions: number;
+    online_runners: number;
+    online_cloud_vms: number;
+    online_desktops: number;
+    pending_actions: number;
+    running_tasks: number;
+    enabled_schedules: number;
+    today_tokens: number;
+    tokens_7d: number;
+    today_turns: number;
+  };
+  top_users: Array<{
+    user_id: string;
+    today_tokens: number;
+    tokens_7d: number;
+    turns_7d: number;
+    bot_count: number;
+  }>;
+}
+
+export interface AdminMachineItem {
+  sandbox_id: string;
+  org_id: string;
+  owner_user_id: string;
+  driver: string;
+  status: string;
+  persistent: boolean;
+  workspace_dir: string;
+  created_at_ms: number;
+  last_active_ms: number;
+  expires_at_ms: number;
+  online: boolean;
+}
+
+export interface AdminRunnerItem {
+  runner_id: string;
+  org_id: string;
+  owner_user_id: string;
+  mode: string;
+  hostname?: string;
+  os?: string;
+  arch?: string;
+  workspace_root?: string;
+  sandboxed?: boolean;
+  runner_version?: string;
+  last_seen_ms: number;
+}
+
+export interface AdminMachinesListInfo {
+  driver: string;
+  machines: AdminMachineItem[];
+  runners: AdminRunnerItem[];
+}
+
+export interface AdminSettingsInfo {
+  quotas: AdminQuotasInfo;
+  runtime: AdminRuntimeInfo;
+}
+
+export interface AdminOperationsInfo {
+  schedules: Array<{
+    schedule_id: string;
+    bot_id: string;
+    bot_name: string;
+    user_id: string;
+    name: string;
+    cron_expr?: string;
+    interval_minutes?: number;
+    once_at_ms?: number;
+    enabled: boolean;
+    next_run_ms: number;
+    last_run_ms: number;
+    last_status: string;
+  }>;
+  tasks: Array<{
+    handle: string;
+    session_id: string;
+    bot_name: string;
+    user_id: string;
+    kind: string;
+    title: string;
+    status: string;
+    started_at_ms: number;
+    ended_at_ms: number;
+  }>;
+  pending_actions: Array<{
+    action_id: string;
+    session_id: string;
+    bot_name: string;
+    user_id: string;
+    kind: string;
+    tool_name: string;
+    reason: string;
+    created_at_ms: number;
+  }>;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  org_id: string;
+  actor_user_id: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  detail: Record<string, unknown>;
+  created_at_ms: number;
 }
 
 export function resolveActiveCloudController(): CloudBotBridgeController {

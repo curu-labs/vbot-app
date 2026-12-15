@@ -24,7 +24,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/pop
 import { DeliverableActions, DeliverableIcon } from './DeliverableFile';
 import { AppMark } from './AppMark';
 import { ConfirmAction } from './ConfirmAction';
-import { grantConfirmation, grantPayload } from './appPermissions.ts';
+import { connectionIssue, effectiveToolMode, grantConfirmation, grantPayload, withToolMode, type ToolMode } from './appPermissions.ts';
 import type { RoutineSeed } from './routines.ts';
 import { BotAvatar, BotAvatarPicker } from './BotAvatar.tsx';
 import { botRoleLabel, seaAvatar } from './botIdentity.ts';
@@ -106,8 +106,6 @@ function DetailSection({ id, label, active, onSelect, children }: {
 const CONTROL =
   'w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30';
 
-type ToolMode = 'allow' | 'ask' | 'deny';
-
 /**
  * 三种权限各有固定颜色，对齐 bot-lite：绿 = 放行、琥珀 = 要问你、红 = 禁止。
  * bar 是行左侧的状态条，on 是选中态的按钮底色，text 用于状态文字。
@@ -117,11 +115,6 @@ const TOOL_MODES: Array<{ mode: ToolMode; label: string; bar: string; on: string
   { mode: 'ask', label: '每次询问', bar: 'bg-warning', on: 'bg-warning text-warning-foreground', text: 'text-warning' },
   { mode: 'deny', label: '禁止', bar: 'bg-destructive', on: 'bg-destructive text-destructive-foreground', text: 'text-destructive' },
 ];
-
-/** 与后端 EffectiveMcpToolMode 一致：没有覆盖项时，只读工具免审，写操作逐次询问。 */
-function defaultToolMode(readOnly: boolean): ToolMode {
-  return readOnly ? 'allow' : 'ask';
-}
 
 export function BotDetailDrawer({
   open,
@@ -188,7 +181,8 @@ export function BotDetailDrawer({
   // M3: App Connections & Per-Bot Grants state
   const [grants, setGrants] = useState<BotGrantViewItem[]>([]);
   const [grantStatus, setGrantStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
-  const [toolsByConn, setToolsByConn] = useState<Record<string, RemoteMcpToolItem[]>>({});
+  const [permTools, setPermTools] = useState<RemoteMcpToolItem[]>();
+  const toolRequest = useRef(0);
   const [toolPermsFor, setToolPermsFor] = useState<string | null>(null);
   // 工具权限弹窗里已展开描述的工具名；换应用或关闭弹窗时清空
   const [openToolDescs, setOpenToolDescs] = useState<ReadonlySet<string>>(new Set());
@@ -223,6 +217,9 @@ export function BotDetailDrawer({
     setGrantChange(null);
     setToolPermsFor(null);
     grantRequest.current++;
+    toolRequest.current++;
+    setGrantBusy(false);
+    setPermTools(undefined);
     setGrants([]);
     setGrantStatus('loading');
     setReminders([]);
@@ -526,27 +523,32 @@ export function BotDetailDrawer({
     }
   };
 
-  const handleLoadMcpTools = async (connId: string) => {
+  const openToolPerms = async (connId: string) => {
+    const request = ++toolRequest.current;
+    setToolPermsFor(connId);
+    setOpenToolDescs(new Set());
+    setPermTools(undefined);
+    setGrantBusy(true);
     setErrMsg(null);
+    let tools: RemoteMcpToolItem[] | undefined;
     try {
       const res = await controller.callCloudRpc<{ tools: RemoteMcpToolItem[] }>(
         'ecosystem.connections.tools',
         { connection_id: connId, refresh: true },
       );
-      setToolsByConn((prev) => ({
-        ...prev,
-        [connId]: Array.isArray(res?.tools) ? res.tools : [],
-      }));
+      if (!Array.isArray(res?.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
+      tools = res.tools;
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      if (toolRequest.current === request) setErrMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      // Discovery may invalidate a previous allow or change connection status.
+      // Do not present the new tools with the old grant, even on refresh failure.
+      if (toolRequest.current === request) await loadGrants();
+      if (toolRequest.current === request) {
+        setPermTools(tools);
+        setGrantBusy(false);
+      }
     }
-  };
-
-  // 工具权限弹窗：连接 id → 打开；工具清单每次打开时刷新
-  const openToolPerms = (connId: string) => {
-    setToolPermsFor(connId);
-    setOpenToolDescs(new Set());
-    void handleLoadMcpTools(connId);
   };
 
   const toggleToolDesc = (name: string) =>
@@ -555,15 +557,6 @@ export function BotDetailDrawer({
       if (!next.delete(name)) next.add(name);
       return next;
     });
-
-  /** 把某个工具的权限写回授权；mode 为 null 表示恢复默认（删除覆盖项）。 */
-  const handleSetToolPerm = async (g: BotGrantViewItem, tool: string, mode: ToolMode | null) => {
-    setErrMsg(null);
-    const perms = { ...(g.tool_perms ?? {}) };
-    if (mode === null) delete perms[tool];
-    else perms[tool] = mode;
-    await saveGrant(g, g.enabled, perms);
-  };
 
   return (
     <>
@@ -1180,7 +1173,7 @@ export function BotDetailDrawer({
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-base font-medium text-foreground">{c.name}</div>
                                 {!ok && (
-                                  <div className="truncate text-xs text-destructive">{zh ? '连接已失效，请在「应用连接」里重新连接' : 'Expired. Reconnect in App connections.'}</div>
+                                  <div className="truncate text-xs text-destructive">{connectionIssue(c, zh)}</div>
                                 )}
                               </div>
                               {canSetTools && (
@@ -1188,9 +1181,9 @@ export function BotDetailDrawer({
                                   type="button"
                                   variant="ghost"
                                   size="xs"
-                                  disabled={!g.enabled}
+                                  disabled={!g.enabled || grantBusy || grantStatus !== 'ready' || c.status === 'expired'}
                                   title={g.enabled ? undefined : (zh ? '先授权这个应用' : 'Grant access first')}
-                                  onClick={() => openToolPerms(c.connection_id)}
+                                  onClick={() => void openToolPerms(c.connection_id)}
                                 >
                                   <SlidersHorizontal data-icon="inline-start" />
                                   {zh ? '工具权限' : 'Tool permissions'}
@@ -1491,9 +1484,8 @@ export function BotDetailDrawer({
     {(() => {
       // 始终取最新的授权：每次改权限后 loadGrants 会刷新 grants，弹窗不保留副本
       const permGrant = toolPermsFor ? grants.find((g) => g.connection.connection_id === toolPermsFor) : undefined;
-      const permTools = toolPermsFor ? toolsByConn[toolPermsFor] : undefined;
       return (
-        <Dialog open={!!permGrant} onOpenChange={(o) => { if (!o) setToolPermsFor(null); }}>
+        <Dialog open={!!permGrant?.enabled} onOpenChange={(o) => { if (!o) setToolPermsFor(null); }}>
           {/* flex 列 + 固定最大高度：标题固定，只有列表滚动；工具很多时也不会撑出弹窗 */}
           <DialogContent
             data-slot="tool-perm-dialog"
@@ -1516,7 +1508,7 @@ export function BotDetailDrawer({
               <div data-slot="tool-perm-summary" className="flex shrink-0 items-center gap-4 text-sm">
                 {TOOL_MODES.map(({ mode, label, bar, text }) => {
                   const n = permTools.filter(
-                    (t) => ((permGrant?.tool_perms?.[t.name] as ToolMode | undefined) ?? defaultToolMode(t.read_only)) === mode,
+                    (t) => effectiveToolMode(t, permGrant) === mode,
                   ).length;
                   return (
                     <span key={mode} className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -1533,16 +1525,15 @@ export function BotDetailDrawer({
               className="-mx-1 min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain px-1"
             >
               {!permTools ? (
-                <p className="m-0 py-8 text-center text-sm text-muted-foreground">正在读取工具清单…</p>
+                grantBusy ? <p className="m-0 py-8 text-center text-sm text-muted-foreground">{zh ? '正在读取工具清单…' : 'Loading tools…'}</p>
+                  : <Button variant="outline" size="sm" onClick={() => toolPermsFor && void openToolPerms(toolPermsFor)}>{zh ? '重试' : 'Retry'}</Button>
               ) : permTools.length === 0 ? (
                 <p className="m-0 rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
                   这个应用没有提供可调用的工具。
                 </p>
               ) : (
                 permTools.map((t) => {
-                  const fallback = defaultToolMode(t.read_only);
-                  const explicit = permGrant?.tool_perms?.[t.name] as ToolMode | undefined;
-                  const current = explicit ?? fallback;
+                  const current = effectiveToolMode(t, permGrant);
                   const currentMeta = TOOL_MODES.find((m) => m.mode === current)!;
                   const descOpen = openToolDescs.has(t.name);
                   const descId = `tool-desc-${toolPermsFor}-${t.name}`;
@@ -1570,10 +1561,9 @@ export function BotDetailDrawer({
                             className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', descOpen && 'rotate-90')}
                           />
                           <span className="min-w-0 truncate font-mono text-sm font-medium text-foreground">{t.name}</span>
-                          {/* 只读是常态，不标；只有会修改数据的才提示，列表更安静 */}
-                          {!t.read_only && (
-                            <span className="shrink-0 rounded bg-warning/10 px-1.5 text-xs text-warning">会修改数据</span>
-                          )}
+                          <span className={cn('shrink-0 rounded px-1.5 text-xs', t.read_only ? 'text-muted-foreground' : 'bg-warning/10 text-warning')}>
+                            {t.read_only ? (zh ? '标注只读' : 'Marked read-only') : (zh ? '可能修改数据' : 'May write data')}
+                          </span>
                         </button>
                         <div role="radiogroup" aria-label={`${t.name} 的权限`} className="flex shrink-0 rounded-lg bg-muted p-0.5">
                           {TOOL_MODES.map(({ mode, label, on }) => (
@@ -1584,8 +1574,7 @@ export function BotDetailDrawer({
                               role="radio"
                               aria-checked={current === mode}
                               data-mode={mode}
-                              // 选回默认值就删除覆盖项，之后默认策略变化时仍然跟随
-                              onClick={() => permGrant && void handleSetToolPerm(permGrant, t.name, mode === fallback ? null : mode)}
+                              onClick={() => permGrant && void saveGrant(permGrant, permGrant.enabled, withToolMode(permGrant, t.name, mode))}
                               className={cn(
                                 'cursor-pointer rounded-md border-0 px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring',
                                 current === mode ? on : 'bg-transparent text-muted-foreground hover:text-foreground',

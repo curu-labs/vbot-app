@@ -62,6 +62,167 @@ export function isPrResolveThread(item: ActionName | null | undefined): boolean 
   return operation(item) === 'pr_resolve_thread';
 }
 
+// These approvals bind an exact request or version. Use the platform tool name,
+// not preview.tool_name, which may be a similarly named third-party operation.
+export function fixedApprovalKind(item: ActionName) {
+  if (item.kind !== 'approval') return;
+  switch (item.tool_name) {
+    case 'component_create':
+    case 'component_delete':
+    case 'mcp_search':
+    case 'mcp_deploy':
+    case 'mcp_disable':
+      return item.tool_name;
+    default:
+      if (item.tool_name?.startsWith('managed__')) return 'managed_call';
+  }
+}
+
+const str = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+
+export interface FixedApproval {
+  fields: [string, string][];
+  title: string;
+  reason: string;
+  impact: string;
+  approve: string;
+  destructive: boolean;
+}
+
+export function fixedApprovalReview(item: PendingActionView, zh: boolean): FixedApproval | undefined {
+  const kind = fixedApprovalKind(item);
+  if (!kind) return;
+  if (kind === 'component_create' || kind === 'component_delete') return componentReview(item, zh);
+  const args = item.arguments ?? {};
+  const reason = str(item.reason);
+  const name = str(item.preview?.title);
+  const description = str(item.preview?.description);
+  const fields: [string, string][] = [
+    [zh ? '操作对象' : 'Target', name || str(args.name) || item.tool_name],
+    [zh ? '请求详情' : 'Details', description],
+  ];
+  const details = { fields, reason, destructive: kind === 'mcp_disable' };
+  if (kind === 'mcp_search') {
+    const mcpURL = str(args.mcp_url);
+    if (mcpURL) {
+      if (!description.includes(mcpURL)) fields.push(['MCP URL', mcpURL]);
+      return {
+        ...details,
+        title: zh ? '查看远程 MCP 工具列表' : 'List remote MCP tools',
+        impact: zh ? '匿名连接指定服务，完成初始化并请求工具列表（tools/list）。不会调用工具或部署服务。'
+          : 'Initialize an anonymous connection and request the tool list (tools/list). No tools will run and no service will be deployed.',
+        approve: zh ? '仅查看工具列表' : 'List tools once',
+      };
+    }
+    const url = str(args.openapi_url);
+    const query = str(args.query);
+    if (url && !description.includes(url)) fields.push(['OpenAPI URL', url]);
+    if (query && query !== description) fields.push([zh ? '检索词' : 'Query', query]);
+    return {
+      ...details,
+      title: url ? (zh ? '读取 OpenAPI 文档' : 'Fetch OpenAPI document') : (zh ? '检索 MCP 服务' : 'Search for MCP services'),
+      impact: url
+        ? (zh ? '仅本次向指定地址请求 OpenAPI 文档，不会部署服务。'
+          : 'Fetch the OpenAPI document from this address once. No service will be deployed.')
+        : (zh ? '仅本次将检索词发送给外部搜索服务，不会部署服务。'
+          : 'Send this query to an external search service once. No service will be deployed.'),
+      approve: url ? (zh ? '仅允许本次读取' : 'Allow one fetch') : (zh ? '仅允许本次检索' : 'Allow one search'),
+    };
+  }
+  if (kind === 'managed_call') {
+    // The managed tool name identifies a version, not its transport or side effects.
+    if (name.startsWith('调用远程 MCP')) return {
+      ...details,
+      title: zh ? '调用远程 MCP 工具' : 'Run remote MCP tool',
+      impact: zh ? '通过 tools/call 将所列参数匿名发送给远程服务。调用可能修改数据或触发其他操作。后续调用仍需逐次确认。'
+        : 'Send the listed arguments anonymously to the remote service via tools/call. This may change data or trigger other actions. Each future call requires approval.',
+      approve: zh ? '仅允许本次调用' : 'Allow one call',
+    };
+    const get = name.startsWith('公开 HTTPS GET');
+    return {
+      ...details,
+      title: zh ? '调用 MCP 服务' : 'Call MCP service',
+      impact: get
+        ? (zh ? '通过 HTTPS 发送一次 HTTP GET 请求，接收方会看到路径和查询参数。远程服务仍可能触发其他操作。后续调用需逐次确认。'
+          : 'Send one HTTP GET request over HTTPS. The recipient sees the path and query parameters and may take other actions. Each future call requires approval.')
+        : (zh ? '本次请求可能修改外部数据或触发其他操作。后续调用仍需逐次确认。'
+          : 'This request may change external data or trigger other actions. Each future call requires approval.'),
+      approve: zh ? '仅允许本次请求' : 'Allow one request',
+    };
+  }
+  const target = str(args.name);
+  if (target && target !== name && name) fields.push([zh ? '名称' : 'Name', target]);
+  const version = str(args.version);
+  if (version && !description.includes(version)) fields.push([zh ? '版本' : 'Version', version]);
+  if (kind === 'mcp_disable') return {
+    ...details,
+    title: zh ? '停用 MCP 服务' : 'Disable MCP service',
+    impact: zh ? '停用后，这位同事无法再通过此版本发起请求。'
+      : 'This teammate will no longer be able to make requests using this version.',
+    approve: zh ? '确认停用' : 'Disable version',
+  };
+  const keep = args.keep === true;
+  fields.push([zh ? '部署期限' : 'Duration', keep
+    ? (zh ? '长期保留，供后续委托复用。' : 'Keep this version available for future requests.')
+    : (zh ? '仅限本次委托。收到下一条用户消息或满 1 小时即失效，以先到者为准。'
+      : 'For this task only. Expires after 1 hour or when you send your next message, whichever comes first.')]);
+  return {
+    ...details,
+    title: keep ? (zh ? '长期部署 MCP 版本' : 'Deploy persistent MCP version')
+      : (zh ? '临时部署 MCP 版本' : 'Deploy temporary MCP version'),
+    impact: zh ? '启用这个已通过测试的版本。部署旧版本会回滚当前版本。外发请求仍需逐次确认。'
+      : 'Activate this tested version. Deploying an older version rolls back the current one. Each outbound request still requires approval.',
+    approve: keep ? (zh ? '确认长期部署' : 'Deploy and keep') : (zh ? '确认临时部署' : 'Deploy temporarily'),
+  };
+}
+
+function componentReview(item: PendingActionView, zh: boolean): FixedApproval {
+  const args = item.arguments ?? {};
+  const definition = isRecord(args.definition) ? args.definition : {};
+  const details: Pick<FixedApproval, 'fields' | 'reason' | 'destructive'> = {
+    fields: [
+      [zh ? '组件' : 'Component', str(item.preview?.title) || str(definition.name) || str(args.name)],
+      [zh ? '用途' : 'Purpose', str(item.preview?.description) || str(definition.description)],
+    ],
+    reason: str(item.reason),
+    destructive: item.tool_name === 'component_delete',
+  };
+  if (details.destructive) return {
+    ...details,
+    title: zh ? '删除组件' : 'Delete component',
+    impact: zh ? '删除后这位同事将无法再调用该组件。已有会话记录会保留。'
+      : 'This teammate will lose access to the component. Existing chat history will remain.',
+    approve: zh ? '确认删除' : 'Delete component',
+  };
+  if (isRecord(args.source)) {
+    const { repo, max_pages } = args.source;
+    const target = str(repo) && typeof max_pages === 'number'
+      ? (zh ? ` GitHub 仓库 ${str(repo)} 的未关闭 Issue，最多 ${max_pages} 页`
+        : `up to ${max_pages} pages of open issues from GitHub repository ${str(repo)}`)
+      : (zh ? '指定数据' : 'the requested data');
+    return {
+      ...details,
+      title: zh ? '读取数据并统计' : 'Read and analyze data',
+      impact: zh ? `仅本次读取${target}。计算后不保存组件，也不授予后续访问权。`
+        : `Read ${target} once for analysis. The component is temporary and access applies only to this request.`,
+      approve: zh ? '仅允许本次读取' : 'Allow one read',
+    };
+  }
+  if (args.keep === true) return {
+    ...details,
+    title: zh ? '保存组件' : 'Save component',
+    impact: zh ? '保存组件定义和测试样本，供这位同事以后复用。此次确认不授予数据访问权。'
+      : 'Save the definition and test sample for this teammate to reuse. This grants no data access.',
+    approve: zh ? '确认保存' : 'Save component',
+  };
+  return {
+    ...details,
+    title: zh ? '临时创建组件' : 'Create temporary component',
+    impact: zh ? '组件仅在本轮使用，不会保存。' : 'Use this component for the current turn only, without saving it.',
+    approve: zh ? '仅批准这次' : 'Approve once',
+  };
+}
+
 /** MCP servers may wrap request fields under data/params, e.g. im_v1_message_create. */
 function fields(item: PendingActionView): Field[] {
   const result: Field[] = [];
@@ -147,6 +308,7 @@ export function reviewFields(item: PendingActionView) {
 }
 
 export function patchReview(item: PendingActionView, text: string, zh: boolean): Args {
+  if (fixedApprovalKind(item)) throw new Error(zh ? '本次审批不支持修改参数。' : 'These approval arguments cannot be edited.');
   const { body } = reviewFields(item);
   if (body) {
     if (!text.trim()) throw new Error(zh ? '请填写修改后的内容。' : 'Enter the revised content.');

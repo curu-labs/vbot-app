@@ -10,7 +10,7 @@ import { ApprovalReview, type ApprovalDraft, type ApprovalSubmit } from './Appro
 import { ScheduleActionCard, SkillActionCard } from './ChatActionCards.tsx';
 import { InboxQuestions, type AnswerDrafts } from './InboxQuestions.tsx';
 import { pendingActionError } from '../chat/pendingActions.ts';
-import { isComment, isOutgoing, isPrResolveThread, scheduleActionKind, skillActionKind } from '../chat/actionReview.ts';
+import { fixedApprovalReview, isComment, isOutgoing, isPrResolveThread, scheduleActionKind, skillActionKind } from '../chat/actionReview.ts';
 import { onboardingSetupKind } from '../chat/c2Chat.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary, PendingInboxItem } from '../botClient.ts';
@@ -133,7 +133,8 @@ export function PendingInboxModal({
             const setupKind = onboardingSetupKind(item);
             const schedKind = scheduleActionKind(item);
             const skKind = skillActionKind(item);
-            const reason = item.reason || preview?.description;
+            const fixed = fixedApprovalReview(item, zh);
+            const reason = fixed ? undefined : item.reason || preview?.description;
             const setupHeading = setupKind === 'feishu_connect'
               ? (zh ? '连接飞书应用' : 'Connect Feishu')
               : setupKind === 'feishu_pair'
@@ -143,7 +144,8 @@ export function PendingInboxModal({
                   : setupKind === 'app_grant'
                     ? (zh ? '授权使用应用' : 'Grant app access')
                     : '';
-            const heading = isOutgoing(item) ? (zh ? '发送消息' : 'Send message')
+            const heading = fixed ? fixed.title
+              : isOutgoing(item) ? (zh ? '发送消息' : 'Send message')
               : isComment(item) ? (zh ? '提交评审意见' : 'Post review')
               : isPrResolveThread(item) ? (zh ? '标记评审已解决' : 'Resolve review thread')
               : schedKind === 'create' ? (zh ? '新建定时任务' : 'New scheduled task')
@@ -188,7 +190,7 @@ export function PendingInboxModal({
               >
                 <header className="flex min-w-0 items-center gap-2">
                   <BotAvatar bot={employee ?? { avatar: item.bot_avatar }} size={27} />
-                  <span className="min-w-0 flex-1 truncate text-base font-medium">
+                  <span className={cn('min-w-0 flex-1 text-base font-medium', fixed ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate')}>
                     {employee?.name || item.bot_name || (zh ? '同事' : 'Teammate')} · {heading}
                   </span>
                   {item.created_at_ms > 0 && (

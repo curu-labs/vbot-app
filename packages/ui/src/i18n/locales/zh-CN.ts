@@ -580,6 +580,7 @@ export default {
     ToolFailed: "工具执行失败",
     RateLimited: "请求过多",
     RateLimitedDesc: "已达到 API 速率限制，请稍后再试。",
+    NetworkBlocked: "网络安全策略已拦截请求",
     ContextTooLarge: "上下文过大",
     ContextTooLargeDesc: "对话历史或文件内容超出模型处理限制。",
     InvalidRequest: "无效请求",

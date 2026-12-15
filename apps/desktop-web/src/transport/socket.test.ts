@@ -1,6 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildClientWsUrl, clientWsProtocols, RpcError } from './socket.ts';
+import { buildClientWsUrl, clientWsProtocols, cloudRpcTimeoutMs, RpcError } from './socket.ts';
+
+test('only RPCs that can start a machine wait for a cold start', () => {
+  for (const method of ['machine.wake', 'bot.create', 'bot.spec.import', 'bot.share.import', 'market.templates.import', 'grok.import']) {
+    assert.equal(cloudRpcTimeoutMs(method, {}), 240_000);
+  }
+  assert.equal(cloudRpcTimeoutMs('admin.machines.control', { action: 'start' }), 240_000);
+  assert.equal(cloudRpcTimeoutMs('admin.machines.control', { action: 'stop' }), 20_000);
+  assert.equal(cloudRpcTimeoutMs('bot.list', { auto_bootstrap: true }), 240_000);
+  assert.equal(cloudRpcTimeoutMs('bot.list', {}), 20_000);
+  assert.equal(cloudRpcTimeoutMs('machine.status', {}), 20_000);
+});
 
 test('ws url carries no credentials', () => {
   assert.equal(buildClientWsUrl('http://127.0.0.1:8787/'), 'ws://127.0.0.1:8787/ws/client');

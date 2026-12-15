@@ -11,7 +11,7 @@ import { cn } from '@vbot/ui/lib/utils';
 import { useStore } from '@vbot/ui/store/useStore';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { getRustDesktopController } from '../rustDesktopBridge.ts';
-import { getCloudBotBridge } from '../cloudBotBridge.ts';
+import { getCloudBotBridge, loginUnavailable } from '../cloudBotBridge.ts';
 import { OPEN_CONNECTION_EVENT } from './DesktopBotStatusPill.tsx';
 
 type Tone = 'ok' | 'warn' | 'bad';
@@ -49,6 +49,8 @@ export default function DesktopBotStatusPillInner() {
   const connection = snap.connectionStatus;
   const configured = Boolean(snap.config.serverUrl);
   const cloudConnected = connection === 'connected';
+  const signInClosed = loginUnavailable(snap.auth);
+  const accountMode = snap.auth.localLoginEnabled === true && authMode === 'account';
   const working = connection === 'connecting' || connection === 'reconnecting';
   const cloudLabel = !configured
     ? (zh ? '待配置' : 'Not configured')
@@ -62,7 +64,7 @@ export default function DesktopBotStatusPillInner() {
   const tone: Tone = cloudConnected ? 'ok' : working ? 'warn' : 'bad';
   const StatusIcon = working ? LoaderCircle : cloudConnected ? CloudCheck : CloudOff;
   const panelLabel = zh ? '云端连接' : 'Cloud connection';
-  const error = actionError || (configured && !cloudConnected ? snap.lastError : null);
+  const error = actionError || (configured && !cloudConnected && !signInClosed ? snap.lastError : null);
 
   const resetDrafts = useCallback(() => {
     const config = cloud.getSnapshot().config;
@@ -142,8 +144,9 @@ export default function DesktopBotStatusPillInner() {
     }
     setUrlInvalid(false);
     // 账号密码留空时只保存地址（沿用已有令牌），与「访问令牌可选」一致。
-    if (authMode === 'token' || (!username.trim() && !password)) {
-      void applyConnection(serverUrl, draftToken.trim());
+    if (!accountMode || (!username.trim() && !password)) {
+      const token = signInClosed && serverUrl !== snap.config.serverUrl ? '' : draftToken.trim();
+      void applyConnection(serverUrl, token);
       return;
     }
     if (!username.trim() || !password) {
@@ -201,7 +204,9 @@ export default function DesktopBotStatusPillInner() {
             {cloudConnected
               ? (zh ? '关闭 App 后，已接收的云端工作会继续。需要使用本机文件时，同事会等待设备上线。'
                 : 'Cloud work continues when you close the app. Access to local files waits for this device to come online.')
-              : (zh ? '连接云端后可以查看最新进展和待办。' : 'Connect to see the latest progress and pending actions.')}
+              : signInClosed
+                ? (zh ? '本环境暂未开放登录。' : 'Sign-in is currently unavailable in this environment.')
+                : (zh ? '连接云端后可以查看最新进展和待办。' : 'Connect to see the latest progress and pending actions.')}
           </PopoverDescription>
         </PopoverHeader>
         {error && (
@@ -211,14 +216,14 @@ export default function DesktopBotStatusPillInner() {
             <AlertDescription className="min-w-0 [overflow-wrap:anywhere]">{error}</AlertDescription>
           </Alert>
         )}
-        {configured && !cloudConnected && (
+        {configured && !cloudConnected && !signInClosed && (
           <Button variant="outline" size="sm" disabled={busy || working} onClick={() => {
             setActionError(null);
-            if (!controller && snap.auth.ssoEnabled && !snap.config.authToken) cloud.loginWithSso();
+            if (!controller && (snap.auth.ssoEnabled || snap.auth.devLoginEnabled) && !snap.config.authToken) cloud.loginWithSso();
             else cloud.connect();
           }}>
             <RefreshCw data-icon="inline-start" />
-            {!controller && snap.auth.ssoEnabled && !snap.config.authToken
+            {!controller && (snap.auth.ssoEnabled || snap.auth.devLoginEnabled) && !snap.config.authToken
               ? (zh ? '登录并连接' : 'Sign in') : (zh ? '立即重连' : 'Reconnect')}
           </Button>
         )}
@@ -235,11 +240,13 @@ export default function DesktopBotStatusPillInner() {
                   <FieldLabel htmlFor={`${id}-url`}>{zh ? '云端服务地址' : 'Cloud server address'}</FieldLabel>
                   <Input id={`${id}-url`} value={draftUrl} onChange={(event) => { setDraftUrl(event.target.value); setUrlInvalid(false); setSaved(false); }} disabled={busy} aria-invalid={urlInvalid} placeholder="https://agent.example.com" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
                 </Field>
-                <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5">
-                  {tab('account', zh ? '账号密码登录' : 'Account')}
-                  {tab('token', zh ? '令牌连接' : 'Token')}
-                </div>
-                {authMode === 'account' ? (
+                {snap.auth.localLoginEnabled && (
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5">
+                    {tab('account', zh ? '账号密码登录' : 'Account')}
+                    {tab('token', zh ? '令牌连接' : 'Token')}
+                  </div>
+                )}
+                {accountMode ? (
                   <>
                     <Field data-disabled={busy || undefined}>
                       <FieldLabel htmlFor={`${id}-user`}>{zh ? '用户名' : 'Username'}</FieldLabel>
@@ -250,12 +257,12 @@ export default function DesktopBotStatusPillInner() {
                       <Input id={`${id}-pwd`} type="password" value={password} onChange={(event) => { setPassword(event.target.value); setSaved(false); }} disabled={busy} autoComplete="current-password" />
                     </Field>
                   </>
-                ) : (
+                ) : !signInClosed && snap.auth.localLoginEnabled !== null ? (
                   <Field data-disabled={busy || undefined}>
                     <FieldLabel htmlFor={`${id}-token`}>{zh ? '访问令牌（可选）' : 'Access token (optional)'}</FieldLabel>
                     <Input id={`${id}-token`} type="password" value={draftToken} onChange={(event) => { setDraftToken(event.target.value); setSaved(false); }} disabled={busy} autoComplete="off" />
                   </Field>
-                )}
+                ) : null}
               </FieldGroup>
               <div className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-xs text-muted-foreground" title={snap.auth.displayName || snap.auth.userId || undefined}>
@@ -273,7 +280,7 @@ export default function DesktopBotStatusPillInner() {
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>{zh ? '关闭' : 'Close'}</Button>
                 <Button type="submit" size="sm" disabled={busy}>
-                  {busy ? (zh ? '连接中…' : 'Connecting…') : authMode === 'account' && (username.trim() || password) ? (zh ? '登录并连接' : 'Sign in') : (zh ? '应用设置' : 'Apply')}
+                  {busy ? (zh ? '连接中…' : 'Connecting…') : accountMode && (username.trim() || password) ? (zh ? '登录并连接' : 'Sign in') : (zh ? '应用设置' : 'Apply')}
                 </Button>
               </div>
             </form>
