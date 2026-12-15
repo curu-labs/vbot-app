@@ -9,7 +9,7 @@
   "app": {
     "windows": [],
     "security": {
-      "capabilities": []
+      "capabilities": ["main-window"]
     }
   },
   "bundle": {

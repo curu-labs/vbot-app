@@ -50,6 +50,7 @@ export function DesktopStageHeader({
 
   return (
     <header
+      data-tauri-drag-region
       data-slot="desktop-stage-header"
       data-testid="desktop-stage-header"
       className="grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 border-b border-border px-5 @max-[670px]/desktop-stage:px-3 @max-[500px]/desktop-stage:gap-px @max-[500px]/desktop-stage:px-2"
