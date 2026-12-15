@@ -534,12 +534,15 @@ export function activityText(activity: Pick<ActivityPayload, 'phase' | 'step'> |
   }
 }
 
-/**
- * Error banner text of a failed turn. `retry_after_ms` is the server's backoff
- * before it resumes the turn by itself.
- */
-export function turnFailedText(p: Pick<TurnFailedPayload, 'error' | 'retry_after_ms'>): string {
+/** Backoff is shared by several failures. Only an explicit code identifies a rate limit. */
+export function turnFailedCode(code: TurnFailedPayload['code']) {
+  return code === 'RATE_LIMITED' || code === 'NETWORK_BLOCKED' ? code : 'MODEL_ERROR';
+}
+
+/** The server schedules retries. Never promise a retry for a terminal failure. */
+export function turnFailedText(p: Pick<TurnFailedPayload, 'code' | 'error' | 'retry_after_ms'>): string {
   const base = p.error?.trim() || '这一步执行失败了';
+  if (p.code === 'NETWORK_BLOCKED' || p.code === 'retry_exhausted') return base;
   if (typeof p.retry_after_ms === 'number' && p.retry_after_ms > 0) {
     const seconds = Math.ceil(p.retry_after_ms / 1000);
     const wait = seconds < 60 ? `${seconds} 秒` : `${Math.round(seconds / 60)} 分钟`;

@@ -82,7 +82,7 @@ export function BotRosterSidebar({
     : connectedApps.length === 0
       ? (zh ? '连接外部账号，再选择要授权的同事' : 'Connect accounts, then grant access to teammates')
       : (zh
-        ? `已连接 ${connectedApps.length} 个应用${appsBroken ? '，有连接已失效' : ''}`
+        ? `已连接 ${connectedApps.length} 个应用${appsBroken ? '，有连接待检查' : ''}`
         : `Connections: ${connectedApps.length}${appsBroken ? ' · Some need attention' : ''}`);
   const navButton = cn(
     'relative flex h-9 w-full items-center gap-[11px] rounded-md text-[13.5px] hover:bg-foreground/6 disabled:opacity-50 [&>svg]:size-[17px] [&>svg]:stroke-[1.65] [&>svg]:text-muted-foreground',

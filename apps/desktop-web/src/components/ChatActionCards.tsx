@@ -21,6 +21,7 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { ApprovalDecision, PendingActionView } from '../transport/c2.ts';
 import {
+  fixedApprovalReview,
   isComment,
   isOutgoing,
   isPrResolveThread,
@@ -33,6 +34,7 @@ import {
   skillActionKind,
 } from '../chat/actionReview.ts';
 import { canRememberAction, pendingActionError } from '../chat/pendingActions.ts';
+import { FixedApprovalDetails } from './ApprovalReview.tsx';
 import { DeliverableFile } from './DeliverableFile.tsx';
 import feishu from '../assets/apps/feishu.svg';
 
@@ -143,6 +145,7 @@ function CardShell({
   slot,
   icon,
   title,
+  wrapTitle,
   badge,
   tainted,
   embedded,
@@ -151,6 +154,7 @@ function CardShell({
   slot: string;
   icon: ReactNode;
   title: string;
+  wrapTitle?: boolean;
   badge?: string;
   tainted?: boolean;
   embedded?: boolean;
@@ -177,7 +181,7 @@ function CardShell({
     >
       <header className="flex min-h-10 items-center gap-2 border-b border-border/70 bg-muted/35 px-4 py-2">
         <span className="flex shrink-0 items-center">{icon}</span>
-        <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">{title}</span>
+        <span className={'min-w-0 text-[13px] font-semibold text-foreground ' + (wrapTitle ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate')}>{title}</span>
         {badge && (
           <span className="ml-auto max-w-[48%] shrink-0 truncate rounded-md bg-background/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border/70">
             {badge}
@@ -585,6 +589,7 @@ export function DraftActionCard({ item, controller, onRespondApproval, embedded 
  */
 export function InlinePermissionCard({ item, onRespondApproval, embedded }: BaseCardProps) {
   const zh = useI18n().language.startsWith('zh');
+  const fixed = fixedApprovalReview(item, zh);
   const args = item.arguments ?? {};
   const preview = item.preview;
   const isDevice = preview?.kind === 'device_call';
@@ -593,12 +598,13 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
   const isBash = toolOp === 'bash' || toolOp === 'local__bash' || toolOp === 'bash.exec';
   const isFileEdit = toolOp === 'write' || toolOp === 'edit' || toolOp === 'local__write' || toolOp === 'local__edit' || toolOp === 'fs.write' || toolOp === 'fs.edit';
 
-  const command = str(args.command);
-  const filePath = str(args.file_path) || str(args.path);
+  const command = fixed ? '' : str(args.command);
+  const filePath = fixed ? '' : str(args.file_path) || str(args.path);
   const intent = str(args.description) || (isMcp ? str(preview?.description) : '');
   const { body, metadata } = reviewFields(item);
 
-  const [editing, setEditing] = useState(false);
+  const [editOpen, setEditing] = useState(false);
+  const editing = !fixed && editOpen;
   const [editText, setEditText] = useState(() => body?.text ?? JSON.stringify(args, null, 2));
   const [showRaw, setShowRaw] = useState(false);
   const [showDenyNote, setShowDenyNote] = useState(false);
@@ -671,13 +677,14 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
     <CardShell
       slot="inline-permission-card"
       icon={icon}
-      title={title}
-      badge={badge || undefined}
+      title={fixed?.title ?? title}
+      wrapTitle={!!fixed}
+      badge={fixed ? undefined : badge || undefined}
       tainted={item.tainted}
       embedded={embedded}
     >
       <div className="space-y-2.5">
-        {intent ? (
+        {fixed ? <FixedApprovalDetails review={fixed} /> : intent ? (
           <div className="text-sm font-medium text-foreground wrap-anywhere">{intent}</div>
         ) : item.reason && !isBash && (
           <div className="text-sm text-foreground wrap-anywhere">{item.reason}</div>
@@ -713,7 +720,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
           </div>
         )}
 
-        {!editing && !command && !filePath && visibleMeta.length > 0 && (
+        {!fixed && !editing && !command && !filePath && visibleMeta.length > 0 && (
           <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-xl border border-border/70 bg-background px-3 py-2 text-xs">
             {visibleMeta.slice(0, 6).map(({ key, value, group }) => (
               <div key={`${group ?? ''}:${key}`} className="contents">
@@ -804,7 +811,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
             </Button>
           </div>
 
-          {!editing ? (
+          {!fixed && (!editing ? (
             <Button
               type="button"
               size="sm"
@@ -833,7 +840,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
             >
               {zh ? '取消编辑' : 'Cancel edit'}
             </Button>
-          )}
+          ))}
 
           {!editing && !isBash && (
             <Button
@@ -866,12 +873,14 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
           <Button
             type="button"
             size="sm"
+            variant={fixed?.destructive ? 'destructive' : 'default'}
             disabled={busy || (editing && !editText.trim())}
             onClick={approve}
           >
             <Check className="size-3.5" />
             {busy
               ? (zh ? '执行中…' : 'Running…')
+              : fixed ? fixed.approve
               : edited
                 ? (zh ? '修改并允许' : 'Allow edited')
                 : (zh ? '允许' : 'Allow')}

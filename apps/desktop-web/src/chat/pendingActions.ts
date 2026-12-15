@@ -1,11 +1,11 @@
 import type { ActionRespondResult, PendingActionView, QuestionSpec } from '../transport/c2.ts';
 import { RpcError } from '../transport/socket.ts';
-import { isOutgoing } from './actionReview.ts';
+import { fixedApprovalKind, isOutgoing } from './actionReview.ts';
 
 export type PendingCard = PendingActionView & { questions?: QuestionSpec[] };
 
 export function canRememberAction(item: PendingActionView): boolean {
-  return item.kind === 'approval' && !isOutgoing(item) && !item.tainted && item.preview?.can_remember !== false
+  return item.kind === 'approval' && !fixedApprovalKind(item) && !isOutgoing(item) && !item.tainted && item.preview?.can_remember !== false
     && (item.preview?.kind === 'device_call' || item.preview?.kind === 'mcp_call');
 }
 

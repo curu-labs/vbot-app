@@ -598,6 +598,7 @@ export default {
     ToolFailed: "Tool execution failed",
     RateLimited: "Too many requests",
     RateLimitedDesc: "API rate limit reached, please try again later",
+    NetworkBlocked: "Network policy blocked the request",
     ContextTooLarge: "Context too large",
     ContextTooLargeDesc:
       "Conversation history or file content exceeds model processing limits",

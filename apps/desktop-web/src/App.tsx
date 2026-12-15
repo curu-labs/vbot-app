@@ -11,6 +11,7 @@ import { useHostMessages } from '@vbot/ui/hooks/useHostMessages';
 import { UIHostProvider } from '@vbot/ui/context/UIHostContext';
 import { cn } from '@vbot/ui/lib/utils';
 import { useBotWorkspace, type BotSummary, type BotDeliverable, type AppConnectionItem } from './botClient.ts';
+import { loginUnavailable } from './cloudBotBridge.ts';
 import { BotCreatorModal } from './components/BotCreatorModal.tsx';
 import { BotDetailDrawer, type BotDetailTab } from './components/BotDetailDrawer.tsx';
 import { AppsModal } from './components/AppsModal.tsx';
@@ -22,13 +23,20 @@ import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
 import { PlatformSettingsModal, type PlatformSettingsTab } from './components/PlatformSettingsModal.tsx';
+import {
+  AdminConsolePage,
+  adminPathForSection,
+  adminSectionFromPath,
+  isAdminRoutePath,
+  type AdminPageSection,
+} from './components/AdminConsolePage.tsx';
 import { WorkBrief, useReturnWindow } from './components/WorkBrief';
 import { RoutinesModal, type RoutineSeed } from './components/RoutinesModal';
 import { DeliverableFile } from './components/DeliverableFile';
 import { isOutgoing } from './chat/actionReview';
 import { useDeliveryHistory } from './components/useDeliveryHistory';
 import { DeliverablesModal } from './components/DeliverablesModal';
-import { OPEN_CONNECTION_EVENT } from './components/DesktopBotStatusPill';
+import { DesktopBotStatusPill, OPEN_CONNECTION_EVENT } from './components/DesktopBotStatusPill';
 import { toggleDesktopTheme } from './desktopTheme';
 import { useDesktopSidebar } from './useDesktopSidebar';
 
@@ -67,6 +75,46 @@ function App() {
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [platformSettingsOpen, setPlatformSettingsOpen] = useState(false);
   const [platformSettingsTab, setPlatformSettingsTab] = useState<PlatformSettingsTab>('byok');
+  const [adminRoute, setAdminRoute] = useState<{ open: boolean; section: AdminPageSection }>(() => {
+    const path = typeof window !== 'undefined' ? window.location.pathname : '/';
+    return {
+      open: isAdminRoutePath(path),
+      section: adminSectionFromPath(path),
+    };
+  });
+  useEffect(() => {
+    const onPop = () => {
+      const path = window.location.pathname;
+      setAdminRoute({
+        open: isAdminRoutePath(path),
+        section: adminSectionFromPath(path),
+      });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const navigateAdmin = useCallback((section: AdminPageSection) => {
+    dismissCompact();
+    setAdminRoute({ open: true, section });
+    const nextPath = adminPathForSection(section);
+    if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+      try {
+        window.history.pushState({}, '', nextPath);
+      } catch {
+        // ignore restricted history environments
+      }
+    }
+  }, [dismissCompact]);
+  const exitAdmin = useCallback(() => {
+    setAdminRoute((prev) => ({ ...prev, open: false }));
+    if (typeof window !== 'undefined' && isAdminRoutePath(window.location.pathname)) {
+      try {
+        window.history.pushState({}, '', '/');
+      } catch {
+        // ignore restricted history environments
+      }
+    }
+  }, []);
   const [botDetailOpen, setBotDetailOpen] = useState(false);
   const [botDetailTab, setBotDetailTab] = useState<BotDetailTab>('settings');
   const [appsOpen, setAppsOpen] = useState(false);
@@ -137,7 +185,7 @@ function App() {
   const openConnection = () => {
     dismissCompact();
     if (isDesktopHost) window.dispatchEvent(new Event(OPEN_CONNECTION_EVENT));
-    else if (cloudSnap.auth.ssoEnabled) controller.loginWithSso();
+    else if (cloudSnap.auth.ssoEnabled || cloudSnap.auth.devLoginEnabled) controller.loginWithSso();
     else controller.connect();
   };
 
@@ -366,6 +414,44 @@ function App() {
         data-slot="desktop-app"
         className="flex h-full w-full flex-row overflow-hidden bg-background text-foreground [--vc-claude-content-max-width:900px] [--vc-content-gutter-x:clamp(12px,4cqw,28px)]"
       >
+        {!cloudConnected && loginUnavailable(cloudSnap.auth) ? (
+          <main className="m-auto flex flex-col items-center gap-2 p-6 text-center">
+            <h1 className="m-0 text-lg font-semibold">
+              {adminRoute.open ? (zh ? 'VBot 管理后台' : 'VBot Admin Console') : 'VBot'}
+            </h1>
+            <p role="status" className="m-0 text-sm text-muted-foreground">
+              {zh ? '本环境暂未开放登录。' : 'Sign-in is currently unavailable in this environment.'}
+            </p>
+            {isDesktopHost && <DesktopBotStatusPill />}
+          </main>
+        ) : adminRoute.open ? (
+          <>
+            {isDesktopHost && (
+              <div className="hidden" aria-hidden>
+                <DesktopBotStatusPill />
+              </div>
+            )}
+            <AdminConsolePage
+              controller={controller}
+              connected={cloudConnected}
+              isAdmin={isAdmin}
+              isDesktopHost={isDesktopHost}
+              localLoginEnabled={cloudSnap.auth.localLoginEnabled === true}
+              ssoAvailable={cloudSnap.auth.ssoEnabled || cloudSnap.auth.devLoginEnabled}
+              devLoginEnabled={cloudSnap.auth.devLoginEnabled}
+              providerName={cloudSnap.auth.providerName}
+              section={adminRoute.section}
+              onSelectSection={navigateAdmin}
+              onExitAdmin={exitAdmin}
+              onOpenConnect={openConnection}
+              onToggleTheme={toggleDesktopTheme}
+              onTemplatesChanged={() => {
+                void refreshTemplates();
+              }}
+            />
+          </>
+        ) : (
+        <>
         {compact && !sidebarCollapsed && !focusMode && (
           <button
             type="button"
@@ -413,10 +499,7 @@ function App() {
             }}
             onOpenAccountSettings={openAccountSettings}
             isAdmin={isAdmin}
-            onOpenAdminPanel={() => {
-              setPlatformSettingsTab('admin');
-              setPlatformSettingsOpen(true);
-            }}
+            onOpenAdminPanel={() => navigateAdmin('overview')}
           />
         </div>
 
@@ -713,6 +796,8 @@ function App() {
           onClose={() => setCommandPaletteOpen(false)}
           onExecuteAction={executeDesktopAction}
         />
+        </>
+        )}
       </div>
     </UIHostProvider>
   );

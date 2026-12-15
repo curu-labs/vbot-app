@@ -61,7 +61,7 @@ import { uploadChatFiles } from './chat/attachments.ts';
 import { readCloudFile, visibleWorkspacePath } from './transport/cloudFiles.ts';
 import { canRememberAction, missingRequiredAnswer, pendingActionError, submitPendingAction, type PendingCard } from './chat/pendingActions.ts';
 import { mergeTasks } from './chat/work.ts';
-import { buildClientWsUrl, clientWsProtocols, RpcError } from './transport/socket.ts';
+import { buildClientWsUrl, clientWsProtocols, cloudRpcTimeoutMs, RpcError } from './transport/socket.ts';
 import {
   OpenDrafts,
   SessionInbox,
@@ -74,6 +74,7 @@ import {
   questionAnswers,
   takeoverFromEvent,
   takeoverFromPending,
+  turnFailedCode,
   turnFailedText,
   type ConfirmChoice,
   type TakeoverCard,
@@ -149,6 +150,8 @@ export interface CloudSandboxSummary {
 export interface CloudAuthState {
   ssoEnabled: boolean;
   devLoginEnabled: boolean;
+  /** Null while discovering the server's login options. */
+  localLoginEnabled: boolean | null;
   providerName: string;
   authRequired: boolean;
   sandboxPoolReady: boolean;
@@ -156,6 +159,17 @@ export interface CloudAuthState {
   userId: string | null;
   displayName: string | null;
   email: string | null;
+}
+
+export function loginUnavailable(auth: CloudAuthState): boolean {
+  return auth.localLoginEnabled === false && !auth.ssoEnabled && !auth.devLoginEnabled;
+}
+
+function loginPrompt(auth: CloudAuthState): string {
+  if (loginUnavailable(auth)) return '本环境暂未开放登录。';
+  return auth.ssoEnabled || auth.devLoginEnabled
+    ? '控制面已启用鉴权，请点击下方一键登录连接。'
+    : '控制面已启用鉴权，请填写有效访问令牌后连接。';
 }
 
 /** Session state the drawer and the stream view read (from history and events). */
@@ -368,6 +382,7 @@ export class CloudBotBridgeController {
   private auth: CloudAuthState = {
     ssoEnabled: false,
     devLoginEnabled: false,
+    localLoginEnabled: null,
     providerName: 'Enterprise SSO',
     authRequired: false,
     sandboxPoolReady: false,
@@ -543,7 +558,7 @@ export class CloudBotBridgeController {
     this.rejectAllPendingRpc(new Error('Cloud connection changed'));
     this.clearConnectionState();
     this.auth = {
-      ssoEnabled: false, devLoginEnabled: false, providerName: 'Enterprise SSO',
+      ssoEnabled: false, devLoginEnabled: false, localLoginEnabled: null, providerName: 'Enterprise SSO',
       authRequired: false, sandboxPoolReady: false,
       orgId: null, userId: null, displayName: null, email: null,
     };
@@ -591,6 +606,7 @@ export class CloudBotBridgeController {
       const data = (await res.json()) as {
         sso_enabled?: boolean;
         dev_login_enabled?: boolean;
+        local_login_enabled?: boolean;
         provider_name?: string;
         auth_required?: boolean;
         sandbox_pool_ready?: boolean;
@@ -600,6 +616,8 @@ export class CloudBotBridgeController {
         ...this.auth,
         ssoEnabled: Boolean(data.sso_enabled),
         devLoginEnabled: Boolean(data.dev_login_enabled),
+        // Older servers omit this field and support local sign-in.
+        localLoginEnabled: data.local_login_enabled !== false,
         providerName: data.provider_name || 'Enterprise SSO',
         authRequired: Boolean(data.auth_required),
         sandboxPoolReady: Boolean(data.sandbox_pool_ready),
@@ -622,10 +640,7 @@ export class CloudBotBridgeController {
           }
         }
         this.connectionStatus = 'disconnected';
-        this.lastError =
-          this.auth.ssoEnabled || this.auth.devLoginEnabled
-            ? '控制面已启用鉴权，请点击下方一键登录连接。'
-            : '控制面已启用鉴权，请填写有效访问令牌后连接。';
+        this.lastError = loginPrompt(this.auth);
       }
       this.notifyListeners();
     } catch {
@@ -715,10 +730,7 @@ export class CloudBotBridgeController {
     }
     if (this.auth.authRequired && !this.config.authToken.trim()) {
       this.connectionStatus = 'disconnected';
-      this.lastError =
-        this.auth.ssoEnabled || this.auth.devLoginEnabled
-          ? '控制面已启用鉴权，请点击下方一键登录连接。'
-          : '控制面已启用鉴权，请填写有效访问令牌后连接。';
+      this.lastError = loginPrompt(this.auth);
       this.notifyListeners();
       return;
     }
@@ -869,7 +881,7 @@ export class CloudBotBridgeController {
   async callCloudRpc<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
-    timeoutMs = 20_000,
+    timeoutMs = cloudRpcTimeoutMs(method, params),
   ): Promise<T> {
     if (!this.socket || this.socket.readyState !== WS_OPEN) {
       throw new Error('尚未连接到云端控制面');
@@ -1941,7 +1953,7 @@ export class CloudBotBridgeController {
         const failed: TurnFailedPayload = p('turn_failed');
         this.discardOpenDrafts(sessionId, ts);
         const message = turnFailedText(failed);
-        const code = failed.retry_after_ms ? 'RATE_LIMITED' : 'MODEL_ERROR';
+        const code = turnFailedCode(failed.code);
         this.sendRuntimeEvent({
           type: 'error',
           sessionId,
