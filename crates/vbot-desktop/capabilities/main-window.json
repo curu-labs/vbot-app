@@ -3,6 +3,7 @@
   "identifier": "main-window",
   "description": "Window controls for the frameless Windows/Linux workbench (served from the local loopback host).",
   "windows": ["main"],
+  "platforms": ["windows", "linux"],
   "remote": {
     "urls": ["http://127.0.0.1:*"]
   },

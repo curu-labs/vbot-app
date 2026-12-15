@@ -18,7 +18,7 @@ import { AppsModal } from './components/AppsModal.tsx';
 import { BotRosterSidebar } from './components/BotRosterSidebar.tsx';
 import { DesktopChatStage } from './components/DesktopChatStage';
 import { DesktopInspector, type InspectorTab } from './components/DesktopInspector';
-import { WindowControls, useCustomWindowControls } from './components/WindowControls';
+import { WindowControls } from './components/WindowControls';
 import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
@@ -400,7 +400,6 @@ function App() {
   );
 
   useEffect(() => () => dragCleanupRef.current?.(), []);
-  const customWindowControls = useCustomWindowControls();
 
   return (
     <UIHostProvider
@@ -416,6 +415,7 @@ function App() {
       >
         {!cloudConnected && loginUnavailable(cloudSnap.auth) ? (
           <main className="m-auto flex flex-col items-center gap-2 p-6 text-center">
+            <WindowControls floating />
             <h1 className="m-0 text-lg font-semibold">
               {adminRoute.open ? (zh ? 'VBot 管理后台' : 'VBot Admin Console') : 'VBot'}
             </h1>
@@ -507,7 +507,7 @@ function App() {
           data-slot="desktop-workspace"
           className="@container/workspace flex min-w-0 flex-1 flex-col"
         >
-          {customWindowControls && <WindowControls />}
+          <WindowControls />
           <div
             data-slot="desktop-workbench"
             className="relative flex min-h-0 flex-1 overflow-hidden"
