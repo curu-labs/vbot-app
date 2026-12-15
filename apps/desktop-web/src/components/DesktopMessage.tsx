@@ -20,6 +20,8 @@ interface DesktopMessageProps {
   brief?: ReactNode;
   controls: DeliveryControls;
   task?: string;
+  /** 挂在这条回复下面的卡片（如分享卡片）。 */
+  extra?: ReactNode;
 }
 
 const clockTime = (date: Date) =>
@@ -42,7 +44,7 @@ function ReplyActions({ text }: { text: string }) {
   );
 }
 
-export function DesktopMessage({ message, previous, bot, controller, onOpenDetails, brief, controls, task, children }: DesktopMessageProps) {
+export function DesktopMessage({ message, previous, bot, controller, onOpenDetails, brief, controls, task, extra, children }: DesktopMessageProps) {
   const { language } = useI18n();
   const { userName } = useUIHost();
   const zh = language === 'zh-CN';
@@ -93,6 +95,7 @@ export function DesktopMessage({ message, previous, bot, controller, onOpenDetai
             {message.deliverables?.map((item) => (
               <ChatDeliverable key={item.deliverable_id} item={item} controller={controller} botId={bot.bot_id} task={task} timestamp={message.timestamp} {...controls} />
             ))}
+            {extra && <div className="mt-2 flex flex-col gap-2">{extra}</div>}
           </div>
         </div>
       )}

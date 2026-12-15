@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ChevronRight,
-  Copy,
   Crown,
-  Download,
-  FileText,
   FolderOpen,
   Monitor,
   CalendarClock,
@@ -39,8 +36,6 @@ import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
   BotDeliverable,
   BotGrantViewItem,
-  BotSharedChatMsg,
-  BotSharedChatSession,
   BotSummary,
   BotUsageSummary,
   BotReminder,
@@ -198,11 +193,6 @@ export function BotDetailDrawer({
   const [usageSummary, setUsageSummary] = useState<BotUsageSummary | null>(null);
   const [dailyLimitInput, setDailyLimitInput] = useState('0');
   const [budgetBusy, setBudgetBusy] = useState(false);
-  const [shareCode, setShareCode] = useState('');
-  const [sharedChatCount, setSharedChatCount] = useState(0);
-  const [chatPickerOpen, setChatPickerOpen] = useState(false);
-  const [selectableMsgs, setSelectableMsgs] = useState<BotSharedChatMsg[]>([]);
-  const [selectedMsgIds, setSelectedMsgIds] = useState<Record<string, boolean>>({});
   const [uploadBusy, setUploadBusy] = useState(false);
 
   useLayoutEffect(() => {
@@ -228,12 +218,8 @@ export function BotDetailDrawer({
     setReminders([]);
     setUsageSummary(null);
     setDeliverables([]);
-    setShareCode('');
-    setSharedChatCount(0);
     setSettingsOpen(false);
     setConfirmRemoval(null);
-    setChatPickerOpen(false);
-    setSelectedMsgIds({});
   }, [botId, open]);
 
   const loadMemoriesAndFacts = useCallback(async () => {
@@ -372,15 +358,21 @@ export function BotDetailDrawer({
     setSettingsOpen(true);
   };
 
-  const showSharing = async () => {
+  // 分享 = 发一句自然的话（同 bot-lite），由同事按技能描述自己选 export-bot-template（去敏后 bot_export），预览与发布卡片出现在对话里。
+  // 直接走 turn.submit：对话区会把它当作来自其他入口的用户消息显示出来。
+  const handleShare = async () => {
+    setErrMsg(null);
     try {
-      const result = await controller.callCloudRpc<{ code: string; chat_messages?: number }>(
-        'bot.share.get', { bot_id: bot.bot_id },
-      );
-      setShareCode(result?.code ?? '');
-      setSharedChatCount(result?.chat_messages ?? 0);
-    } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      await controller.callCloudRpc('turn.submit', {
+        session_id: bot.session_id,
+        prompt: zh
+          ? '创建一个你自己的公开模板，让我可以分享给其他人'
+          : 'Create a public template of yourself so I can share it with others.',
+        client_message_id: crypto.randomUUID(),
+      });
+      onClose();
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -575,9 +567,14 @@ export function BotDetailDrawer({
       {/* 标题栏 */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <h2 className="m-0 text-lg font-semibold">{zh ? '同事详情' : 'Teammate details'}</h2>
-        <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={zh ? '关闭同事详情' : 'Close teammate details'} title={zh ? '关闭' : 'Close'}>
-          <X />
-        </Button>
+        <div className="flex items-center gap-0.5">
+          <Button type="button" variant="ghost" size="icon-sm" onClick={() => void handleShare()} aria-label={zh ? '分享这位同事' : 'Share this teammate'} title={zh ? '分享（让同事整理成可分享的岗位模板）' : 'Share (the teammate prepares a shareable role template)'}>
+            <Share2 />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={zh ? '关闭同事详情' : 'Close teammate details'} title={zh ? '关闭' : 'Close'}>
+            <X />
+          </Button>
+        </div>
       </header>
 
       <div className="flex items-center gap-2 px-4 pt-2 pb-3">
@@ -837,212 +834,6 @@ export function BotDetailDrawer({
                   </div>
                 </div>
               </DetailSection>
-              <details className="space-y-2 border-b border-border/60 px-4 py-3" onToggle={(e) => {
-                if (e.currentTarget.open) void showSharing();
-              }}>
-                <summary className="cursor-pointer text-sm font-medium">{zh ? '分享与导出岗位' : 'Share and export'}</summary>
-                <div className="space-y-2 border-t border-border pt-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <Share2 className="size-3.5 text-primary" />
-                      <span className="font-medium text-foreground">岗位分享</span>
-                      {shareCode ? (
-                        <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono font-semibold text-primary">
-                          {shareCode}
-                        </span>
-                      ) : (
-                        <span className="text-2xs text-muted-foreground">未发布</span>
-                      )}
-                      {shareCode && sharedChatCount > 0 && (
-                        <span className="rounded bg-success/10 px-1.5 py-0.5 text-2xs text-success">
-                          含 {sharedChatCount} 条对话
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {shareCode && (
-                        <>
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(shareCode);
-                              setStatusMsg(`已复制分享码 ${shareCode}`);
-                            }}
-                          >
-                            <Copy data-icon="inline-start" />
-                            复制
-                          </Button>
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => setConfirmRemoval({
-                              title: zh ? '撤销分享码？' : 'Revoke share code?',
-                              description: zh ? `「${bot.name}」的分享码将立即失效。` : `The share code for ${bot.name} will stop working immediately.`,
-                              action: async () => {
-                                await controller.callCloudRpc('bot.share.revoke', { bot_id: bot.bot_id });
-                                setShareCode('');
-                                setSharedChatCount(0);
-                                setStatusMsg(zh ? '已撤销分享码' : 'Share code revoked');
-                              },
-                            })}
-                          >
-                            撤销
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={async () => {
-                          setErrMsg(null);
-                          try {
-                            const pickedIds = Object.entries(selectedMsgIds)
-                              .filter(([, checked]) => checked)
-                              .map(([id]) => id);
-                            const res = await controller.callCloudRpc<{
-                              code: string;
-                              chat_messages?: number;
-                            }>('bot.share.publish', {
-                              bot_id: bot.bot_id,
-                              ...(chatPickerOpen && pickedIds.length > 0
-                                ? { message_ids: pickedIds }
-                                : {}),
-                            });
-                            setShareCode(res.code);
-                            setSharedChatCount(res.chat_messages ?? 0);
-                            setStatusMsg(
-                              res.chat_messages
-                                ? `已发布分享码 ${res.code}（附带 ${res.chat_messages} 条脱敏聊天记录）`
-                                : `已发布岗位分享码：${res.code}`,
-                            );
-                          } catch (err) {
-                            setErrMsg(err instanceof Error ? err.message : String(err));
-                          }
-                        }}
-                      >
-                        {shareCode ? '更新快照' : '生成分享码'}
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="xs"
-                      onClick={async () => {
-                        const nextOpen = !chatPickerOpen;
-                        setChatPickerOpen(nextOpen);
-                        if (nextOpen) {
-                          try {
-                            const res = await controller.callCloudRpc<{
-                              sessions: BotSharedChatSession[];
-                            }>('bot.chats.list', { bot_id: bot.bot_id });
-                            const msgs = (res?.sessions ?? []).flatMap((s) => s.messages ?? []);
-                            setSelectableMsgs(msgs);
-                            setSelectedMsgIds({});
-                          } catch (err) {
-                            setErrMsg(err instanceof Error ? err.message : String(err));
-                          }
-                        }
-                      }}
-                    >
-                      <FileText data-icon="inline-start" />
-                      {chatPickerOpen
-                        ? '收起分享聊天记录勾选'
-                        : '勾选附带聊天记录（用于分享码或导出 JSON）'}
-                    </Button>
-
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={async () => {
-                          setErrMsg(null);
-                          try {
-                            const pickedIds = Object.entries(selectedMsgIds)
-                              .filter(([, checked]) => checked)
-                              .map(([id]) => id);
-                            const res = await controller.callCloudRpc<{ raw_json: string }>(
-                              'bot.spec.export',
-                              {
-                                bot_id: bot.bot_id,
-                                include_memories: true,
-                                ...(chatPickerOpen && pickedIds.length > 0
-                                  ? { include_chats: true, message_ids: pickedIds }
-                                  : {}),
-                              },
-                            );
-                            const blob = new Blob([res.raw_json], { type: 'application/json' });
-                            const url = URL.createObjectURL(blob);
-                            const a = document.createElement('a');
-                            a.href = url;
-                            a.download = `${bot.name || 'bot'}.botspec.json`;
-                            a.click();
-                            URL.revokeObjectURL(url);
-                            setStatusMsg(
-                              chatPickerOpen && pickedIds.length > 0
-                                ? `已导出含 ${pickedIds.length} 条对话的岗位包 JSON`
-                                : '已导出声明式岗位包 JSON',
-                            );
-                          } catch (err) {
-                            setErrMsg(err instanceof Error ? err.message : String(err));
-                          }
-                        }}
-                      >
-                        <Download data-icon="inline-start" />
-                        导出岗位包 (.json)
-                      </Button>
-                    </div>
-                  </div>
-
-                  {chatPickerOpen && (
-                    <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-border bg-background p-2">
-                      {selectableMsgs.length === 0 ? (
-                        <div className="py-2 text-center text-2xs text-muted-foreground">
-                          当前会话暂无可分享的聊天记录
-                        </div>
-                      ) : (
-                        selectableMsgs.map((m, idx) => {
-                          const key = m.id || `msg-${idx}`;
-                          return (
-                            <label
-                              key={key}
-                              className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-2xs hover:bg-muted/50"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={Boolean(m.id && selectedMsgIds[m.id])}
-                                onChange={(e) => {
-                                  if (!m.id) return;
-                                  setSelectedMsgIds((prev) => ({
-                                    ...prev,
-                                    [m.id!]: e.target.checked,
-                                  }));
-                                }}
-                                className="mt-0.5"
-                              />
-                              <span className="min-w-0 flex-1">
-                                <strong className="mr-1 text-foreground">
-                                  {m.role === 'user' ? '用户:' : `${bot.name}:`}
-                                </strong>
-                                <span className="line-clamp-2 text-muted-foreground">
-                                  {m.content}
-                                </span>
-                              </span>
-                            </label>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-                </div>
-              </details>
               <details className="space-y-2 border-b border-border/60 px-4 py-3" onToggle={(e) => {
                 if (e.currentTarget.open) void showBudget();
               }}>
