@@ -9,6 +9,7 @@ import type { useReturnWindow } from './WorkBrief';
 import type { CloudBotBridgeController } from '../cloudBotBridge';
 import { DesktopMessage } from './DesktopMessage';
 import { BotAvatar } from './BotAvatar';
+import { BotExportCard, useExportDrafts } from './BotExportCard';
 import { botRoleLabel } from './botIdentity';
 import {
   EmptyState,
@@ -154,6 +155,18 @@ export function DesktopChatStage({
     }
     return { prompts, files, lastReply };
   }, [messages]);
+  // 分享卡片：每次 bot_export 的草稿挂在它之后的第一条同事回复下面，和 bot-lite 的 export_ready 一样留在对话流里
+  const drafts = useExportDrafts(controller, connected ? activeBot : null);
+  const draftsByMessage = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const replies = messages.filter(m => m.role === 'assistant');
+    for (const d of drafts) {
+      const at = replies.find(m => m.timestamp && Date.parse(m.timestamp) >= d.at) ?? replies[replies.length - 1];
+      if (at) map.set(at.id, [...(map.get(at.id) ?? []), d.id]);
+    }
+    return map;
+  }, [messages, drafts]);
+  const latestDraft = drafts[drafts.length - 1]?.id;
   const unread = bots.filter(b => b.bot_id !== activeBot?.bot_id && isBotUnread(b)).length;
   const summary = [
     pendingItems.length && (zh ? pendingItems.length + ' 件事等你处理' : 'Pending requests · ' + pendingItems.length),
@@ -254,6 +267,9 @@ export function DesktopChatStage({
                 controls={controls}
                 brief={lastReply === message.id ? brief : undefined}
                 task={prompts.get(message.id)}
+                extra={draftsByMessage.get(message.id)?.map(id => (
+                  <BotExportCard key={id} draftId={id} controller={controller} bot={activeBot} superseded={id !== latestDraft} />
+                ))}
                 previous={previous}
                 bot={activeBot}
                 controller={controller}
