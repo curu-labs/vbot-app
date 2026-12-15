@@ -28,6 +28,7 @@ import {
 import { Button } from '@vbot/ui/components/button';
 import { Input } from '@vbot/ui/components/input';
 import { SwitchControl } from '@vbot/ui/components/SwitchControl';
+import { WindowControls } from './WindowControls';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
@@ -366,6 +367,7 @@ export function AdminConsolePage({
   if (!connected) {
     return (
       <div data-slot="admin-console-page" className="flex h-full w-full flex-col items-center justify-center bg-background p-6 text-foreground">
+        <WindowControls floating />
         <div className="w-full max-w-sm space-y-5 rounded-2xl border border-border bg-card p-6 shadow-sm">
           <div className="flex flex-col items-center gap-2 text-center">
             <div className="flex size-10 items-center justify-center rounded-xl bg-primary/12 text-primary">
@@ -448,6 +450,7 @@ export function AdminConsolePage({
   if (!isAdmin) {
     return (
       <div data-slot="admin-console-page" className="flex h-full w-full flex-col items-center justify-center gap-4 bg-background p-6 text-center text-foreground">
+        <WindowControls floating />
         <ShieldAlert className="size-10 text-warning" />
         <div className="space-y-1">
           <h1 className="m-0 text-lg font-semibold">{zh ? '无管理员权限' : 'Administrator access required'}</h1>
@@ -529,6 +532,7 @@ export function AdminConsolePage({
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <WindowControls />
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
           <div className="min-w-0">
             <h1 className="m-0 truncate text-[15px] font-semibold">{sectionMeta[section].title}</h1>

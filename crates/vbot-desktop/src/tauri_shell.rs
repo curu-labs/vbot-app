@@ -1,10 +1,12 @@
 use crate::{start_desktop_host, Cli};
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     webview::NewWindowResponse,
     Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
+#[cfg(target_os = "macos")]
+use tauri::menu::Submenu;
 use tauri_plugin_opener::OpenerExt;
 use vbot_desktop::{serve_local_desktop_http, DesktopBotSupervisor};
 
@@ -52,8 +54,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             let origin = url.origin();
             let navigation_app = app.handle().clone();
             let popup_app = app.handle().clone();
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("VBot")
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                .title("VBot");
+            // Windows/Linux: drop the native title bar (icon + title + buttons); the web UI
+            // draws its own window controls. macOS keeps its native traffic lights.
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.decorations(false);
+            let window = builder
                 // Let the HTML composer receive file drops, including on WebView2.
                 .disable_drag_drop_handler()
                 .inner_size(1360.0, 860.0)
@@ -113,20 +120,25 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
                     }
                 }
             });
-            // Native edit/window menu preserves copy/paste and standard keyboard shortcuts.
-            let menu = Menu::default(app.handle())?;
-            let reload = MenuItem::with_id(
-                app, "reload-workbench", "Reload Workbench", true, Some("CmdOrCtrl+R"),
-            )?;
-            menu.append(&Submenu::with_items(app, "Workbench", true, &[&reload])?)?;
-            app.set_menu(menu)?;
-            app.on_menu_event(|app, event| {
-                if event.id.as_ref() == "reload-workbench" {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.eval("location.reload()");
+            // macOS needs a native app menu for copy/paste shortcuts and the system menu bar.
+            // Windows/Linux WebViews handle these natively, and a window-attached menu bar
+            // looks out of place there, so it is only installed on macOS.
+            #[cfg(target_os = "macos")]
+            {
+                let menu = Menu::default(app.handle())?;
+                let reload = MenuItem::with_id(
+                    app, "reload-workbench", "Reload Workbench", true, Some("CmdOrCtrl+R"),
+                )?;
+                menu.append(&Submenu::with_items(app, "Workbench", true, &[&reload])?)?;
+                app.set_menu(menu)?;
+                app.on_menu_event(|app, event| {
+                    if event.id.as_ref() == "reload-workbench" {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.eval("location.reload()");
+                        }
                     }
-                }
-            });
+                });
+            }
             Ok(())
         })
         .build(tauri::generate_context!())?;
