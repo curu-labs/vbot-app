@@ -21,6 +21,7 @@ const PRESENTATION: Record<ErrorCode, ErrorPresentation> = {
     PERMISSION_DENIED: { titleKey: 'PermissionDenied', toastType: 'error' },
     SESSION_CANCELLED: { titleKey: 'Cancelled', toastType: 'warning' },
     RATE_LIMITED: { titleKey: 'RateLimited', toastType: 'error' },
+    NETWORK_BLOCKED: { titleKey: 'NetworkBlocked', toastType: 'error' },
     CONTEXT_TOO_LARGE: { titleKey: 'ContextTooLarge', toastType: 'error' },
     INVALID_REQUEST: { titleKey: 'InvalidRequest', toastType: 'error' },
     UNKNOWN_ERROR: { titleKey: 'Unknown', toastType: 'error' },

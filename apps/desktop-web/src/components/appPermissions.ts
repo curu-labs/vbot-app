@@ -1,4 +1,30 @@
-import type { BotGrantViewItem, BotSummary } from '../botClient.ts';
+import type { AppConnectionItem, BotGrantViewItem, BotSummary, RemoteMcpToolItem } from '../botClient.ts';
+
+export type ToolMode = 'allow' | 'ask' | 'deny';
+
+// read_only is supplied by the remote server and makes no permission decision.
+export function effectiveToolMode(tool: RemoteMcpToolItem, grant?: BotGrantViewItem): ToolMode {
+  const mode = grant?.tool_perms?.[tool.name] ?? tool.effective_mode;
+  return mode === 'allow' || mode === 'deny' ? mode : 'ask';
+}
+
+// The server preserves denials when an entry is omitted. Switching to "ask"
+// must explicitly replace it, even when the default is also "ask".
+export function withToolMode(grant: BotGrantViewItem, tool: string, mode: ToolMode) {
+  return { ...grant.tool_perms, [tool]: mode };
+}
+
+export function connectionIssue(connection: AppConnectionItem, zh: boolean): string {
+  if (connection.status === 'ok') return '';
+  if (connection.status === 'expired') {
+    return zh ? '凭据已失效，请重新连接。更换凭据后需要重新授权同事。'
+      : 'Credentials expired. Reconnect and grant teammates access again after changing credentials.';
+  }
+  if (connection.kind === 'mcp_http' && connection.status === 'error') {
+    return zh ? '工具服务暂不可用，可刷新工具清单重试。' : 'Tool service unavailable. Refresh the tool list to retry.';
+  }
+  return zh ? '连接状态待核对。' : 'Check connection status.';
+}
 
 // A bot_id on apps.catalog.connect silently grants that teammate access.
 export function connectionPayload(slug: string, endpoint: string, token: string) {

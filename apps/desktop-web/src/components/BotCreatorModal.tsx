@@ -267,7 +267,7 @@ export function BotCreatorModal({
                     value={instructions}
                     onChange={(event) => setInstructions(event.target.value)}
                     rows={3}
-                    placeholder={zh ? '例如，每日检查构建日志、整理改动摘要，禁止修改生产配置…' : 'Check build logs daily and summarize changes. Leave production settings untouched.'}
+                    placeholder={zh ? '例如，判断构建失败是否影响发布，说明依据和待核实项，禁止修改生产配置。' : 'Assess whether a failed build blocks release. Include evidence and unknowns. Leave production settings untouched.'}
                     className="block w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-[13px]"
                   />
                 </label>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { AppConnectionItem, BotGrantViewItem, BotSummary } from '../botClient.ts';
-import { connectionAccess, connectionPayload, grantConfirmation, grantPayload } from './appPermissions.ts';
+import type { AppConnectionItem, BotGrantViewItem, BotSummary, RemoteMcpToolItem } from '../botClient.ts';
+import { connectionAccess, connectionIssue, connectionPayload, effectiveToolMode, grantConfirmation, grantPayload, withToolMode } from './appPermissions.ts';
 
 const bots = ['whale', 'turtle', 'shark'].map((bot_id) => ({ bot_id, name: bot_id } as BotSummary));
 const connection: AppConnectionItem = {
@@ -49,4 +49,28 @@ test('confirmation identifies the recipient and account, warning about explicit 
   assert.doesNotMatch(copy.description, /send/);
   assert.equal(copy.destructive, false);
   assert.equal(grantConfirmation(bots[0], active, false).destructive, true);
+});
+
+test('MCP modes prefer the teammate grant, then the platform policy, never a read-only hint', () => {
+  const tool: RemoteMcpToolItem = { name: 'send', exposed_name: 'mcp__demo__send', description: '', read_only: true };
+  assert.equal(effectiveToolMode(tool), 'ask');
+  assert.equal(effectiveToolMode({ ...tool, effective_mode: 'unknown' }), 'ask');
+  assert.equal(effectiveToolMode({ ...tool, effective_mode: 'deny' }), 'deny');
+  assert.equal(effectiveToolMode({ ...tool, effective_mode: 'allow', read_only: false }), 'allow');
+  assert.equal(effectiveToolMode({ ...tool, effective_mode: 'allow' }, active), 'ask');
+  assert.equal(effectiveToolMode({ ...tool, name: 'remove', effective_mode: 'allow' }, active), 'deny');
+});
+
+test('switching to ask is explicit and unrelated denials survive edits', () => {
+  const perms = withToolMode(active, 'remove', 'ask');
+  assert.deepEqual(grantPayload('whale', active, true, perms).tool_perms, { send: 'ask', remove: 'ask' });
+  assert.deepEqual(withToolMode(active, 'send', 'ask'), { send: 'ask', remove: 'deny' });
+  assert.equal(active.tool_perms?.remove, 'deny');
+});
+
+test('a failed discovery suggests refresh, expired credentials suggest reconnection', () => {
+  assert.match(connectionIssue({ ...connection, status: 'error' }, true), /刷新/);
+  assert.doesNotMatch(connectionIssue({ ...connection, status: 'error' }, true), /重新连接/);
+  assert.match(connectionIssue({ ...connection, status: 'expired' }, false), /Reconnect/);
+  assert.equal(connectionIssue(connection, true), '');
 });

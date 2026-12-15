@@ -14,6 +14,7 @@ import {
   questionAnswers,
   questionSpecToUserQuestion,
   takeoverFromEvent,
+  turnFailedCode,
   turnFailedText,
 } from './c2Chat.ts';
 import type { ChatMessageView, PendingActionView } from '../transport/c2.ts';
@@ -206,6 +207,21 @@ test('status line and failure banner', () => {
   assert.equal(turnFailedText({ error: '超出预算', retry_after_ms: 1500 }), '超出预算（约 2 秒后自动重试）');
   assert.equal(turnFailedText({ error: '模型不可用', retry_after_ms: 120_000 }), '模型不可用（约 2 分钟后自动重试）');
   assert.equal(turnFailedText({ error: '' }), '这一步执行失败了');
+});
+
+test('the server code identifies rate limits independently of retry timing', () => {
+  assert.equal(turnFailedCode('RATE_LIMITED'), 'RATE_LIMITED');
+  assert.equal(turnFailedCode(undefined), 'MODEL_ERROR');
+  assert.equal(turnFailedCode('unknown'), 'MODEL_ERROR');
+  assert.equal(turnFailedText({ code: 'RATE_LIMITED', error: '请求过多', retry_after_ms: 60_000 }), '请求过多（约 1 分钟后自动重试）');
+});
+
+test('blocked requests and exhausted retries never promise automatic retries', () => {
+  const blocked = { code: 'NETWORK_BLOCKED', error: '模型请求被网络安全策略拦截' };
+  assert.equal(turnFailedCode(blocked.code), 'NETWORK_BLOCKED');
+  assert.equal(turnFailedText(blocked), blocked.error);
+  assert.equal(turnFailedText({ ...blocked, retry_after_ms: 60_000 }), blocked.error);
+  assert.equal(turnFailedText({ code: 'retry_exhausted', error: '停止重试', retry_after_ms: 60_000 }), '停止重试');
 });
 
 test('drafts the turn did not close are dropped when it ends', () => {

@@ -8,6 +8,25 @@ import { C2ErrorCode } from './c2.ts';
 export const C2_SUBPROTOCOL = 'vbot.v2';
 const JWT_SUBPROTOCOL_PREFIX = 'vbot.jwt.';
 
+// Allow for a PVC bind, cold image pull and up to three minutes of Runner registration.
+export function cloudRpcTimeoutMs(method: string, params: Record<string, unknown>): number {
+  switch (method) {
+    case 'machine.wake':
+    case 'bot.create':
+    case 'bot.spec.import':
+    case 'bot.share.import':
+    case 'market.templates.import':
+    case 'grok.import':
+      return 240_000;
+    case 'admin.machines.control':
+      return params.action === 'start' ? 240_000 : 20_000;
+    case 'bot.list':
+      return params.auto_bootstrap === true ? 240_000 : 20_000;
+    default:
+      return 20_000;
+  }
+}
+
 /** WebSocket URL of `/ws/client`. Credentials never go in the URL. */
 export function buildClientWsUrl(serverUrl: string): string {
   const trimmed = serverUrl.trim().replace(/\/+$/, '');

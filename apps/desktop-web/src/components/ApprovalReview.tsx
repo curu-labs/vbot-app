@@ -4,7 +4,7 @@ import { Button } from '@vbot/ui/components/button';
 import type { PendingInboxItem } from '../botClient.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { ApprovalDecision } from '../transport/c2.ts';
-import { isComment, isOutgoing, isPreviewedReference, isScheduleCreate, patchReview, reviewAttachments, reviewFields, reviewTarget } from '../chat/actionReview.ts';
+import { type FixedApproval, fixedApprovalReview, isComment, isOutgoing, isPreviewedReference, isScheduleCreate, patchReview, reviewAttachments, reviewFields, reviewTarget } from '../chat/actionReview.ts';
 import { canRememberAction } from '../chat/pendingActions.ts';
 import { DeliverableFile } from './DeliverableFile.tsx';
 import feishu from '../assets/apps/feishu.svg';
@@ -60,6 +60,24 @@ function formatArgumentValue(key: string, value: unknown, zh: boolean): string {
     return new Date(value).toLocaleString();
   }
   return displayValue(value, zh);
+}
+
+export function FixedApprovalDetails({ review }: { review: FixedApproval }) {
+  const zh = useI18n().language.startsWith('zh');
+  return (
+    <dl className="m-0 space-y-2 text-sm leading-6">
+      {[
+        ...review.fields,
+        [zh ? '审批请求' : 'Request', review.reason],
+        [zh ? '影响' : 'Impact', review.impact],
+      ].map(([label, value]) => value && (
+        <div key={label} className={rowClass}>
+          <dt className={keyClass}>{label}</dt>
+          <dd className="m-0 min-w-0 whitespace-pre-wrap wrap-anywhere">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 function ApprovalDetails({ item }: { item: PendingInboxItem }) {
@@ -144,11 +162,12 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
   const zh = useI18n().language.startsWith('zh');
   const outgoing = isOutgoing(item);
   const schedule = isScheduleCreate(item);
+  const fixed = fixedApprovalReview(item, zh);
   const { body, metadata } = reviewFields(item);
-  const attachments = reviewAttachments(item);
+  const attachments = fixed ? [] : reviewAttachments(item);
   const source = body?.text ?? JSON.stringify(item.arguments ?? {}, null, 2);
   const text = draft.text ?? source;
-  const edited = text !== source;
+  const edited = !fixed && text !== source;
   const canRemember = canRememberAction(item) && !edited;
   const bodyLabel = !body ? (zh ? '修改 JSON 参数' : 'Edit JSON arguments')
     : body.key === 'command' ? (zh ? '命令' : 'Command')
@@ -177,11 +196,11 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
             : 'This action uses external content. Check its target and arguments. Lasting access is unavailable.'}
         </div>
       )}
-      {!outgoing && !isComment(item) && !schedule && (
+      {!fixed && !outgoing && !isComment(item) && !schedule && (
         <div className="text-base font-medium wrap-anywhere">{item.tool_name}</div>
       )}
-      <ApprovalDetails item={item} />
-      {(body || draft.text !== undefined) && (
+      {fixed ? <FixedApprovalDetails review={fixed} /> : <ApprovalDetails item={item} />}
+      {!fixed && (body || draft.text !== undefined) && (
         <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
           <span>{bodyLabel}</span>
           <textarea
@@ -250,19 +269,20 @@ export function ApprovalReview({ item, controller, draft, update, submit, onResp
           <Button variant="ghost" className="mr-auto text-muted-foreground" onClick={() => update({ confirm: 'deny' })}>
             {outgoing ? (zh ? '取消本次发送' : 'Cancel this send') : (zh ? '拒绝' : 'Decline')}
           </Button>
-          {edited || (!body && draft.text !== undefined) ? (
+          {!fixed && (edited || (!body && draft.text !== undefined) ? (
             <Button variant="ghost" onClick={() => update({ text: undefined })}>{zh ? '还原' : 'Revert'}</Button>
           ) : !body && (
             <Button variant="ghost" onClick={() => update({ text: source })}><Edit3 />{zh ? '修改参数' : 'Edit arguments'}</Button>
-          )}
+          ))}
           {canRemember && (
             <Button variant="outline" onClick={() => update({ confirm: 'remember' })}>
               {item.preview?.kind === 'device_call' ? (zh ? '记住本机规则' : 'Remember device rule') : (zh ? '始终允许此工具' : 'Always allow tool')}
             </Button>
           )}
-          <Button disabled={!!body && !text.trim()} onClick={approve}>
+          <Button variant={fixed?.destructive ? 'destructive' : 'default'} disabled={!!body && !text.trim()} onClick={approve}>
             {outgoing ? <Send /> : <Check />}
-            {outgoing ? (zh ? '确认发送' : 'Confirm send')
+            {fixed ? fixed.approve
+              : outgoing ? (zh ? '确认发送' : 'Confirm send')
               : schedule ? (edited ? (zh ? '修改并创建' : 'Save & create') : (zh ? '确认创建' : 'Create task'))
               : edited ? (zh ? '修改并批准' : 'Approve changes')
               : (zh ? '仅批准这次' : 'Approve once')}

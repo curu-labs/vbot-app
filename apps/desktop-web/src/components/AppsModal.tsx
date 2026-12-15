@@ -17,7 +17,7 @@ import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel } from './botIdentity.ts';
 import { ConfirmAction } from './ConfirmAction';
 import { CustomMcpDialog } from './CustomMcpDialog.tsx';
-import { connectionAccess, connectionPayload, grantConfirmation, grantPayload, type GrantsByBot } from './appPermissions.ts';
+import { connectionAccess, connectionIssue, connectionPayload, grantConfirmation, grantPayload, type GrantsByBot } from './appPermissions.ts';
 
 interface AppsModalProps {
   open: boolean;
@@ -279,7 +279,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   const title = connection?.name || app?.title || view?.slug || (zh ? '应用连接' : 'App connections');
   const description = !view ? (zh ? '连接账号后，只有你明确授权的同事才能使用。' : 'Only teammates you explicitly authorize can use a connected account.')
     : !connection ? (zh ? '只连接账号，暂不授权任何同事。' : 'Connecting an account will not grant any teammate access.')
-    : bad ? (zh ? '连接已失效。重新连接后，原有授权可能恢复。' : 'Connection expired. Reconnecting may restore existing grants.')
+    : bad ? connectionIssue(connection, zh)
     : (zh ? '账号已连接。可单独管理每位同事的权限。' : 'Account connected. Manage access for each teammate separately.');
 
   const go = (next: View | null) => {
@@ -323,10 +323,9 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
       const enabled = !grant.enabled;
       const result = await controller.callCloudRpc<{ ok: boolean }>('bot.grants.save', grantPayload(bot.bot_id, grant, enabled));
       if (!result?.ok) throw new Error(zh ? '未收到确认，请重新检查。' : 'No confirmation. Refresh to check.');
-      setGrants((prev) => ({
-        ...prev,
-        [bot.bot_id]: (prev[bot.bot_id] ?? []).map((g) => g === grant ? { ...g, enabled } : g),
-      }));
+      // Revocation clears automatic approvals on the server.
+      setGrants({});
+      setRevision((n) => n + 1);
       setStatus(enabled ? (zh ? `已授权 ${bot.name} 使用 ${title}。` : `${bot.name} can now use ${title}.`)
         : (zh ? `已撤销 ${bot.name} 的 ${title} 授权。` : `Revoked ${bot.name}’s access to ${title}.`));
       onChanged();
@@ -339,11 +338,19 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   });
 
   const loadTools = (id: string) => run(zh ? '读取工具失败。' : 'Could not load tools. ', async () => {
-    const result = await controller.callCloudRpc<{ tools: RemoteMcpToolItem[] }>('ecosystem.connections.tools', {
-      connection_id: id, refresh: true,
-    });
-    if (!Array.isArray(result?.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
-    setTools(result.tools);
+    setTools(undefined);
+    try {
+      const result = await controller.callCloudRpc<{ tools: RemoteMcpToolItem[] }>('ecosystem.connections.tools', {
+        connection_id: id, refresh: true,
+      });
+      if (!Array.isArray(result?.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
+      setTools(result.tools);
+    } finally {
+      // A changed definition can revoke tool permissions for any teammate.
+      setGrants({});
+      setRevision((n) => n + 1);
+      onChanged();
+    }
   });
 
   const match = (...values: (string | undefined)[]) => values.some((s) => s?.toLowerCase().includes(query.trim().toLowerCase()));
@@ -372,7 +379,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base font-semibold">{c.name}</span>
                   <span className={cn('block truncate text-sm', invalid ? 'text-destructive' : 'text-muted-foreground')}>
-                    {invalid ? (zh ? '连接失效，请重新连接' : 'Expired. Reconnect to continue.')
+                    {invalid ? connectionIssue(c, zh)
                       : endpointLabel(c.endpoint_url) || item?.description || (zh ? '账号已连接' : 'Account connected')}
                   </span>
                 </span>
@@ -443,7 +450,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
           ))}
         </div>
       </section>
-      {!view.choose && connection.kind === 'mcp_http' && !bad && (
+      {!view.choose && connection.kind === 'mcp_http' && connection.status !== 'expired' && (
         <section className="space-y-2">
           <Button variant="link" className="px-0" size="sm" disabled={busy} onClick={() => void loadTools(connection.connection_id)}>
             {tools ? (zh ? `刷新工具清单（${tools.length}）` : `Refresh tools (${tools.length})`) : (zh ? '查看工具清单' : 'View tools')}
@@ -451,8 +458,8 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
           {tools?.map((t) => (
             <div key={t.name} className="flex items-center justify-between gap-2 text-xs">
               <span className="truncate font-mono">{t.name}</span>
-              <span className={cn('shrink-0', t.read_only ? 'text-success' : 'text-warning')}>
-                {t.read_only ? (zh ? '只读' : 'Read-only') : (zh ? '会修改数据' : 'May write data')}
+              <span className={cn('shrink-0', t.read_only ? 'text-muted-foreground' : 'text-warning')}>
+                {t.read_only ? (zh ? '标注只读' : 'Marked read-only') : (zh ? '可能修改数据' : 'May write data')}
               </span>
             </div>
           ))}
@@ -512,7 +519,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
             <Button variant="ghost" size="sm" disabled={busy || loadingGrants} onClick={() => setConfirm({ type: 'disconnect' })}>
               <Unlink2 />{zh ? '断开连接' : 'Disconnect'}
             </Button>
-            {bad ? app && <Button disabled={busy} onClick={() => go({ ...view, reconnect: true })}>{zh ? '重新连接' : 'Reconnect'}</Button>
+            {bad ? app && connection.status === 'expired' && <Button disabled={busy} onClick={() => go({ ...view, reconnect: true })}>{zh ? '重新连接' : 'Reconnect'}</Button>
               : view.choose ? <Button disabled={busy} onClick={() => go({ ...view, choose: false })}>{zh ? '完成' : 'Done'}</Button>
               : <Button disabled={busy || !bots.length} onClick={() => go({ ...view, choose: true })}>
                 <UsersRound />{zh ? '选择同事' : 'Choose teammates'}

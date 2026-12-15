@@ -28,7 +28,7 @@ import type {
   MarketTemplateItem,
 } from '../botClient.ts';
 
-type AdminTab = 'users' | 'apps' | 'bots' | 'skills';
+export type AdminTab = 'users' | 'apps' | 'bots' | 'skills';
 
 interface AdminConsoleSectionProps {
   controller: CloudBotBridgeController;
@@ -39,6 +39,8 @@ interface AdminConsoleSectionProps {
   setErr: (err: string | null) => void;
   onReload: () => Promise<void>;
   onTemplatesChanged?: () => void;
+  /** When controlled by the full-screen /admin sidebar, hide the internal 4-tab bar. */
+  controlledSection?: AdminTab;
 }
 
 interface AppEditorDraft {
@@ -135,9 +137,11 @@ export function AdminConsoleSection({
   setErr,
   onReload,
   onTemplatesChanged,
+  controlledSection,
 }: AdminConsoleSectionProps) {
   const [confirmation, setConfirmation] = useState<{ description: string; remove: () => void } | null>(null);
-  const [section, setSection] = useState<AdminTab>('users');
+  const [localSection, setSection] = useState<AdminTab>('users');
+  const section = controlledSection ?? localSection;
 
   // Users state
   const [userQuery, setUserQuery] = useState('');
@@ -491,8 +495,8 @@ export function AdminConsoleSection({
 
   return (
     <div className="space-y-4">
-      {/* Top Overview Cards & Hub Sync */}
-      <div className="grid grid-cols-4 gap-2">
+      {/* Top Overview Cards & Hub Sync (hidden when embedded in full-screen /admin sidebar) */}
+      {!controlledSection && <div className="grid grid-cols-4 gap-2">
         <button
           type="button"
           onClick={() => setSection('users')}
@@ -566,9 +570,9 @@ export function AdminConsoleSection({
             {adminData.public_skills.filter((s) => s.enabled).length} / {adminData.public_skills.length}
           </div>
         </button>
-      </div>
+      </div>}
 
-      {adminData.hub_status?.configured && (
+      {!controlledSection && adminData.hub_status?.configured && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs">
           <div className="min-w-0">
             <div className="font-medium text-foreground">外部 VBot Hub 热同步目录</div>
