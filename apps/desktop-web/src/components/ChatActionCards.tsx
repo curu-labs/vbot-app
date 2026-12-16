@@ -181,9 +181,9 @@ function CardShell({
     >
       <header className="flex min-h-10 items-center gap-2 border-b border-border/70 bg-muted/35 px-4 py-2">
         <span className="flex shrink-0 items-center">{icon}</span>
-        <span className={'min-w-0 text-[13px] font-semibold text-foreground ' + (wrapTitle ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate')}>{title}</span>
+        <span className={'min-w-0 text-[length:calc(13px*var(--vc-font-scale,1))] font-semibold text-foreground ' + (wrapTitle ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate')}>{title}</span>
         {badge && (
-          <span className="ml-auto max-w-[48%] shrink-0 truncate rounded-md bg-background/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border/70">
+          <span className="ml-auto max-w-[48%] shrink-0 truncate rounded-md bg-background/80 px-2 py-0.5 text-[length:calc(11px*var(--vc-font-scale,1))] font-medium text-muted-foreground ring-1 ring-border/70">
             {badge}
           </span>
         )}
@@ -747,7 +747,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
         )}
 
         {showRaw && !editing && (
-          <pre className="m-0 max-h-36 overflow-auto rounded-lg bg-muted p-2.5 font-mono text-[11px] whitespace-pre-wrap break-all text-muted-foreground">
+          <pre className="m-0 max-h-36 overflow-auto rounded-lg bg-muted p-2.5 font-mono text-[length:calc(11px*var(--vc-font-scale,1))] whitespace-pre-wrap break-all text-muted-foreground">
             {JSON.stringify(args, null, 2)}
           </pre>
         )}

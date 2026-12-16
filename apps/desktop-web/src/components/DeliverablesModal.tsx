@@ -24,7 +24,7 @@ export function DeliverablesModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[80vh] flex-col gap-0 overflow-hidden rounded-[15px] p-0 shadow-pop sm:max-w-[520px]">
-        <DialogTitle className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3.5 text-[14px] font-semibold">
+        <DialogTitle className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3.5 text-[length:calc(14px*var(--vc-font-scale,1))] font-semibold">
           <Folder size={16} className="text-muted-foreground" />
           {zh ? '交付物' : 'Deliverables'}
         </DialogTitle>

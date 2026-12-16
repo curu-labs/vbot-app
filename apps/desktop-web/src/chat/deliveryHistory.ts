@@ -1,4 +1,5 @@
 import { isOutgoing, reviewAttachments, reviewTarget } from './actionReview.ts';
+import I18n from '@vbot/ui/i18n/index.ts';
 import type { ApprovalDecision, PendingActionView, StreamEntryView } from '../transport/c2.ts';
 
 export type Delivery = {
@@ -21,7 +22,7 @@ export function deliveryFromAction(item: PendingActionView, decision?: ApprovalD
     privateFeishu: item.tool_name === 'notify_feishu',
     target: reviewTarget(item),
     service: item.preview?.server_name || item.preview?.app_id ||
-      (/feishu|lark/i.test(item.tool_name) ? '飞书' : ''),
+      (/feishu|lark/i.test(item.tool_name) ? (I18n.isZh() ? '飞书' : 'Feishu') : ''),
     status: !decision ? 'pending' : decision === 'deny' ? 'declined' : 'approved',
     time: item.created_at_ms,
   };

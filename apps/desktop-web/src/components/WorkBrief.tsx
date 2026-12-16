@@ -74,13 +74,13 @@ export function WorkBrief({ open, onClose, bots, controller, pendingItems, perio
   const others = bots.filter(b => b.turn_status === 'running' ||
     (isBotUnread(b) && !recent.some(row => row.bot.bot_id === b.bot_id)));
   const format = new Intl.DateTimeFormat(language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const rowClass = 'flex w-full min-w-0 items-center gap-3 border-b border-border px-1 py-3 text-left text-[13.5px] last:border-0 hover:bg-muted';
+  const rowClass = 'flex w-full min-w-0 items-center gap-3 border-b border-border px-1 py-3 text-left text-[length:calc(13.5px*var(--vc-font-scale,1))] last:border-0 hover:bg-muted';
   const tag = 'mt-5 mb-1 text-xs font-medium text-muted-foreground';
   const go = (cb: () => void) => { onClose(); cb(); };
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
       <DialogContent data-slot="work-brief" className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden rounded-[15px] p-0 sm:max-w-[512px]">
-        <DialogTitle className="flex min-h-14 items-center gap-2 border-b border-border px-5 pr-12 text-[15px]">
+        <DialogTitle className="flex min-h-14 items-center gap-2 border-b border-border px-5 pr-12 text-[length:calc(15px*var(--vc-font-scale,1))]">
           <BookOpen size={17} />{zh ? '工作简报' : 'Team brief'}
         </DialogTitle>
         <div className="min-h-0 overflow-auto px-5 pt-4 pb-6">

@@ -32,7 +32,7 @@ export function TeammateStart({ bot, controller, appsRev, onGrants }: {
     requestAnimationFrame(() => document.getElementById('input')?.focus());
   };
   return (
-    <div data-slot="teammate-start" className="w-full max-w-[398px] text-left text-[13px]">
+    <div data-slot="teammate-start" className="w-full max-w-[398px] text-left text-[length:calc(13px*var(--vc-font-scale,1))]">
       <p className="mb-1 px-2 text-xs text-muted-foreground">{zh ? '选一句，补充材料后发送' : 'Pick a prompt and add your material'}</p>
       {examples.map(text => (
         <button key={text} type="button" onClick={() => insert(text)}

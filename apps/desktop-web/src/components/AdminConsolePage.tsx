@@ -416,7 +416,7 @@ export function AdminConsolePage({
           {(isDesktopHost || ssoAvailable) && (
             <div className="space-y-2">
               {!isDesktopHost && localLoginEnabled && (
-                <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <div className="flex items-center gap-2 text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
                   <span className="h-px flex-1 bg-border" />
                   <span>{zh ? '或' : 'OR'}</span>
                   <span className="h-px flex-1 bg-border" />
@@ -478,14 +478,14 @@ export function AdminConsolePage({
           </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{zh ? 'VBot 管理后台' : 'VBot Admin'}</div>
-            <div className="truncate font-mono text-[11px] text-muted-foreground">controld · {rt?.single_org_id || overview?.self_org_id || 'default'}</div>
+            <div className="truncate font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">controld · {rt?.single_org_id || overview?.self_org_id || 'default'}</div>
           </div>
         </div>
 
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label={zh ? '管理后台导航' : 'Admin navigation'}>
           {navGroups.map((group) => (
             <div key={group.heading} className="space-y-1">
-              <div className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+              <div className="px-2.5 pb-1 text-[length:calc(11px*var(--vc-font-scale,1))] font-medium tracking-wide text-muted-foreground uppercase">
                 {group.heading}
               </div>
               {group.items.map((item) => {
@@ -502,7 +502,7 @@ export function AdminConsolePage({
                       onSelectSection(item.id);
                     }}
                     className={cn(
-                      'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors',
+                      'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[length:calc(13px*var(--vc-font-scale,1))] transition-colors',
                       active
                         ? 'bg-primary/12 font-medium text-primary'
                         : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -511,7 +511,7 @@ export function AdminConsolePage({
                     <Icon className="size-4 shrink-0" />
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                     {item.badge !== undefined && (
-                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
                         {item.badge}
                       </span>
                     )}
@@ -535,7 +535,7 @@ export function AdminConsolePage({
         <WindowControls />
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
           <div className="min-w-0">
-            <h1 className="m-0 truncate text-[15px] font-semibold">{sectionMeta[section].title}</h1>
+            <h1 className="m-0 truncate text-[length:calc(15px*var(--vc-font-scale,1))] font-semibold">{sectionMeta[section].title}</h1>
             <p className="m-0 truncate text-xs text-muted-foreground">{sectionMeta[section].desc}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -784,7 +784,7 @@ export function AdminConsolePage({
                             <tr key={m.sandbox_id} className="border-b border-border/60 last:border-0">
                               <td className="py-2.5 pr-3">
                                 <div className="font-mono font-medium">{m.sandbox_id}</div>
-                                <div className="max-w-xs truncate font-mono text-[11px] text-muted-foreground" title={m.workspace_dir}>
+                                <div className="max-w-xs truncate font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground" title={m.workspace_dir}>
                                   {m.workspace_dir}
                                 </div>
                               </td>
@@ -794,7 +794,7 @@ export function AdminConsolePage({
                                 <span className="inline-flex items-center gap-1.5">
                                   <i className={cn('size-2 rounded-full', m.online ? 'bg-success' : m.status === 'ready' ? 'bg-warning' : 'bg-muted-foreground/40')} aria-hidden />
                                   <span className="font-medium">{m.status}</span>
-                                  {m.online && <span className="text-[11px] text-success">({zh ? '在线' : 'online'})</span>}
+                                  {m.online && <span className="text-[length:calc(11px*var(--vc-font-scale,1))] text-success">({zh ? '在线' : 'online'})</span>}
                                 </span>
                               </td>
                               <td className="py-2.5 pr-3 text-muted-foreground">{formatTime(m.last_active_ms)}</td>
@@ -846,7 +846,7 @@ export function AdminConsolePage({
                                 <td className="max-w-xs truncate py-2.5 pr-3 font-mono" title={r.runner_id}>{r.runner_id}</td>
                                 <td className="py-2.5 pr-3 font-mono">{r.owner_user_id}</td>
                                 <td className="py-2.5 pr-3">
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px]">
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[length:calc(11px*var(--vc-font-scale,1))]">
                                     {isVM ? <Server className="size-3" /> : <Laptop className="size-3" />}
                                     {isVM ? (zh ? '云电脑' : 'Cloud VM') : (zh ? '桌面端' : 'Desktop')}
                                   </span>
@@ -895,7 +895,7 @@ export function AdminConsolePage({
                     <div className="flex items-start justify-between gap-3 rounded-lg border border-border/70 bg-background p-3">
                       <div className="space-y-0.5">
                         <div className="text-xs font-medium text-foreground">{zh ? '允许私网 / 内网 MCP 与代码托管地址' : 'Allow private/internal MCP endpoints'}</div>
-                        <p className="m-0 text-[11px] text-muted-foreground">
+                        <p className="m-0 text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
                           {zh ? '内网私有部署对接自建 Gitea / Plane / MCP 时开启；公网环境建议关闭以防 SSRF。' : 'Enable only for trusted private networks hosting internal Gitea/Plane/MCP servers.'}
                         </p>
                       </div>
@@ -910,7 +910,7 @@ export function AdminConsolePage({
                   </div>
 
                   <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
                       {settingsData?.quotas.updated_by
                         ? (zh
                           ? `上次由 ${settingsData.quotas.updated_by} 修改于 ${formatTime(settingsData.quotas.updated_at_ms)}`
@@ -1158,7 +1158,7 @@ export function AdminConsolePage({
                                 <td className="py-2.5 pr-3 font-mono text-muted-foreground">
                                   {[l.target_type, l.target_id].filter(Boolean).join(': ') || '—'}
                                 </td>
-                                <td className="max-w-sm truncate py-2.5 font-mono text-[11px] text-muted-foreground" title={JSON.stringify(l.detail)}>
+                                <td className="max-w-sm truncate py-2.5 font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground" title={JSON.stringify(l.detail)}>
                                   {l.detail && Object.keys(l.detail).length > 0 ? JSON.stringify(l.detail) : '—'}
                                 </td>
                               </tr>

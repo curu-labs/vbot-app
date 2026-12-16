@@ -50,7 +50,7 @@ export function DeliveryStatus({ row, deliveries, onReview, onOpenWork }: Pick<D
   const target = row.privateFeishu ? (zh ? '已绑定的飞书私聊' : 'Linked Feishu DM')
     : [service, row.target].filter(Boolean).join(' · ');
   return (
-    <div data-slot="delivery-status" className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-4 py-3 text-[13px] @max-[440px]/desktop-stage:px-2.5">
+    <div data-slot="delivery-status" className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-4 py-3 text-[length:calc(13px*var(--vc-font-scale,1))] @max-[440px]/desktop-stage:px-2.5">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
         <span className={'inline-flex items-center gap-1.5 ' + tone} role="status"><Icon size={15}/>{status}</span>
         {isFeishu && <img src={feishu} alt="" className="size-[15px] shrink-0"/>}
@@ -58,7 +58,7 @@ export function DeliveryStatus({ row, deliveries, onReview, onOpenWork }: Pick<D
         {sent && <time className="text-xs text-muted-foreground">{new Date(row.time).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' })}</time>}
       </div>
       {row.status === 'pending' && row.actionId ? (
-        <Button type="button" className="h-[33px] px-3.5 text-[13px]" onClick={() => onReview(row.actionId!)}>
+        <Button type="button" className="h-[33px] px-3.5 text-[length:calc(13px*var(--vc-font-scale,1))]" onClick={() => onReview(row.actionId!)}>
           <Send size={14}/>{zh ? '核对并发送' : 'Review and send'}
         </Button>
       ) : row.status !== 'declined' && (
@@ -70,7 +70,7 @@ export function DeliveryStatus({ row, deliveries, onReview, onOpenWork }: Pick<D
       {show && (
         <Dialog open onOpenChange={setShow}>
           <DialogContent className="gap-4 p-5 sm:max-w-[456px]">
-            <DialogTitle className="flex items-center gap-2 text-[15px]"><Icon className={tone} size={18}/>{status}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2 text-[length:calc(15px*var(--vc-font-scale,1))]"><Icon className={tone} size={18}/>{status}</DialogTitle>
             <DialogDescription className="break-words">
               {sent ? (zh ? '应用已返回消息编号。' : 'The app returned a message ID.')
                 : (zh ? '暂未取得可验证的发送回执。查询只会读取工作记录，不会重新发送。' : 'No verified receipt yet. Checking the activity never resends a message.')}
@@ -116,14 +116,14 @@ export function ChatDeliverable({ item, botId, controller, timestamp, task, ...c
             {(report || pdf) && (
               <span className="@container flex aspect-[3.8] max-h-[158px] min-h-[84px] w-full flex-col items-start justify-center gap-1 bg-cover bg-[70%_center] bg-no-repeat px-[6.4%] text-[#1d3335] dark:brightness-[.83] dark:saturate-75"
                 style={{ backgroundImage: 'url(' + cover + ')' }}>
-                <span className="flex items-center gap-2 font-mono text-[10.5px] leading-normal font-semibold tracking-[.16em] before:h-0.5 before:w-4 before:bg-current">{heading}</span>
+                <span className="flex items-center gap-2 font-mono text-[length:calc(10.5px*var(--vc-font-scale,1))] leading-normal font-semibold tracking-[.16em] before:h-0.5 before:w-4 before:bg-current">{heading}</span>
                 <span title={title} className="max-w-[64%] truncate text-[clamp(21px,5cqw,30px)] leading-[1.32] font-semibold tracking-wide">{title}</span>
                 {date && Number.isFinite(date.getTime()) && (
-                  <span className="font-mono text-[12px]">{date.toLocaleDateString(language, { year: 'numeric', month: '2-digit', day: '2-digit' })}</span>
+                  <span className="font-mono text-[length:calc(12px*var(--vc-font-scale,1))]">{date.toLocaleDateString(language, { year: 'numeric', month: '2-digit', day: '2-digit' })}</span>
                 )}
               </span>
             )}
-            <span className="flex min-h-12 items-center gap-2.5 py-2 pr-14 pl-4 text-[13px]">
+            <span className="flex min-h-12 items-center gap-2.5 py-2 pr-14 pl-4 text-[length:calc(13px*var(--vc-font-scale,1))]">
               <Icon size={17} className="shrink-0 text-link"/>
               <span className="min-w-0 truncate">{name}</span>
               {typeof item.size_bytes === 'number' && item.size_bytes >= 0 && <span className="shrink-0 text-xs text-muted-foreground">{formatFileSize(item.size_bytes)}</span>}
@@ -139,7 +139,7 @@ export function ChatDeliverable({ item, botId, controller, timestamp, task, ...c
           </div>
         ))}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-[12.5px] text-muted-foreground [&>button]:inline-flex [&>button]:h-7 [&>button]:items-center [&>button]:gap-1.5 [&>button]:rounded [&>button]:px-1 [&>button:hover]:text-link">
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-[length:calc(12.5px*var(--vc-font-scale,1))] text-muted-foreground [&>button]:inline-flex [&>button]:h-7 [&>button]:items-center [&>button]:gap-1.5 [&>button]:rounded [&>button]:px-1 [&>button:hover]:text-link">
         <button type="button" onClick={() => controls.onOpenRoutines({ botId, title, task: task || '' })}>
           <CalendarClock size={15}/>{zh ? '每周照此办理' : 'Repeat weekly'}
         </button>

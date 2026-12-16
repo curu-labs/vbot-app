@@ -1,9 +1,9 @@
-import enUS from './locales/en-US';
-import zhCN from './locales/zh-CN';
-import type { SupportedLanguage } from './resolveLanguage';
+import enUS from './locales/en-US.ts';
+import zhCN from './locales/zh-CN.ts';
+import type { SupportedLanguage } from './resolveLanguage.ts';
 
-export { resolveLanguage } from './resolveLanguage';
-export type { SupportedLanguage, UiLanguage } from './resolveLanguage';
+export { resolveLanguage } from './resolveLanguage.ts';
+export type { SupportedLanguage, UiLanguage } from './resolveLanguage.ts';
 
 const resources: Record<SupportedLanguage, unknown> = {
   'en-US': enUS,
@@ -42,6 +42,11 @@ export default class I18n {
 
   static getCurrentLanguage(): SupportedLanguage {
     return I18n.language;
+  }
+
+  /** 给非组件代码（工具函数、抛出的错误）按当前语言选中/英文文案；组件里用 useI18n().language。 */
+  static isZh(): boolean {
+    return I18n.language.startsWith('zh');
   }
 
   static t(key: string, ...args: unknown[]): string {

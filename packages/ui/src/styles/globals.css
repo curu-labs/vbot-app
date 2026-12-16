@@ -208,28 +208,30 @@
   --vc-mode-accept: oklch(0.667 0.168 293.7);
   --vc-mode-danger: oklch(0.643 0.15 24.6);
 
-  /* 字体与排版 */
+  /* 字体与排版；--vc-font-*-user 由桌面外观设置写入（值以逗号结尾），未设置时展开为空 */
   --vc-font-sans:
+    var(--vc-font-sans-user,)
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI",
     "PingFang SC", sans-serif;
   --vc-font-mono:
+    var(--vc-font-mono-user,)
     "SF Mono", "JetBrains Mono", SFMono-Regular, Menlo, Consolas,
     "Liberation Mono", monospace;
 
-  /* 字号与行高（固定像素值待后续优化） */
-  --vc-text-2xs: 10px;
+  /* 字号与行高；--vc-font-scale 由桌面外观设置写入（字号 / 13） */
+  --vc-text-2xs: calc(10px * var(--vc-font-scale, 1));
   --vc-text-2xs-line-height: 1.35;
-  --vc-text-xs: 11px;
+  --vc-text-xs: calc(11px * var(--vc-font-scale, 1));
   --vc-text-xs-line-height: 1.4;
-  --vc-text-sm: 12px;
+  --vc-text-sm: calc(12px * var(--vc-font-scale, 1));
   --vc-text-sm-line-height: 1.45;
-  --vc-text-base: 13px;
+  --vc-text-base: calc(13px * var(--vc-font-scale, 1));
   --vc-text-base-line-height: 1.5;
-  --vc-text-lg: 15px;
+  --vc-text-lg: calc(15px * var(--vc-font-scale, 1));
   --vc-text-lg-line-height: 1.45;
-  --vc-text-xl: 18px;
+  --vc-text-xl: calc(18px * var(--vc-font-scale, 1));
   --vc-text-xl-line-height: 1.4;
-  --vc-text-2xl: 22px;
+  --vc-text-2xl: calc(22px * var(--vc-font-scale, 1));
   --vc-text-2xl-line-height: 1.3;
 
   /* 间距 */
@@ -398,6 +400,8 @@
     background-color: var(--vc-background);
     color: var(--vc-foreground);
     font-family: var(--vc-font-sans);
+    /* 浏览器默认 16px；没写 text-* 的文字继承它，也要跟随字号设置缩放 */
+    font-size: calc(16px * var(--vc-font-scale, 1));
   }
 
   button:not(:disabled),

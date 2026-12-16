@@ -1,8 +1,10 @@
 import './index.css';
 import { registerHostBridge } from '@vbot/ui/bridge';
+import { initDesktopAppearance } from './desktopAppearance.ts';
 import { initDesktopTheme } from './desktopTheme.ts';
 
 initDesktopTheme();
+initDesktopAppearance();
 
 async function bootstrapDesktopWebview(): Promise<void> {
   if (typeof window !== 'undefined') {

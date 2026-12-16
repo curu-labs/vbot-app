@@ -1,4 +1,5 @@
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import I18n from '@vbot/ui/i18n/index.ts';
 
 type Cloud = Pick<CloudBotBridgeController, 'callCloudRpc'>;
 interface WorkspaceSnapshot {
@@ -30,6 +31,6 @@ export async function readCloudFile(controller: Cloud, runnerId: string, path: s
   const result = await controller.callCloudRpc<{ path: string; content: string }>('workspace.read_file', {
     runner_id: runnerId, path: path.replace(/^\/workspace\//, ''),
   });
-  if (typeof result?.content !== 'string') throw new Error('云端未返回文件内容。');
+  if (typeof result?.content !== 'string') throw new Error(I18n.isZh() ? '云端未返回文件内容。' : 'The cloud returned no file content.');
   return result;
 }

@@ -4,6 +4,7 @@ import { Button } from '@vbot/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@vbot/ui/components/dialog';
 import { Input } from '@vbot/ui/components/input';
 import { SwitchControl } from '@vbot/ui/components/SwitchControl';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { BotSummary, UpdateBotParams } from '../botClient.ts';
 import { ALL_TOOLS, TOOL_GROUPS, enabledToolNames, toAllowlist, unknownToolNames } from './botToolCatalog.ts';
@@ -22,6 +23,7 @@ interface Props {
 
 /** 「工具范围与必审规则」：工具用清单勾选，规则一条一条添加，改动即时保存。 */
 export function BotToolScopeSection({ bot, onUpdate }: Props) {
+  const zh = useI18n().language.startsWith('zh');
   const allowlist = bot.tools_allowlist ?? [];
   const rules = bot.require_rules ?? [];
   const extras = unknownToolNames(allowlist);
@@ -60,40 +62,40 @@ export function BotToolScopeSection({ bot, onUpdate }: Props) {
   const addRule = (raw: string) => {
     const rule = raw.trim();
     if (!rule) return;
-    if (rules.includes(rule)) return setRuleErr('这条规则已经添加过了。');
+    if (rules.includes(rule)) return setRuleErr(zh ? '这条规则已经添加过了。' : 'This rule has already been added.');
     try {
       new RegExp(rule); // shortcut: 只能按 JS 语法检查，后端是 Go 正则（不支持 (?=…) 这类断言）；有校验接口后改为服务端校验
     } catch {
-      return setRuleErr('不是有效的正则表达式，请检查括号和转义。');
+      return setRuleErr(zh ? '不是有效的正则表达式，请检查括号和转义。' : 'Not a valid regular expression. Check your brackets and escaping.');
     }
     setRuleErr(null);
     setRuleText('');
-    void run({ require_rules: [...rules, rule] }, '必审规则已添加');
+    void run({ require_rules: [...rules, rule] }, zh ? '必审规则已添加' : 'Review rule added');
   };
 
   return (
     <div className="space-y-4 pt-3">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-medium text-foreground">工具白名单</div>
+          <div className="font-medium text-foreground">{zh ? '工具白名单' : 'Tool allowlist'}</div>
           <div className="text-xs text-muted-foreground">
             {saved.length === 0
-              ? `未设白名单，${ALL_TOOLS.length} 个工具都能调用`
-              : `只允许 ${enabled.size} / ${ALL_TOOLS.length} 个工具`}
+              ? (zh ? `未设白名单，${ALL_TOOLS.length} 个工具都能调用` : `No allowlist set; all ${ALL_TOOLS.length} tools can be used`)
+              : (zh ? `只允许 ${enabled.size} / ${ALL_TOOLS.length} 个工具` : `Only ${enabled.size} / ${ALL_TOOLS.length} tools allowed`)}
           </div>
         </div>
         <Button type="button" size="sm" variant="outline" onClick={openPicker}>
-          选择工具
+          {zh ? '选择工具' : 'Choose tools'}
         </Button>
       </div>
 
       <div className="space-y-2 border-t border-border/60 pt-3">
         <div>
           <div className="font-medium text-foreground">
-            必审规则 {rules.length > 0 && <span className="font-normal tabular-nums text-muted-foreground">{rules.length}</span>}
+            {zh ? '必审规则' : 'Review rules'} {rules.length > 0 && <span className="font-normal tabular-nums text-muted-foreground">{rules.length}</span>}
           </div>
           <div className="text-xs text-muted-foreground">
-            操作的工具名或参数命中规则时，先等你确认再执行。规则写成正则表达式。
+            {zh ? '操作的工具名或参数命中规则时，先等你确认再执行。规则写成正则表达式。' : 'When a tool name or its arguments match a rule, it waits for your confirmation before running. Write rules as regular expressions.'}
           </div>
         </div>
 
@@ -107,8 +109,8 @@ export function BotToolScopeSection({ bot, onUpdate }: Props) {
                   size="icon-sm"
                   variant="ghost"
                   disabled={busy}
-                  aria-label={`删除规则 ${rule}`}
-                  onClick={() => void run({ require_rules: rules.filter((r) => r !== rule) }, '必审规则已删除')}
+                  aria-label={zh ? `删除规则 ${rule}` : `Delete rule ${rule}`}
+                  onClick={() => void run({ require_rules: rules.filter((r) => r !== rule) }, zh ? '必审规则已删除' : 'Review rule deleted')}
                 >
                   <X />
                 </Button>
@@ -130,23 +132,23 @@ export function BotToolScopeSection({ bot, onUpdate }: Props) {
               setRuleText(e.target.value);
               setRuleErr(null);
             }}
-            aria-label="新的必审规则"
+            aria-label={zh ? '新的必审规则' : 'New review rule'}
             aria-invalid={ruleErr ? true : undefined}
-            placeholder={'例如 git\\s+push'}
+            placeholder={zh ? '例如 git\\s+push' : 'e.g. git\\s+push'}
             autoComplete="off"
             spellCheck={false}
             className="font-mono text-xs"
           />
           <Button type="submit" size="sm" variant="outline" disabled={busy || !ruleText.trim()}>
             <Plus data-icon="inline-start" />
-            添加
+            {zh ? '添加' : 'Add'}
           </Button>
         </form>
         {ruleErr && <p role="alert" className="m-0 text-xs text-destructive">{ruleErr}</p>}
 
         {SUGGESTED_RULES.some((s) => !rules.includes(s.rule)) && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            常用：
+            {zh ? '常用：' : 'Common:'}
             {SUGGESTED_RULES.filter((s) => !rules.includes(s.rule)).map((s) => (
               <button
                 key={s.rule}
@@ -166,30 +168,32 @@ export function BotToolScopeSection({ bot, onUpdate }: Props) {
         {/* 标题和底栏固定，只有列表滚动 */}
         <DialogContent data-slot="tool-scope-dialog" className="flex max-h-[min(86dvh,44rem)] flex-col gap-3 overflow-hidden sm:max-w-2xl">
           <DialogHeader className="shrink-0 pr-8">
-            <DialogTitle className="text-base">工具白名单</DialogTitle>
+            <DialogTitle className="text-base">{zh ? '工具白名单' : 'Tool allowlist'}</DialogTitle>
             <DialogDescription>
-              只有开启的工具才能被调用，全部开启则不设限。记忆、定时任务、交付文件等基础能力和已连接应用的工具不在白名单管理范围内，始终可用。
+              {zh
+                ? '只有开启的工具才能被调用，全部开启则不设限。记忆、定时任务、交付文件等基础能力和已连接应用的工具不在白名单管理范围内，始终可用。'
+                : 'Only enabled tools can be used; enabling all means no restriction. Core capabilities such as memory, scheduled tasks and deliverables, plus tools from connected apps, are not managed by the allowlist and are always available.'}
             </DialogDescription>
           </DialogHeader>
 
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-sm">
             <span className="text-muted-foreground">
-              已开启 <b className="font-semibold text-foreground tabular-nums">{draft.size}</b> / {ALL_TOOLS.length}
+              {zh ? '已开启' : 'Enabled'} <b className="font-semibold text-foreground tabular-nums">{draft.size}</b> / {ALL_TOOLS.length}
             </span>
             <span className="flex gap-1">
               <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(new Set(ALL_TOOLS.map((t) => t.name)))}>
-                全部开启
+                {zh ? '全部开启' : 'Enable all'}
               </Button>
               <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(new Set(ALL_TOOLS.filter((t) => t.readOnly).map((t) => t.name)))}>
-                只留只读
+                {zh ? '只留只读' : 'Read-only only'}
               </Button>
             </span>
           </div>
 
           <div className="-mx-1 min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain px-1">
             {TOOL_GROUPS.map((group) => (
-              <section key={group.id} aria-label={group.title} className="space-y-1.5">
-                <h3 className="m-0 text-xs font-medium text-muted-foreground">{group.title}</h3>
+              <section key={group.id} aria-label={zh ? group.title : group.titleEn} className="space-y-1.5">
+                <h3 className="m-0 text-xs font-medium text-muted-foreground">{zh ? group.title : group.titleEn}</h3>
                 {group.tools.map((t) => {
                   const on = draft.has(t.name);
                   return (
@@ -204,19 +208,19 @@ export function BotToolScopeSection({ bot, onUpdate }: Props) {
                           className="-my-1 -ml-1 min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
                         >
                           <span className="flex items-center gap-2">
-                            <span className={cn('truncate text-sm font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>{t.title}</span>
+                            <span className={cn('truncate text-sm font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>{zh ? t.title : t.titleEn}</span>
                             <span className="shrink-0 font-mono text-2xs text-muted-foreground">{t.name}</span>
                             <span className={cn('shrink-0 rounded px-1.5 text-xs', t.readOnly ? 'text-muted-foreground' : 'bg-warning/10 text-warning')}>
-                              {t.readOnly ? '只读' : '会产生改动'}
+                              {t.readOnly ? (zh ? '只读' : 'Read-only') : (zh ? '会产生改动' : 'Makes changes')}
                             </span>
                           </span>
-                          <span className="mt-0.5 block text-xs text-muted-foreground">{t.desc}</span>
+                          <span className="mt-0.5 block text-xs text-muted-foreground">{zh ? t.desc : t.descEn}</span>
                         </button>
                         <SwitchControl
                           checked={on}
                           disabled={on && onCount === 1}
                           slot="tool-scope-switch"
-                          label={`${on ? '关闭' : '开启'}${t.title}`}
+                          label={`${on ? (zh ? '关闭' : 'Disable ') : (zh ? '开启' : 'Enable ')}${zh ? t.title : t.titleEn}`}
                           onToggle={() => toggle(t.name)}
                         />
                       </div>
@@ -228,16 +232,16 @@ export function BotToolScopeSection({ bot, onUpdate }: Props) {
           </div>
 
           <DialogFooter className="shrink-0">
-            <Button type="button" variant="outline" onClick={() => setPickerOpen(false)}>取消</Button>
+            <Button type="button" variant="outline" onClick={() => setPickerOpen(false)}>{zh ? '取消' : 'Cancel'}</Button>
             <Button
               type="button"
               disabled={busy || !changed}
               onClick={() => {
                 setPickerOpen(false);
-                void run({ tools_allowlist: draftList }, '工具白名单已更新');
+                void run({ tools_allowlist: draftList }, zh ? '工具白名单已更新' : 'Tool allowlist updated');
               }}
             >
-              保存
+              {zh ? '保存' : 'Save'}
             </Button>
           </DialogFooter>
         </DialogContent>

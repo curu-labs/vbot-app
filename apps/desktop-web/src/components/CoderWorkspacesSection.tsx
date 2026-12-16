@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Code2, ExternalLink, Play, RefreshCw } from 'lucide-react';
 import { CodingGate } from './CodingGate.tsx';
 import { cn } from '@vbot/ui/lib/utils';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
 
@@ -14,6 +15,7 @@ interface CoderWorkspacesSectionProps {
 }
 
 export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: CoderWorkspacesSectionProps) {
+  const zh = useI18n().language.startsWith('zh');
   const botId = bot.bot_id;
   const [busy, setBusy] = useState(false);
   const [coderWorkspaces, setCoderWorkspaces] = useState<
@@ -85,7 +87,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <Code2 className="size-3.5 text-primary" />
-            K8s Coder 常驻工作区 & VCoder Cloud 研发任务
+            {zh ? 'K8s Coder 常驻工作区 & VCoder Cloud 研发任务' : 'K8s Coder persistent workspaces & VCoder Cloud dev tasks'}
           </span>
           <button
             type="button"
@@ -93,13 +95,15 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
             className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
           >
             <RefreshCw className="size-3" />
-            刷新
+            {zh ? '刷新' : 'Refresh'}
           </button>
         </div>
 
         {coderWorkspaces.length === 0 ? (
           <p className="m-0 text-2xs text-muted-foreground">
-            已连接个人 Coder 令牌；将此连接授权给当前同事后即可查看并按需唤醒你的常驻 Coder 工作区。
+            {zh
+              ? '已连接个人 Coder 令牌；将此连接授权给当前同事后即可查看并按需唤醒你的常驻 Coder 工作区。'
+              : 'Personal Coder token connected. Authorize this connection for the current teammate to view and wake your persistent Coder workspaces on demand.'}
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -124,7 +128,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                   </span>
                   {ws.runner_online && (
                     <span className="rounded bg-primary/15 px-1.5 py-0.2 text-primary">
-                      Runner 在线
+                      {zh ? 'Runner 在线' : 'Runner online'}
                     </span>
                   )}
                 </div>
@@ -149,8 +153,8 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                         }
                         onStatus(
                           res?.woke_from_sleep
-                            ? `已唤醒 Coder 工作区 ${ws.name}`
-                            : `Coder 工作区 ${ws.name} 已处于运行态`,
+                            ? (zh ? `已唤醒 Coder 工作区 ${ws.name}` : `Coder workspace ${ws.name} woken up`)
+                            : (zh ? `Coder 工作区 ${ws.name} 已处于运行态` : `Coder workspace ${ws.name} is already running`),
                         );
                         await loadCoderState();
                       } catch (e) {
@@ -162,7 +166,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                     className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 hover:bg-muted"
                   >
                     <Play className="size-2.5" />
-                    唤醒 / 配对命令
+                    {zh ? '唤醒 / 配对命令' : 'Wake / pairing command'}
                   </button>
                   {ws.coder_web_ide_url && (
                     <a
@@ -183,7 +187,9 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
         {pairingCmd && (
           <div className="space-y-1 rounded-lg border border-primary/30 bg-primary/5 p-2">
             <div className="text-2xs font-medium text-foreground">
-              首次在 Coder 终端执行一次写入连接凭据（此后由模板 coder_script 自动拉起）：
+              {zh
+                ? '首次在 Coder 终端执行一次写入连接凭据（此后由模板 coder_script 自动拉起）：'
+                : 'Run this once in the Coder terminal to save the connection credentials (afterwards the template coder_script starts it automatically):'}
             </div>
             <pre className="m-0 overflow-x-auto rounded bg-background p-1.5 font-mono text-2xs">
               {pairingCmd}
@@ -194,7 +200,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
         {cloudTasks.length > 0 && (
           <div className="space-y-1 pt-1">
             <div className="text-2xs font-medium text-muted-foreground">
-              最近 VCoder Cloud 独立 Worktree 研发任务
+              {zh ? '最近 VCoder Cloud 独立 Worktree 研发任务' : 'Recent VCoder Cloud isolated-worktree dev tasks'}
             </div>
             {cloudTasks.filter((tk, index) => index < 5 || tk.status.startsWith('awaiting_')).map((tk) => (
               <div
@@ -215,7 +221,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                       rel="noreferrer"
                       className="inline-flex items-center gap-0.5 text-primary hover:underline"
                     >
-                      Web IDE 接手 <ExternalLink className="size-2.5" />
+                      {zh ? 'Web IDE 接手' : 'Take over in Web IDE'} <ExternalLink className="size-2.5" />
                     </a>
                   )}
                   {tk.vscode_remote_uri && (
@@ -233,7 +239,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                       rel="noreferrer"
                       className="inline-flex items-center gap-0.5 text-emerald-500 hover:underline"
                     >
-                      查看 PR <ExternalLink className="size-2.5" />
+                      {zh ? '查看 PR' : 'View PR'} <ExternalLink className="size-2.5" />
                     </a>
                   )}
                 </div>

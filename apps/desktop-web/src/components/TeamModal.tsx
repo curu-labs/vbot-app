@@ -56,19 +56,19 @@ function TeamTools({ zh }: { zh: boolean }) {
         {zh ? `共 ${all.length} 个工具，其中 ${all.filter((t) => t.readOnly).length} 个只读` : `${all.length} tools, ${all.filter((t) => t.readOnly).length} read-only`}
       </p>
       {TOOL_GROUPS.map((group) => (
-        <section key={group.id} aria-label={group.title} className="flex flex-col gap-1.5">
-          <h3 className="m-0 px-1 text-base font-semibold">{group.title}</h3>
+        <section key={group.id} aria-label={zh ? group.title : group.titleEn} className="flex flex-col gap-1.5">
+          <h3 className="m-0 px-1 text-base font-semibold">{zh ? group.title : group.titleEn}</h3>
           <ul className={cn(card, 'm-0 list-none p-0')}>
             {group.tools.map((t) => (
               <li key={t.name} className="px-4 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="min-w-0 truncate text-base font-medium">{t.title}</span>
+                  <span className="min-w-0 truncate text-base font-medium">{zh ? t.title : t.titleEn}</span>
                   <span className="min-w-0 truncate font-mono text-sm text-muted-foreground">{t.name}</span>
                   <span className={cn(chip, 'ml-auto', t.readOnly ? 'bg-muted text-muted-foreground' : 'bg-warning/10 text-warning')}>
                     {t.readOnly ? (zh ? '只读' : 'Read-only') : (zh ? '会产生改动' : 'Makes changes')}
                   </span>
                 </div>
-                <p className="m-0 mt-0.5 text-sm leading-5 text-muted-foreground">{t.desc}</p>
+                <p className="m-0 mt-0.5 text-sm leading-5 text-muted-foreground">{zh ? t.desc : t.descEn}</p>
               </li>
             ))}
           </ul>
@@ -258,7 +258,7 @@ export function TeamModal({ open, controller, bots, connected, tab, onSelectTab,
 
         <section aria-labelledby="team-section-title" className="min-h-0 flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-6">
           <header className="pr-8">
-            <h2 id="team-section-title" className="m-0 text-[17px] leading-6 font-semibold">{meta[tab].title}</h2>
+            <h2 id="team-section-title" className="m-0 text-[length:calc(17px*var(--vc-font-scale,1))] leading-6 font-semibold">{meta[tab].title}</h2>
             <p className="mt-0.5 mb-0 max-w-xl text-base leading-5 text-muted-foreground">{meta[tab].desc}</p>
           </header>
           {error && <Alert variant="destructive"><AlertDescription className="[overflow-wrap:anywhere]">{error}</AlertDescription></Alert>}

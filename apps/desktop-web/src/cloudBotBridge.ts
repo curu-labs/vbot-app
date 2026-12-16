@@ -25,6 +25,7 @@ import {
   type Session,
 } from '@vbot/shared';
 import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/shared/rpc';
+import I18n from '@vbot/ui/i18n';
 import {
   C2ErrorCode,
   isStreamDetailKind,
@@ -166,10 +167,11 @@ export function loginUnavailable(auth: CloudAuthState): boolean {
 }
 
 function loginPrompt(auth: CloudAuthState): string {
-  if (loginUnavailable(auth)) return '本环境暂未开放登录。';
+  const zh = I18n.isZh();
+  if (loginUnavailable(auth)) return zh ? '本环境暂未开放登录。' : 'Sign-in is not available in this environment.';
   return auth.ssoEnabled || auth.devLoginEnabled
-    ? '控制面已启用鉴权，请点击下方一键登录连接。'
-    : '控制面已启用鉴权，请填写有效访问令牌后连接。';
+    ? (zh ? '控制面已启用鉴权，请点击下方一键登录连接。' : 'The control plane requires authentication. Use the sign-in button below to connect.')
+    : (zh ? '控制面已启用鉴权，请填写有效访问令牌后连接。' : 'The control plane requires authentication. Enter a valid access token to connect.');
 }
 
 /** Session state the drawer and the stream view read (from history and events). */
@@ -225,8 +227,12 @@ const FALLBACK_PLATFORM_MODELS: readonly PlatformModel[] = [
   { id: 'claude-opus-5.5', tier: 'heavy' },
 ];
 
-const NO_RESIDENT_SESSION_ERROR = '还没有打开同事的会话：请先在左侧选择一位同事再发送。';
-const RESIDENT_SESSION_ONLY = '每位同事只有一个常驻会话，不支持新建、删除或分叉对话。';
+const noResidentSessionError = () => I18n.isZh()
+  ? '还没有打开同事的会话：请先在左侧选择一位同事再发送。'
+  : 'No teammate conversation is open. Select a teammate on the left before sending.';
+const residentSessionOnly = () => I18n.isZh()
+  ? '每位同事只有一个常驻会话，不支持新建、删除或分叉对话。'
+  : 'Each teammate has a single ongoing conversation. Creating, deleting or forking conversations is not supported.';
 
 declare global {
   interface Window {
@@ -793,7 +799,7 @@ export class CloudBotBridgeController {
 
     ws.onerror = () => {
       if (this.socket !== ws) return;
-      this.lastError = `无法连接到云端控制面 (${this.config.serverUrl})`;
+      this.lastError = (I18n.isZh() ? `无法连接到云端控制面 (${this.config.serverUrl})` : `Can't connect to the cloud control plane (${this.config.serverUrl})`);
       this.notifyListeners();
     };
 
@@ -817,7 +823,7 @@ export class CloudBotBridgeController {
           return;
         }
         this.connectionStatus = 'disconnected';
-        this.lastError = '登录已失效，请重新登录。';
+        this.lastError = I18n.isZh() ? '登录已失效，请重新登录。' : 'Your session has expired. Please sign in again.';
         this.notifyListeners();
       });
     };
@@ -884,7 +890,7 @@ export class CloudBotBridgeController {
     timeoutMs = cloudRpcTimeoutMs(method, params),
   ): Promise<T> {
     if (!this.socket || this.socket.readyState !== WS_OPEN) {
-      throw new Error('尚未连接到云端控制面');
+      throw new Error(I18n.isZh() ? '尚未连接到云端控制面' : 'Not connected to the cloud control plane.');
     }
     const generation = this.connectionGeneration;
     this.rpcSeq += 1;
@@ -981,7 +987,7 @@ export class CloudBotBridgeController {
   private emitSessionLists(): void {
     const titled = this.sessions.map((s) => ({
       id: s.session_id,
-      title: this.botBySession.get(s.session_id)?.name || '数字员工',
+      title: this.botBySession.get(s.session_id)?.name || (I18n.isZh() ? '数字员工' : 'Teammate'),
       createdAt: new Date(s.created_at_ms).toISOString(),
       updatedAt: new Date(s.updated_at_ms || s.created_at_ms).toISOString(),
     }));
@@ -1538,7 +1544,7 @@ export class CloudBotBridgeController {
           replyOk({ canRestore: false, filesChanged: [], insertions: 0, deletions: 0 });
           return;
         case 'editHistoryMessage':
-          replyErr('rejected', '数字员工的对话不支持回退或改写历史消息。');
+          replyErr('rejected', I18n.isZh() ? '数字员工的对话不支持回退或改写历史消息。' : "A teammate's conversation can't be rewound or edited.");
           return;
         default:
           replyErr('unknown_method', `Unsupported RPC method: ${req.method}`);
@@ -1576,7 +1582,7 @@ export class CloudBotBridgeController {
       inbox.rejected(localId);
       if (queued) this.emitQueueSnapshot(sessionId);
       if (err instanceof RpcError && err.isQuotaExceeded) {
-        throw new Error(`已超出今日用量或速率限制，请稍后再试（${err.message}）`);
+        throw new Error(I18n.isZh() ? `已超出今日用量或速率限制，请稍后再试（${err.message}）` : `Daily usage or rate limit exceeded. Please try again later (${err.message}).`);
       }
       throw err;
     }
@@ -1588,7 +1594,7 @@ export class CloudBotBridgeController {
     decision: Omit<ApprovalRespondParams, 'action_id'> | Omit<QuestionRespondParams, 'action_id'>,
   ): Promise<void> {
     const { session_id: sid, tool_call_id: callId, action_id: id } = item;
-    if (this.responding.has(id)) throw new Error('正在提交此待办，请稍候。');
+    if (this.responding.has(id)) throw new Error(I18n.isZh() ? '正在提交此待办，请稍候。' : 'This item is already being submitted. Please wait.');
     const updateCard = (error?: string) => {
       const card = this.findAction(sid, callId, id);
       if (card) this.showAction(sid, card, Date.now(), error);
@@ -1598,10 +1604,10 @@ export class CloudBotBridgeController {
     try {
       updateCard();
       const question = 'answers' in decision;
-      if (item.kind !== (question ? 'question' : 'approval')) throw new Error('请选择与待办类型匹配的操作。');
-      if (question && missingRequiredAnswer(item, decision.answers)) throw new Error('请回答所有必答问题。');
+      if (item.kind !== (question ? 'question' : 'approval')) throw new Error(I18n.isZh() ? '请选择与待办类型匹配的操作。' : 'Choose an action that matches this item.');
+      if (question && missingRequiredAnswer(item, decision.answers)) throw new Error(I18n.isZh() ? '请回答所有必答问题。' : 'Answer all required questions.');
       if (!question && decision.decision === 'allow_always' && !canRememberAction(item)) {
-        throw new Error('此操作需要逐次确认。');
+        throw new Error(I18n.isZh() ? '此操作需要逐次确认。' : 'This action needs confirmation each time.');
       }
       const result = await submitPendingAction(id,
         () => this.callCloudRpc<ActionRespondResult>(question ? 'question.respond' : 'approval.respond', {
@@ -1610,7 +1616,7 @@ export class CloudBotBridgeController {
         () => this.callCloudRpc<{ items: PendingActionView[] }>('pending.list', {}),
       );
       this.hideAction(sid, callId, id);
-      if (result === 'alreadyHandled') throw new Error('该待办已在其他入口处理。');
+      if (result === 'alreadyHandled') throw new Error(I18n.isZh() ? '该待办已在其他入口处理。' : 'This item was already handled elsewhere.');
     } catch (error) {
       failure = pendingActionError(error);
       throw error;
@@ -1669,7 +1675,7 @@ export class CloudBotBridgeController {
         case 'deleteHistory':
         case 'forkSession':
         case 'forkThread':
-          throw new Error(RESIDENT_SESSION_ONLY);
+          throw new Error(residentSessionOnly());
 
         case 'send': {
           requestSelectionGeneration = this.sessionSelectionGeneration;
@@ -1678,7 +1684,7 @@ export class CloudBotBridgeController {
           if (!rawContent.trim() && !attachments.length) break;
           const sessionId =
             (typeof msg.resumeSessionId === 'string' && msg.resumeSessionId) || this.activeSessionId;
-          if (!sessionId) throw new Error(NO_RESIDENT_SESSION_ERROR);
+          if (!sessionId) throw new Error(noResidentSessionError());
           const localId = typeof msg.messageId === 'string' && msg.messageId ? msg.messageId : crypto.randomUUID();
           try {
             // Bind uploads to the original employee even if the user switches
@@ -1701,7 +1707,7 @@ export class CloudBotBridgeController {
               timestamp: Date.now(),
               reason: 'error',
               ...(attachments.length ? { failedSend: { messageId: localId, text: rawContent } } : {}),
-              error: { code: 'INVALID_REQUEST', message: `发送失败：${err instanceof Error ? err.message : String(err)}` },
+              error: { code: 'INVALID_REQUEST', message: `${I18n.isZh() ? '发送失败：' : 'Failed to send: '}${err instanceof Error ? err.message : String(err)}` },
             });
           }
           break;
@@ -1711,7 +1717,7 @@ export class CloudBotBridgeController {
           const sid = this.resolveSessionId(msg);
           const text = typeof msg.content === 'string' ? msg.content : '';
           if (!text.trim()) break;
-          if (!sid) throw new Error(NO_RESIDENT_SESSION_ERROR);
+          if (!sid) throw new Error(noResidentSessionError());
           const localId = typeof msg.id === 'string' && msg.id ? msg.id : crypto.randomUUID();
           await this.submitTurn(sid, localId, text, true);
           break;

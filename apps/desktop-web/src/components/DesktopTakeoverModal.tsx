@@ -3,6 +3,7 @@ import { CheckCircle2, Eye, Hand, Monitor, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
 import { Button } from '@vbot/ui/components/button';
 import { cn } from '@vbot/ui/lib/utils';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary, TakeoverLeaseInfo } from '../botClient.ts';
 
@@ -33,6 +34,7 @@ export function DesktopTakeoverModal({
   onClose,
   onReleased,
 }: DesktopTakeoverModalProps) {
+  const zh = useI18n().language.startsWith('zh');
   const botId = bot?.bot_id;
   const autoAcquired = useRef<string | null>(null);
   const version = useRef(0);
@@ -112,7 +114,9 @@ export function DesktopTakeoverModal({
         if (request !== version.current) return;
         if (!res?.released) {
           // Another window took the desktop since: nothing was handed back.
-          setErrMsg('交还没有生效：这个窗口已不再持有接管（可能已在其他窗口接管）。请重新接管后再交还。');
+          setErrMsg(zh
+            ? '交还没有生效：这个窗口已不再持有接管（可能已在其他窗口接管）。请重新接管后再交还。'
+            : 'Hand-back failed: this window no longer holds the takeover (it may have been taken over in another window). Take over again, then hand back.');
           void fetchStatus();
           return;
         }
@@ -132,7 +136,7 @@ export function DesktopTakeoverModal({
         setBusy(false);
       }
     },
-    [botId, canHandBack, controller, fetchStatus, onClose, onReleased, releaseNote],
+    [botId, canHandBack, controller, fetchStatus, onClose, onReleased, releaseNote, zh],
   );
 
   useEffect(() => {
@@ -171,11 +175,11 @@ export function DesktopTakeoverModal({
       .then((res) => {
         if (res?.ok) return;
         // The lease ended (expired or taken elsewhere): back to watching.
-        setErrMsg('接管已超时或已在其他入口交还，请重新接管。');
+        setErrMsg(zh ? '接管已超时或已在其他入口交还，请重新接管。' : 'The takeover timed out or was handed back elsewhere. Take over again.');
         void fetchStatus();
       })
       .catch(() => undefined);
-  }, [botId, controller, fetchStatus, isController]);
+  }, [botId, controller, fetchStatus, isController, zh]);
 
   if (!open || !bot) return null;
 
@@ -203,7 +207,7 @@ export function DesktopTakeoverModal({
             />
             <div>
               <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                <DialogTitle className="text-sm">{bot.name} 的云电脑</DialogTitle>
+                <DialogTitle className="text-sm">{zh ? `${bot.name} 的云电脑` : `${bot.name}'s cloud computer`}</DialogTitle>
                 <span
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium',
@@ -214,21 +218,23 @@ export function DesktopTakeoverModal({
                 >
                   {isController ? (
                     <>
-                      <Hand className="size-3" /> 正在接管
+                      <Hand className="size-3" /> {zh ? '正在接管' : 'In control'}
                     </>
                   ) : lapsed ? (
                     <>
-                      <Hand className="size-3" /> 接管已暂停
+                      <Hand className="size-3" /> {zh ? '接管已暂停' : 'Takeover paused'}
                     </>
                   ) : (
                     <>
-                      <Eye className="size-3" /> 只读
+                      <Eye className="size-3" /> {zh ? '只读' : 'View only'}
                     </>
                   )}
                 </span>
               </div>
               <div className="text-2xs text-muted-foreground">
-                关闭窗口会保留待办。确认交还后，{bot.name} 的所有接管待办将一并完成。
+                {zh
+                  ? `关闭窗口会保留待办。确认交还后，${bot.name} 的所有接管待办将一并完成。`
+                  : `Closing this window keeps the to-dos. Once you confirm the hand-back, all of ${bot.name}'s takeover to-dos will be completed.`}
               </div>
             </div>
           </div>
@@ -239,7 +245,7 @@ export function DesktopTakeoverModal({
               onClick={() => setEditingVnc((v) => !v)}
               className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             >
-              桌面连接设置
+              {zh ? '桌面连接设置' : 'Desktop connection settings'}
             </button>
 
             {canHandBack && (
@@ -247,15 +253,15 @@ export function DesktopTakeoverModal({
                 type="text"
                 value={releaseNote}
                 onChange={(e) => setReleaseNote(e.target.value)}
-                placeholder="交还说明（可选）"
-                aria-label="交还说明"
+                placeholder={zh ? '交还说明（可选）' : 'Hand-back note (optional)'}
+                aria-label={zh ? '交还说明' : 'Hand-back note'}
                 className="h-7 w-40 rounded-md border border-border bg-background px-2 text-xs"
               />
             )}
             {lapsed && (
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => void acquireControl()}>
                 <Hand className="mr-1 size-3.5" />
-                重新接管
+                {zh ? '重新接管' : 'Take over again'}
               </Button>
             )}
             {canHandBack ? (
@@ -266,21 +272,21 @@ export function DesktopTakeoverModal({
                 onClick={() => void releaseControl()}
               >
                 <CheckCircle2 className="mr-1 size-3.5" />
-                已完成并交还
+                {zh ? '已完成并交还' : 'Done, hand back'}
               </Button>
             ) : (
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => void acquireControl()}>
                 <Hand className="mr-1 size-3.5" />
-                接管操作
+                {zh ? '接管操作' : 'Take over'}
               </Button>
             )}
 
             <button
               type="button"
               onClick={onClose}
-              title="仅关闭窗口，保留待办"
+              title={zh ? '仅关闭窗口，保留待办' : 'Close window only; keep to-dos'}
               className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label="关闭云电脑桌面，保留待办"
+              aria-label={zh ? '关闭云电脑桌面，保留待办' : 'Close cloud computer desktop; keep to-dos'}
             >
               <X className="size-4" />
             </button>
@@ -289,7 +295,7 @@ export function DesktopTakeoverModal({
 
         {editingVnc && (
           <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-5 py-2 text-xs">
-            <span className="text-muted-foreground">云电脑 noVNC Web 地址：</span>
+            <span className="text-muted-foreground">{zh ? '云电脑 noVNC Web 地址：' : 'Cloud computer noVNC web URL:'}</span>
             <input
               type="text"
               value={vncUrl}
@@ -301,7 +307,7 @@ export function DesktopTakeoverModal({
                   // ignore quota
                 }
               }}
-              placeholder="例如 http://127.0.0.1:6080/vnc.html?autoconnect=true"
+              placeholder={`${zh ? '例如 ' : 'e.g. '}http://127.0.0.1:6080/vnc.html?autoconnect=true`}
               className="flex-1 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs"
             />
           </div>
@@ -325,7 +331,9 @@ export function DesktopTakeoverModal({
               {!isController && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
                   <span className="rounded-full bg-black/75 px-3.5 py-1.5 text-xs text-zinc-200">
-                    当前为只看模式，点击右上角「接管操作」即可输入账号或完成验证
+                    {zh
+                      ? '当前为只看模式，点击右上角「接管操作」即可输入账号或完成验证'
+                      : 'View-only mode. Click "Take over" at the top right to enter credentials or complete verification.'}
                   </span>
                 </div>
               )}
@@ -334,15 +342,17 @@ export function DesktopTakeoverModal({
             <div className="max-w-lg space-y-4 p-8 text-center">
               <Monitor className="mx-auto size-10 text-zinc-400" />
               <h3 className="m-0 text-base font-semibold text-white">
-                尚未连接到云电脑画面
+                {zh ? '尚未连接到云电脑画面' : 'Not connected to the cloud computer screen'}
               </h3>
               <p className="m-0 text-xs leading-relaxed text-zinc-400">
-                请在「桌面连接设置」中填写云电脑的 noVNC 地址，在云电脑内完成登录或验证。也可以关闭窗口，稍后从待办继续。
+                {zh
+                  ? '请在「桌面连接设置」中填写云电脑的 noVNC 地址，在云电脑内完成登录或验证。也可以关闭窗口，稍后从待办继续。'
+                  : 'Enter the cloud computer\'s noVNC URL in "Desktop connection settings", then sign in or verify on the cloud computer. You can also close this window and continue later from your to-dos.'}
               </p>
-              <Button size="sm" variant="secondary" onClick={() => setEditingVnc(true)}>设置桌面连接</Button>
+              <Button size="sm" variant="secondary" onClick={() => setEditingVnc(true)}>{zh ? '设置桌面连接' : 'Set up desktop connection'}</Button>
               {targetPage && (
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-xs">
-                  <div className="mb-1 text-zinc-400">云电脑中的目标页面</div>
+                  <div className="mb-1 text-zinc-400">{zh ? '云电脑中的目标页面' : 'Target page on the cloud computer'}</div>
                   <div className="break-all font-mono">{targetPage}</div>
                 </div>
               )}

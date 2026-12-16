@@ -4,6 +4,9 @@ import type { Attachment } from '@vbot/shared';
 import { localFile, previewLocalFile, previewWorkspaceFile, uploadChatFiles } from './attachments.ts';
 import { bubbleFromMessage, historyToChatMessages } from './c2Chat.ts';
 import type { ChatMessageView } from '../transport/c2.ts';
+import I18n from '@vbot/ui/i18n/index.ts';
+
+I18n.init('zh-CN');
 
 const text = '会议纪要\n<script>alert(1)</script>';
 const encoded = Buffer.from(text).toString('base64');
@@ -90,4 +93,13 @@ test('decodes the runner’s numbered text and image envelopes without rendering
   });
   await assert.rejects(load('[image:image/png;bytes=40;base64=iVBORw==]'), /不完整/);
   assert.equal((await load('[image:image/svg+xml;bytes=4;base64=iVBORw==]')).kind, 'text');
+});
+
+test('attachment errors follow the UI language', () => {
+  I18n.init('en-US');
+  try {
+    assert.throws(() => localFile({ type: 'file', name: 'a.txt', content: 'data:x' } as Attachment), /not a valid file/);
+  } finally {
+    I18n.init('zh-CN');
+  }
 });

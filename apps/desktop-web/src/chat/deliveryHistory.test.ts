@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PendingActionView, StreamEntryView } from '../transport/c2.ts';
 import { deliveryFromAction, deliveryLedger } from './deliveryHistory.ts';
+import I18n from '@vbot/ui/i18n/index.ts';
+
+I18n.init('zh-CN');
 
 const action: PendingActionView = {
   kind: 'approval', action_id: 'review', turn_id: 'turn', tool_call_id: 'call',

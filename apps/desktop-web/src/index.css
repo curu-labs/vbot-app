@@ -4,13 +4,13 @@
 
 /* The desktop workbench has room for a slightly larger conversation than the extension. */
 [data-slot="desktop-stage"] [data-slot="teammate-bubble"] .vc-markdown {
-  font-size: 14.5px;
+  font-size: calc(14.5px * var(--vc-font-scale, 1));
   line-height: 1.65;
 }
 
 [data-slot="desktop-stage"] [data-slot="composer-input"],
 [data-slot="desktop-stage"] [data-slot="composer-input"]::placeholder {
-  font-size: 14px;
+  font-size: calc(14px * var(--vc-font-scale, 1));
 }
 
 [data-slot="desktop-stage"] [data-slot="composer-input-shell"] {

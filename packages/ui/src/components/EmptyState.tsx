@@ -173,7 +173,7 @@ export function EmptyState({ onboardingSlot, emblem, heading, subtitle }: EmptyS
         <div
           id="empty-hi"
           data-slot="empty-greeting"
-          className="mb-[3px] max-w-full truncate text-[16px] leading-6 font-semibold animate-rise-in [animation-delay:70ms]"
+          className="mb-[3px] max-w-full truncate text-[length:calc(16px*var(--vc-font-scale,1))] leading-6 font-semibold animate-rise-in [animation-delay:70ms]"
         >
           {heading ?? t(greetingKey(new Date().getHours()))}{!heading && userName ? `，${userName}` : ''}
         </div>

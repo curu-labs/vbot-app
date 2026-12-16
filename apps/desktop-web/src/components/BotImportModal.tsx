@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link2, Share2, Sparkles, Upload, X } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Input } from '@vbot/ui/components/input';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
@@ -27,11 +28,11 @@ interface BotImportModalProps {
 
 type ImportTab = 'template' | 'share' | 'file' | 'grok';
 
-const TABS: Array<{ id: ImportTab; label: string; icon: typeof Share2 }> = [
-  { id: 'template', label: '岗位模板', icon: Sparkles },
-  { id: 'share', label: '分享码', icon: Share2 },
-  { id: 'file', label: '导出文件', icon: Upload },
-  { id: 'grok', label: 'Grok 链接', icon: Link2 },
+const TABS: Array<{ id: ImportTab; label: string; labelEn: string; icon: typeof Share2 }> = [
+  { id: 'template', label: '岗位模板', labelEn: 'Role templates', icon: Sparkles },
+  { id: 'share', label: '分享码', labelEn: 'Share code', icon: Share2 },
+  { id: 'file', label: '导出文件', labelEn: 'Export file', icon: Upload },
+  { id: 'grok', label: 'Grok 链接', labelEn: 'Grok link', icon: Link2 },
 ];
 
 // 项目组件库没有 textarea，这里复用 Input 的外观（同 BotCreatorModal）
@@ -46,7 +47,7 @@ function normalizeShareCode(raw: string): string {
   return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4)}` : raw.trim().toUpperCase();
 }
 
-const errText = (e: unknown) => `导入失败：${e instanceof Error ? e.message : String(e)}`;
+const errText = (e: unknown, zh: boolean) => `${zh ? '导入失败：' : 'Import failed: '}${e instanceof Error ? e.message : String(e)}`;
 
 interface SpecInfo {
   name: string;
@@ -59,17 +60,17 @@ interface SpecInfo {
 }
 
 /** 本地解析岗位包：返回预览，或可直接展示给用户的错误原因。 */
-function parseSpec(raw: string): { info: SpecInfo } | { error: string } | null {
+function parseSpec(raw: string, zh: boolean): { info: SpecInfo } | { error: string } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    return { error: '内容不是有效的 JSON，请确认选择的是导出的岗位包文件' };
+    return { error: zh ? '内容不是有效的 JSON，请确认选择的是导出的岗位包文件' : 'Not valid JSON. Make sure you picked an exported role package file.' };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.name !== 'string' || !parsed.name) {
-    return { error: '这不是岗位包：缺少 name 字段' };
+    return { error: zh ? '这不是岗位包：缺少 name 字段' : 'Not a role package: missing the name field' };
   }
   const chats = Array.isArray(parsed.vcoder_chats) ? (parsed.vcoder_chats as Array<{ messages?: unknown[] }>) : [];
   return {
@@ -102,6 +103,7 @@ function PreviewCard({
   summary?: string;
   children?: React.ReactNode;
 }) {
+  const zh = useI18n().language.startsWith('zh');
   return (
     <div className="space-y-1.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
       <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
@@ -111,7 +113,7 @@ function PreviewCard({
           <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">{badge}</span>
         )}
         <span className="text-2xs text-muted-foreground">
-          {skills} 项技能，{memories} 条记忆
+          {zh ? `${skills} 项技能，${memories} 条记忆` : `${skills} skills, ${memories} memories`}
         </span>
       </div>
       {summary && <p className="m-0 line-clamp-2 text-2xs text-muted-foreground">{summary}</p>}
@@ -121,11 +123,12 @@ function PreviewCard({
 }
 
 function ChatsCheckbox({ count, checked, onChange }: { count: number; checked: boolean; onChange: (v: boolean) => void }) {
+  const zh = useI18n().language.startsWith('zh');
   if (count <= 0) return null;
   return (
     <label className="flex items-center gap-1.5 pt-0.5 text-2xs text-foreground">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>同时导入附带的 {count} 条聊天记录</span>
+      <span>{zh ? `同时导入附带的 ${count} 条聊天记录` : `Also import the ${count} attached chat messages`}</span>
     </label>
   );
 }
@@ -143,6 +146,7 @@ export function BotImportModal({
   onImportGrokLink,
   onOpenCursorConnect,
 }: BotImportModalProps) {
+  const zh = useI18n().language.startsWith('zh');
   const [tab, setTab] = useState<ImportTab>('template');
   const [shareCode, setShareCode] = useState('');
   const [sharePreview, setSharePreview] = useState<BotSharePreviewInfo | null>(null);
@@ -173,7 +177,7 @@ export function BotImportModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  const spec = useMemo(() => parseSpec(specJson), [specJson]);
+  const spec = useMemo(() => parseSpec(specJson, zh), [specJson, zh]);
   const normalizedCode = normalizeShareCode(shareCode);
   const shareCodeValid = SHARE_CODE_RE.test(normalizedCode);
 
@@ -187,7 +191,7 @@ export function BotImportModal({
       await fn();
       return true;
     } catch (e) {
-      setErr(errText(e));
+      setErr(errText(e, zh));
       return false;
     } finally {
       setBusy(false);
@@ -205,7 +209,7 @@ export function BotImportModal({
 
   const guardShareCode = (): boolean => {
     if (shareCodeValid) return true;
-    setErr('分享码格式不正确，应为 8 位字母或数字（XXXX-XXXX）');
+    setErr(zh ? '分享码格式不正确，应为 8 位字母或数字（XXXX-XXXX）' : 'Invalid share code. It should be 8 letters or digits (XXXX-XXXX).');
     return false;
   };
 
@@ -232,7 +236,7 @@ export function BotImportModal({
       setSpecJson(await f.text());
       setFileName(f.name);
     } catch {
-      setErr(`导入失败：无法读取文件 ${f.name}`);
+      setErr(zh ? `导入失败：无法读取文件 ${f.name}` : `Import failed: couldn't read file ${f.name}`);
     }
   };
 
@@ -273,22 +277,22 @@ export function BotImportModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="导入 AI 同事"
+        aria-label={zh ? '导入 AI 同事' : 'Import AI teammate'}
         className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-pop"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center justify-between border-b border-border px-5 py-3">
           <div className="flex items-center gap-2">
             <Upload className="size-4 text-primary" />
-            <h2 className="m-0 text-sm font-medium">导入 AI 同事</h2>
+            <h2 className="m-0 text-sm font-medium">{zh ? '导入 AI 同事' : 'Import AI teammate'}</h2>
           </div>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭" onClick={onClose}>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={zh ? '关闭' : 'Close'} onClick={onClose}>
             <X />
           </Button>
         </header>
 
-        <div role="tablist" aria-label="导入来源" className="flex gap-1 border-b border-border px-5 pt-2">
-          {TABS.map(({ id, label, icon: Icon }) => (
+        <div role="tablist" aria-label={zh ? '导入来源' : 'Import source'} className="flex gap-1 border-b border-border px-5 pt-2">
+          {TABS.map(({ id, label, labelEn, icon: Icon }) => (
             <button
               key={id}
               id={`import-tab-${id}`}
@@ -305,7 +309,7 @@ export function BotImportModal({
               )}
             >
               <Icon className="size-3.5" />
-              {label}
+              {zh ? label : labelEn}
             </button>
           ))}
         </div>
@@ -328,10 +332,10 @@ export function BotImportModal({
           {/* 主工作区固定为云端持久办公电脑，模板同样经 bot.create 创建。 */}
           {tab === 'template' && (
             <div className="space-y-2.5">
-              <p className="m-0 text-xs text-muted-foreground">官方精品岗位模板，点击即可一键启用。</p>
+              <p className="m-0 text-xs text-muted-foreground">{zh ? '官方精品岗位模板，点击即可一键启用。' : 'Official role templates. Click one to enable it.'}</p>
               {templates.length === 0 ? (
                 <p className="m-0 rounded-xl border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-                  暂无可用的官方岗位模板，可改用分享码或导出文件导入。
+                  {zh ? '暂无可用的官方岗位模板，可改用分享码或导出文件导入。' : 'No official role templates available. Try importing with a share code or an export file.'}
                 </p>
               ) : (
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -368,7 +372,7 @@ export function BotImportModal({
                 if (!busy && shareCode.trim()) void importShare();
               }}
             >
-              <p className="m-0 text-xs text-muted-foreground">输入同事分享给你的 8 位分享码，可以先预览再导入。</p>
+              <p className="m-0 text-xs text-muted-foreground">{zh ? '输入同事分享给你的 8 位分享码，可以先预览再导入。' : 'Enter the 8-character share code a teammate sent you. You can preview before importing.'}</p>
               <div className="flex items-center gap-2">
                 <Input
                   type="text"
@@ -378,16 +382,16 @@ export function BotImportModal({
                     setSharePreview(null);
                   }}
                   placeholder="K7WQ-9M2P"
-                  aria-label="分享码"
+                  aria-label={zh ? '分享码' : 'Share code'}
                   autoComplete="off"
                   spellCheck={false}
                   className="h-10 flex-1 text-center font-mono text-lg tracking-[0.3em] uppercase placeholder:tracking-[0.3em] md:text-lg"
                 />
                 <Button type="button" variant="secondary" disabled={busy || !shareCode.trim()} onClick={previewShare}>
-                  预览
+                  {zh ? '预览' : 'Preview'}
                 </Button>
                 <Button type="submit" disabled={busy || !shareCode.trim()}>
-                  导入
+                  {zh ? '导入' : 'Import'}
                 </Button>
               </div>
               {sharePreview && (
@@ -428,7 +432,7 @@ export function BotImportModal({
                 )}
               >
                 <Upload className="size-4 text-muted-foreground" />
-                <span className="text-xs font-medium">{fileName || '选择导出的 .json 文件，或拖到这里'}</span>
+                <span className="text-xs font-medium">{fileName || (zh ? '选择导出的 .json 文件，或拖到这里' : 'Choose an exported .json file, or drop it here')}</span>
                 <input
                   type="file"
                   accept=".json,application/json"
@@ -446,11 +450,11 @@ export function BotImportModal({
                   setFileName('');
                 }}
                 rows={5}
-                aria-label="或直接粘贴导出内容"
-                placeholder='或直接粘贴内容：{"format":"vcoderbot.grok/1","name":"..."}'
+                aria-label={zh ? '或直接粘贴导出内容' : 'Or paste the exported content directly'}
+                placeholder={zh ? '或直接粘贴内容：{"format":"vcoderbot.grok/1","name":"..."}' : 'Or paste the content directly: {"format":"vcoderbot.grok/1","name":"..."}'}
                 className={TEXTAREA}
               />
-              <p className="m-0 text-2xs text-muted-foreground">导入后的例行任务默认暂停，试跑验证后再开启。</p>
+              <p className="m-0 text-2xs text-muted-foreground">{zh ? '导入后的例行任务默认暂停，试跑验证后再开启。' : 'Imported routines are paused by default. Run a test first, then turn them on.'}</p>
               {spec && 'error' in spec && (
                 <p role="alert" className="m-0 text-xs text-destructive">
                   {spec.error}
@@ -470,7 +474,7 @@ export function BotImportModal({
               )}
               <div className="flex justify-end">
                 <Button type="button" disabled={busy || !spec || 'error' in spec} onClick={() => void importSpec()}>
-                  导入
+                  {zh ? '导入' : 'Import'}
                 </Button>
               </div>
             </div>
@@ -484,7 +488,7 @@ export function BotImportModal({
                 if (!busy && grokLink.trim() && !grokPreview?.need_cursor_auth) void importGrok();
               }}
             >
-              <p className="m-0 text-xs text-muted-foreground">粘贴 x.ai/bot/、grokbot:// 或市场里的岗位链接。</p>
+              <p className="m-0 text-xs text-muted-foreground">{zh ? '粘贴 x.ai/bot/、grokbot:// 或市场里的岗位链接。' : 'Paste an x.ai/bot/ link, a grokbot:// link, or a role link from the marketplace.'}</p>
               <div className="flex items-center gap-2">
                 <Input
                   type="text"
@@ -493,27 +497,27 @@ export function BotImportModal({
                     setGrokLink(e.target.value);
                     setGrokPreview(null);
                   }}
-                  placeholder="https://x.ai/bot/... 或 grokbot://..."
-                  aria-label="Grok 链接"
+                  placeholder={zh ? 'https://x.ai/bot/... 或 grokbot://...' : 'https://x.ai/bot/... or grokbot://...'}
+                  aria-label={zh ? 'Grok 链接' : 'Grok link'}
                   autoComplete="off"
                   spellCheck={false}
                   className="h-9 flex-1 font-mono text-xs md:text-xs"
                 />
                 <Button type="button" variant="secondary" disabled={busy || !grokLink.trim()} onClick={() => void previewGrok()}>
-                  预览
+                  {zh ? '预览' : 'Preview'}
                 </Button>
                 <Button type="submit" disabled={busy || !grokLink.trim() || Boolean(grokPreview?.need_cursor_auth)}>
-                  导入
+                  {zh ? '导入' : 'Import'}
                 </Button>
               </div>
               {grokPreview?.need_cursor_auth && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
                   <span className="text-amber-700 dark:text-amber-300">
-                    {grokPreview.message || '请先连接你的 Cursor 账号后再导入 Grok 岗位链接'}
+                    {grokPreview.message || (zh ? '请先连接你的 Cursor 账号后再导入 Grok 岗位链接' : 'Connect your Cursor account before importing a Grok role link')}
                   </span>
                   {onOpenCursorConnect && (
                     <Button type="button" size="sm" variant="secondary" onClick={onOpenCursorConnect}>
-                      去连接 Cursor 账号
+                      {zh ? '去连接 Cursor 账号' : 'Connect Cursor account'}
                     </Button>
                   )}
                 </div>
@@ -522,7 +526,7 @@ export function BotImportModal({
                 <PreviewCard
                   avatar={grokPreview.package.avatar}
                   name={grokPreview.package.name}
-                  badge={grokPreview.card?.creator ? `作者 ${grokPreview.card.creator}` : undefined}
+                  badge={grokPreview.card?.creator ? (zh ? `作者 ${grokPreview.card.creator}` : `By ${grokPreview.card.creator}`) : undefined}
                   skills={grokPreview.package.skills?.length ?? 0}
                   memories={grokPreview.package.memories?.length ?? 0}
                   summary={grokPreview.package.description || grokPreview.package.instructions}

@@ -1,5 +1,6 @@
 import type { ActionRespondResult, PendingActionView, QuestionSpec } from '../transport/c2.ts';
 import { RpcError } from '../transport/socket.ts';
+import I18n from '@vbot/ui/i18n/index.ts';
 import { fixedApprovalKind, isOutgoing } from './actionReview.ts';
 
 export type PendingCard = PendingActionView & { questions?: QuestionSpec[] };
@@ -23,7 +24,7 @@ export async function submitPendingAction(
 ): Promise<'answered' | 'alreadyHandled'> {
   try {
     const result = await submit();
-    if (result?.ok !== true || result.action_id !== actionId) throw new Error('未收到此待办的处理结果，请重试。');
+    if (result?.ok !== true || result.action_id !== actionId) throw new Error(I18n.isZh() ? '未收到此待办的处理结果，请重试。' : 'No result was received for this item. Please try again.');
     return 'answered';
   } catch (error) {
     if (error instanceof RpcError && error.isConflict) {
@@ -38,5 +39,5 @@ export async function submitPendingAction(
 
 export function pendingActionError(error: unknown): string {
   if (error instanceof RpcError) return error.message.replace(/^\[-?\d+\]\s*/, '');
-  return error instanceof Error ? error.message : '提交失败，请重试。';
+  return error instanceof Error ? error.message : I18n.isZh() ? '提交失败，请重试。' : 'Submission failed. Please try again.';
 }

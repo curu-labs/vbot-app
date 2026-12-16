@@ -206,7 +206,7 @@ export function AgentCard({ run, tools }: { run: AgentRunInfo; tools: ToolCall[]
         <span
           data-slot="agent-chev"
           data-open={expanded ? 'true' : undefined}
-          className="shrink-0 text-[9px] text-muted-foreground opacity-0 transition-[opacity,transform] duration-150 ease-out-vc group-hover/agent-head:opacity-80 data-[open=true]:rotate-90 data-[open=true]:opacity-85"
+          className="shrink-0 text-[length:calc(9px*var(--vc-font-scale,1))] text-muted-foreground opacity-0 transition-[opacity,transform] duration-150 ease-out-vc group-hover/agent-head:opacity-80 data-[open=true]:rotate-90 data-[open=true]:opacity-85"
         >
           ▸
         </span>

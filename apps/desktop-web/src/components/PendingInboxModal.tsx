@@ -83,7 +83,7 @@ export function PendingInboxModal({
         data-slot="pending-inbox"
         className="flex max-h-[min(94dvh,820px)] flex-col gap-0 overflow-hidden rounded-[15px] p-0 shadow-pop sm:max-w-[min(512px,92vw)]"
       >
-        <DialogTitle className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border py-3 pr-12 pl-5 text-[15px] font-medium">
+        <DialogTitle className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border py-3 pr-12 pl-5 text-[length:calc(15px*var(--vc-font-scale,1))] font-medium">
           {outgoing ? <Send className="size-4 text-muted-foreground" /> : <Inbox className="size-4 text-muted-foreground" />}
           {outgoing ? (zh ? '核对并发送' : 'Review and send')
             : focusedScheduleKind === 'create' ? (zh ? '新建定时任务' : 'New scheduled task')

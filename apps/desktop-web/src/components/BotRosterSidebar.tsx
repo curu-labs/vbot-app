@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   BarChart3, CalendarClock, ChevronDown, ChevronRight, Crown, Ellipsis, FolderClosed,
-  Inbox, KeyRound, Laptop, Moon, PanelLeftClose, PanelLeftOpen, Plug, PlugZap, Plus,
+  Inbox, KeyRound, Laptop, Moon, PanelLeftClose, PanelLeftOpen, Palette, Plug, PlugZap, Plus,
   Search, Shield, SlidersHorizontal, Sun, Users,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
@@ -45,6 +45,7 @@ export interface BotRosterSidebarProps {
   onOpenUsageSummary?: () => void;
   onOpenDeviceSettings?: () => void;
   onOpenAccountSettings?: () => void;
+  onOpenAppearanceSettings?: () => void;
   isAdmin?: boolean;
   onOpenAdminPanel?: () => void;
 }
@@ -56,7 +57,7 @@ export function BotRosterSidebar({
   connectedApps = [], authState, lastError, isBotUnread, onSelectBot, onOpenBotDetail,
   onOpenNewBot, onOpenPendingInbox, onOpenDeliverables, onOpenRoutines, onToggleTheme,
   onOpenCommandPalette, onShowEcosystem, onOpenPlatformSettings, onOpenTeam, onOpenUsageSummary,
-  onOpenDeviceSettings, onOpenAccountSettings, isAdmin = false, onOpenAdminPanel,
+  onOpenDeviceSettings, onOpenAccountSettings, onOpenAppearanceSettings, isAdmin = false, onOpenAdminPanel,
 }: BotRosterSidebarProps) {
   const [teamOpen, setTeamOpen] = useState(true);
   const zh = useI18n().language.startsWith('zh');
@@ -86,7 +87,7 @@ export function BotRosterSidebar({
         ? `已连接 ${connectedApps.length} 个应用${appsBroken ? '，有连接待检查' : ''}`
         : `Connections: ${connectedApps.length}${appsBroken ? ' · Some need attention' : ''}`);
   const navButton = cn(
-    'relative flex h-9 w-full items-center gap-[11px] rounded-md text-[13.5px] hover:bg-foreground/6 disabled:opacity-50 [&>svg]:size-[17px] [&>svg]:stroke-[1.65] [&>svg]:text-muted-foreground',
+    'relative flex h-9 w-full items-center gap-[11px] rounded-md text-[length:calc(13.5px*var(--vc-font-scale,1))] hover:bg-foreground/6 disabled:opacity-50 [&>svg]:size-[17px] [&>svg]:stroke-[1.65] [&>svg]:text-muted-foreground',
     collapsed ? 'justify-center' : 'px-2.5',
   );
   const toggleLabel = collapsed ? (zh ? '展开侧栏' : 'Expand sidebar') : (zh ? '收起侧栏' : 'Collapse sidebar');
@@ -130,7 +131,7 @@ export function BotRosterSidebar({
       <button
         type="button" onClick={onOpenCommandPalette} aria-label={search} title={`${search} (⌘K)`}
         className={cn(
-          'flex h-[33px] shrink-0 items-center gap-2 rounded-md text-left text-[12.5px] text-muted-foreground hover:bg-foreground/6 hover:text-foreground',
+          'flex h-[33px] shrink-0 items-center gap-2 rounded-md text-left text-[length:calc(12.5px*var(--vc-font-scale,1))] text-muted-foreground hover:bg-foreground/6 hover:text-foreground',
           collapsed ? 'justify-center' : 'border border-border bg-muted/70 px-[9px]',
         )}
       >
@@ -148,7 +149,7 @@ export function BotRosterSidebar({
               {!collapsed && <span>{name}</span>}
               {inbox && pendingCount > 0 && (
                 <span className={cn(
-                  'min-w-[19px] rounded-[7px] bg-primary/15 px-1.5 text-center text-[11.5px] leading-[19px] font-semibold text-link tabular-nums dark:bg-primary/30',
+                  'min-w-[19px] rounded-[7px] bg-primary/15 px-1.5 text-center text-[length:calc(11.5px*var(--vc-font-scale,1))] leading-[19px] font-semibold text-link tabular-nums dark:bg-primary/30',
                   collapsed ? 'absolute -top-0.5 -right-1' : 'ml-auto',
                 )}>
                   {pendingCount > 99 ? '99+' : pendingCount}
@@ -225,17 +226,17 @@ export function BotRosterSidebar({
                   <BotAvatar bot={bot} className={selected ? undefined : 'saturate-[.78] group-hover:filter-none'} />
                   {!collapsed && (
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-[5px] text-[13.5px] font-medium dark:text-neutral-200">
+                      <span className="flex items-center gap-[5px] text-[length:calc(13.5px*var(--vc-font-scale,1))] font-medium dark:text-neutral-200">
                         <span className="truncate">{bot.name}</span>
                         {bot.is_primary && <Crown size={13} strokeWidth={1.6} className="shrink-0 text-warning" aria-label={zh ? '首席同事' : 'Chief assistant'} />}
                       </span>
-                      <span className="mt-px block truncate text-[11.5px] leading-[1.45] text-muted-foreground">{role}</span>
+                      <span className="mt-px block truncate text-[length:calc(11.5px*var(--vc-font-scale,1))] leading-[1.45] text-muted-foreground">{role}</span>
                     </span>
                   )}
                   {status.tone !== 'idle' && (
                     <span
                       className={cn(
-                        'flex max-w-[46%] shrink-0 items-center gap-1.5 text-[11.5px]',
+                        'flex max-w-[46%] shrink-0 items-center gap-1.5 text-[length:calc(11.5px*var(--vc-font-scale,1))]',
                         collapsed ? 'absolute right-0.5 bottom-1.5' : 'group-hover:hidden group-has-[:focus-visible]:hidden',
                         status.tone === 'warning' ? 'text-warning' : status.tone === 'running' ? 'text-success' : 'text-link',
                       )}
@@ -332,6 +333,11 @@ export function BotRosterSidebar({
               {onOpenAccountSettings && (
                 <DropdownMenuItem onClick={onOpenAccountSettings}>
                   <KeyRound />{zh ? '账号与连接' : 'Account & connections'}
+                </DropdownMenuItem>
+              )}
+              {onOpenAppearanceSettings && (
+                <DropdownMenuItem onClick={onOpenAppearanceSettings}>
+                  <Palette />{zh ? '外观与语言' : 'Appearance & language'}
                 </DropdownMenuItem>
               )}
               {isAdmin && onOpenAdminPanel && (

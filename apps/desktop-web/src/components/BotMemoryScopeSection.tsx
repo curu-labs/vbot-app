@@ -130,13 +130,17 @@ export function BotMemoryScopeSection({
       });
       setNewContent('');
       if (res?.duplicate) {
-        onStatus('已有相同内容，未重复记录');
+        onStatus(zh ? '已有相同内容，未重复记录' : 'Identical memory already exists; not saved again');
       } else if ((res?.demoted ?? 0) > 0) {
         onStatus(
-          `已保存；常驻区已满，较早的 ${res.demoted} 条旧记忆已自动移入归档（可在下方展开查看或由 Bot 用 memory_recall 检索）`,
+          zh
+            ? `已保存；常驻区已满，较早的 ${res.demoted} 条旧记忆已自动移入归档（可在下方展开查看或由 Bot 用 memory_recall 检索）`
+            : `Saved. The active area is full, so ${res.demoted} older ${res.demoted === 1 ? 'memory was' : 'memories were'} moved to the archive automatically (expand below to view, or the bot can find them with memory_recall)`,
         );
       } else {
-        onStatus(scope === 'team' ? '已写入团队共享记忆' : '已写入个人长期记忆');
+        onStatus(scope === 'team'
+          ? (zh ? '已写入团队共享记忆' : 'Saved to team shared memory')
+          : (zh ? '已写入个人长期记忆' : 'Saved to personal long-term memory'));
       }
       await loadScopeData();
     } catch (err) {
@@ -161,9 +165,11 @@ export function BotMemoryScopeSection({
       setEditingId(null);
       setEditingText('');
       if ((res?.demoted ?? 0) > 0) {
-        onStatus(`已更新记忆；较早的 ${res.demoted} 条记忆已移入归档`);
+        onStatus(zh
+          ? `已更新记忆；较早的 ${res.demoted} 条记忆已移入归档`
+          : `Memory updated; ${res.demoted} older ${res.demoted === 1 ? 'memory was' : 'memories were'} moved to the archive`);
       } else {
-        onStatus('已更新记忆（可在变更流水中一键撤销）');
+        onStatus(zh ? '已更新记忆（可在变更流水中一键撤销）' : 'Memory updated (you can undo it from the change log)');
       }
       await loadScopeData();
     } catch (err) {
@@ -183,7 +189,7 @@ export function BotMemoryScopeSection({
         scope,
         memory_id: memoryId,
       });
-      onStatus('已删除记忆（可在变更流水中一键撤销）');
+      onStatus(zh ? '已删除记忆（可在变更流水中一键撤销）' : 'Memory deleted (you can undo it from the change log)');
       await loadScopeData();
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
@@ -198,7 +204,7 @@ export function BotMemoryScopeSection({
     onStatus(null);
     try {
       await controller.callCloudRpc('bot.memories.undo', { journal_id: journalId });
-      onStatus('已撤销该次记忆变更，恢复原有内容');
+      onStatus(zh ? '已撤销该次记忆变更，恢复原有内容' : 'Memory change undone; original content restored');
       await loadScopeData();
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
@@ -218,8 +224,10 @@ export function BotMemoryScopeSection({
       const n = res?.applied ?? 0;
       onStatus(
         n > 0
-          ? `已从最新对话整理更新 ${n} 条长期记忆（可在变更流水查看并撤销）`
-          : '已扫描最新对话，暂无需要新增或合并的长期记忆',
+          ? (zh
+            ? `已从最新对话整理更新 ${n} 条长期记忆（可在变更流水查看并撤销）`
+            : `Updated ${n} long-term ${n === 1 ? 'memory' : 'memories'} from recent conversations (view or undo in the change log)`)
+          : (zh ? '已扫描最新对话，暂无需要新增或合并的长期记忆' : 'Scanned recent conversations; no long-term memories to add or merge'),
       );
       await loadScopeData();
     } catch (err) {

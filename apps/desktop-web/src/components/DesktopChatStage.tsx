@@ -176,9 +176,9 @@ export function DesktopChatStage({
     unread && (zh ? unread + ' 位同事有新进展' : 'Teammates with updates · ' + unread),
   ].filter(Boolean).join(zh ? '，' : ' · ');
   const brief = ready && (activeBot.is_primary || period?.returned) && summary ? (
-    <aside className="mb-2 flex flex-wrap items-center gap-x-3 text-[13.5px] leading-6 text-muted-foreground">
+    <aside className="mb-2 flex flex-wrap items-center gap-x-3 text-[length:calc(13.5px*var(--vc-font-scale,1))] leading-6 text-muted-foreground">
       {summary}
-      <button type="button" onClick={onOpenBrief} className="inline-flex items-center gap-1 text-[13px] text-link hover:underline">
+      <button type="button" onClick={onOpenBrief} className="inline-flex items-center gap-1 text-[length:calc(13px*var(--vc-font-scale,1))] text-link hover:underline">
         {zh ? '查看简报' : 'Team brief'}<ChevronRight size={13}/>
       </button>
     </aside>
@@ -439,7 +439,7 @@ export function DesktopChatStage({
             />
           ) : ready && visibleApproval && !switching && (!approval || !isOutgoing(approval)) ? (
             <button type="button" onClick={() => approval ? onReview(approval.action_id) : onOpenPendingInbox?.()}
-              className="mx-3 mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-left text-[13px] hover:bg-muted">
+              className="mx-3 mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-left text-[length:calc(13px*var(--vc-font-scale,1))] hover:bg-muted">
               <ShieldAlert className="shrink-0 text-warning" size={16}/>
               <span className="min-w-0 flex-1 truncate">{approval?.reason || visibleApproval.summary || visibleApproval.toolName}</span>
               <span className="shrink-0 text-link">{zh ? '核对请求' : 'Review request'}</span><ChevronRight size={14}/>

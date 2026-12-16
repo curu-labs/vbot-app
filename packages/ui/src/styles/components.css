@@ -22,7 +22,7 @@
 
   .vc-shiki-host code {
     font-family: var(--vc-font-mono) !important;
-    font-size: 12px !important;
+    font-size: calc(12px * var(--vc-font-scale, 1)) !important;
     line-height: 1.55 !important;
     background: transparent !important;
   }
@@ -45,7 +45,7 @@
   line-height: var(--vc-markdown-line-height);
   color: var(--vc-foreground);
   font-family: var(--vc-font-sans);
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--vc-font-scale, 1));
   width: 100%;
   min-width: 0;
   max-width: 100%;
@@ -171,7 +171,7 @@
   border-collapse: collapse;
   width: 100%;
   margin: 10px 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--vc-font-scale, 1));
 }
 
 .vc-markdown :where(th, td) {

@@ -73,7 +73,7 @@ test('login options follow /auth/config without exposing a password form during 
   assert.equal(loginUnavailable(controller.getSnapshot().auth), true);
   assert.doesNotMatch(renderAdmin(), /<form|type="password"|Example IAM/);
   controller.connect();
-  assert.equal(controller.getSnapshot().lastError, '本环境暂未开放登录。');
+  assert.match(controller.getSnapshot().lastError ?? '', /本环境暂未开放登录。|Sign-in is not available/);
   for (const method of ['sso_enabled', 'dev_login_enabled']) {
     options = { local_login_enabled: false, [method]: true };
     await controller.fetchServerAuthConfig();

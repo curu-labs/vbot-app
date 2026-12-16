@@ -5,6 +5,7 @@ import { Button } from '@vbot/ui/components/button';
 import { DatePicker } from '@vbot/ui/components/DatePicker';
 import { parseIsoDate } from '@vbot/ui/utils/questionUtils';
 import { cn } from '@vbot/ui/lib/utils';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
 
@@ -44,9 +45,9 @@ interface UserUsageReportData {
 }
 
 const RANGES = [
-  { id: '24h', label: '24 小时', buckets: 25, hour: true, stride: 6 },
-  { id: '7d', label: '7 天', buckets: 8, hour: false, stride: 1 },
-  { id: '30d', label: '30 天', buckets: 31, hour: false, stride: 5 },
+  { id: '24h', label: '24 小时', labelEn: '24 hours', buckets: 25, hour: true, stride: 6 },
+  { id: '7d', label: '7 天', labelEn: '7 days', buckets: 8, hour: false, stride: 1 },
+  { id: '30d', label: '30 天', labelEn: '30 days', buckets: 31, hour: false, stride: 5 },
 ] as const;
 
 const PALETTE = [
@@ -97,6 +98,7 @@ export function UserUsageSummarySection({
   controller: CloudBotBridgeController;
   bots: BotSummary[];
 }) {
+  const zh = useI18n().language.startsWith('zh');
   const [rangeId, setRangeId] = useState<'24h' | '7d' | '30d' | 'custom'>('7d');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -157,7 +159,9 @@ export function UserUsageSummarySection({
   };
   const totalTokens = rowTokens(totals);
 
-  const purposes: Record<string, string> = { main: '主循环', compact: '笔记整理', memory: '记忆整理', legacy: '历史未分类' };
+  const purposes: Record<string, string> = zh
+    ? { main: '主循环', compact: '笔记整理', memory: '记忆整理', legacy: '历史未分类' }
+    : { main: 'Main loop', compact: 'Note compaction', memory: 'Memory consolidation', legacy: 'Uncategorized (legacy)' };
   const byPurpose = (data?.by_purpose ?? []).map((r) => ({ ...r, name: purposes[r.key] ?? r.key }));
   const activeRows = groupBy === 'bot' ? byBot : groupBy === 'purpose' ? byPurpose : byModel;
   const paintMap = useMemo(
@@ -203,13 +207,13 @@ export function UserUsageSummarySection({
     const topSet = new Set(topRows.map((r) => r.key));
     const series = topRows.map((r) => ({
       key: r.key,
-      name: r.name || r.key || '默认',
+      name: r.name || r.key || (zh ? '默认' : 'Default'),
       color: paintMap.get(r.key) ?? REST_COLOR,
     }));
     if (activeRows.length > TOP_SERIES) {
       series.push({
         key: '__more__',
-        name: groupBy === 'bot' ? '更多同事' : '更多模型',
+        name: groupBy === 'bot' ? (zh ? '更多同事' : 'More teammates') : (zh ? '更多模型' : 'More models'),
         color: REST_COLOR,
       });
     }
@@ -243,7 +247,7 @@ export function UserUsageSummarySection({
 
     const maxCol = Math.max(1, ...cols.map((c) => c.total));
     return { hour, cols, maxCol, series, seriesByKey };
-  }, [activeRows, data?.cells, fromDate, groupBy, paintMap, rangeId, toDate, tzOffsetMinutes]);
+  }, [activeRows, data?.cells, fromDate, groupBy, paintMap, rangeId, toDate, tzOffsetMinutes, zh]);
 
   return (
     <div className="space-y-4">
@@ -261,7 +265,7 @@ export function UserUsageSummarySection({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {r.label}
+              {zh ? r.label : r.labelEn}
             </button>
           ))}
           <button
@@ -274,7 +278,7 @@ export function UserUsageSummarySection({
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            自定义区间
+            {zh ? '自定义区间' : 'Custom range'}
           </button>
         </div>
 
@@ -286,33 +290,32 @@ export function UserUsageSummarySection({
           onClick={() => void loadUsage()}
         >
           <RefreshCw className={cn('mr-1 size-3', busy && 'animate-spin')} />
-          刷新
+          {zh ? '刷新' : 'Refresh'}
         </Button>
       </div>
 
       {rangeId === 'custom' && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2">
-          <span className="text-muted-foreground">日期范围：</span>
+          <span className="text-muted-foreground">{zh ? '日期范围：' : 'Date range:'}</span>
           <DatePicker
-            aria-label="开始日期"
+            aria-label={zh ? '开始日期' : 'Start date'}
             className="h-8 w-36 rounded-md text-xs"
-            placeholder="开始日期"
+            placeholder={zh ? '开始日期' : 'Start date'}
             value={fromDate}
             onChange={setFromDate}
             disabled={toDay && { after: toDay }}
           />
-          <span className="text-muted-foreground">至</span>
+          <span className="text-muted-foreground">{zh ? '至' : 'to'}</span>
           <DatePicker
-            aria-label="结束日期"
+            aria-label={zh ? '结束日期' : 'End date'}
             className="h-8 w-36 rounded-md text-xs"
-            placeholder="结束日期"
+            placeholder={zh ? '结束日期' : 'End date'}
             value={toDate}
             onChange={setToDate}
             disabled={fromDay && { before: fromDay }}
           />
           <span className="text-2xs text-muted-foreground">
-            （按当前时区 UTC{tzOffsetMinutes >= 0 ? `+${tzOffsetMinutes / 60}` : tzOffsetMinutes / 60}{' '}
-            分桶）
+            {zh ? '（按当前时区 ' : '(bucketed by current time zone '}UTC{tzOffsetMinutes >= 0 ? `+${tzOffsetMinutes / 60}` : tzOffsetMinutes / 60}{zh ? ' 分桶）' : ')'}
           </span>
         </div>
       )}
@@ -326,31 +329,31 @@ export function UserUsageSummarySection({
       {/* Top KPI Summary */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
         <div className="rounded-xl border border-primary/30 bg-primary/5 p-3">
-          <div className="text-2xs text-muted-foreground">总 Token 消耗</div>
+          <div className="text-2xs text-muted-foreground">{zh ? '总 Token 消耗' : 'Total tokens'}</div>
           <div className="mt-1 font-mono text-base font-bold text-foreground">
             {compactNum(totalTokens)}
           </div>
         </div>
         <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">输入 Token</div>
+          <div className="text-2xs text-muted-foreground">{zh ? '输入 Token' : 'Input tokens'}</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground">
             {compactNum(totals.input)}
           </div>
         </div>
         <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">输出 Token</div>
+          <div className="text-2xs text-muted-foreground">{zh ? '输出 Token' : 'Output tokens'}</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground">
             {compactNum(totals.output)}
           </div>
         </div>
         <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">缓存命中率</div>
+          <div className="text-2xs text-muted-foreground">{zh ? '缓存命中率' : 'Cache hit rate'}</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground">
             {cacheRate(totals)}
           </div>
         </div>
         <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">模型调用次数</div>
+          <div className="text-2xs text-muted-foreground">{zh ? '模型调用次数' : 'Model calls'}</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground">
             {totals.calls.toLocaleString()}
           </div>
@@ -362,7 +365,7 @@ export function UserUsageSummarySection({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-semibold text-foreground">
             <BarChart3 className="size-3.5 text-primary" />
-            <span>用量趋势（{chartModel.hour ? '按小时' : '按天'}）</span>
+            <span>{zh ? `用量趋势（${chartModel.hour ? '按小时' : '按天'}）` : `Usage trend (${chartModel.hour ? 'hourly' : 'daily'})`}</span>
           </div>
           <div className="flex items-center gap-1 rounded-md border border-border bg-muted/30 p-0.5 text-2xs">
             <button
@@ -373,7 +376,7 @@ export function UserUsageSummarySection({
                 groupBy === 'bot' ? 'bg-background text-foreground' : 'text-muted-foreground',
               )}
             >
-              按同事 (Bot)
+              {zh ? '按同事 (Bot)' : 'By teammate'}
             </button>
             <button
               type="button"
@@ -383,13 +386,13 @@ export function UserUsageSummarySection({
                 groupBy === 'model' ? 'bg-background text-foreground' : 'text-muted-foreground',
               )}
             >
-              按模型
+              {zh ? '按模型' : 'By model'}
             </button>
             {data?.by_purpose && (
               <button type="button" onClick={() => setGroupBy('purpose')}
                 className={cn('rounded px-2 py-0.5 font-medium',
                   groupBy === 'purpose' ? 'bg-background text-foreground' : 'text-muted-foreground')}>
-                按用途
+                {zh ? '按用途' : 'By purpose'}
               </button>
             )}
           </div>
@@ -432,7 +435,7 @@ export function UserUsageSummarySection({
                 {chartModel.cols[hoverIdx].key}
               </div>
               <div className="text-muted-foreground">
-                合计 {chartModel.cols[hoverIdx].total.toLocaleString()} tokens
+                {zh ? '合计' : 'Total'} {chartModel.cols[hoverIdx].total.toLocaleString()} tokens
               </div>
               {chartModel.cols[hoverIdx].parts.map((p) => (
                 <div key={p.key} className="mt-0.5 flex items-center justify-between gap-3">
@@ -475,15 +478,15 @@ export function UserUsageSummarySection({
 
       {byPurpose.length > 0 && (
         <section className="space-y-2 rounded-lg border border-border p-3 text-xs">
-          <h3 className="font-medium">按用途核对用量</h3>
+          <h3 className="font-medium">{zh ? '按用途核对用量' : 'Usage by purpose'}</h3>
           {byPurpose.map((row) => (
             <div key={row.key} className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
-              <span>{row.name} · {row.calls.toLocaleString()} 次</span>
-              <span className="text-muted-foreground">输入 {row.input.toLocaleString()} · 输出 {row.output.toLocaleString()}</span>
+              <span>{row.name} · {row.calls.toLocaleString()}{zh ? ' 次' : ' calls'}</span>
+              <span className="text-muted-foreground">{zh ? '输入' : 'Input'} {row.input.toLocaleString()} · {zh ? '输出' : 'Output'} {row.output.toLocaleString()}</span>
               <strong>{rowTokens(row).toLocaleString()} tokens</strong>
             </div>
           ))}
-          <p className="text-muted-foreground">缓存读取已计入输入量。</p>
+          <p className="text-muted-foreground">{zh ? '缓存读取已计入输入量。' : 'Cache reads are included in input.'}</p>
         </section>
       )}
 
@@ -491,11 +494,11 @@ export function UserUsageSummarySection({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
           <div className="flex items-center justify-between font-semibold text-foreground">
-            <span>按同事 (Bot) 汇总</span>
-            <span className="text-2xs text-muted-foreground">{byBot.length} 项</span>
+            <span>{zh ? '按同事 (Bot) 汇总' : 'Summary by teammate'}</span>
+            <span className="text-2xs text-muted-foreground">{byBot.length}{zh ? ' 项' : ' items'}</span>
           </div>
           {byBot.length === 0 ? (
-            <div className="py-4 text-center text-muted-foreground">该时段暂无模型调用</div>
+            <div className="py-4 text-center text-muted-foreground">{zh ? '该时段暂无模型调用' : 'No model calls in this period'}</div>
           ) : (
             byBot.map((r) => {
               const liveBot = botById.get(r.key);
@@ -509,7 +512,7 @@ export function UserUsageSummarySection({
                       <span className="truncate">{r.name || r.key}</span>
                     </span>
                     <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-                      {r.calls} 次 · <strong className="text-foreground">{compactNum(tok)}</strong> (
+                      {r.calls}{zh ? ' 次' : ' calls'} · <strong className="text-foreground">{compactNum(tok)}</strong> (
                       {pctLabel(tok, totalTokens)})
                     </span>
                   </div>
@@ -530,11 +533,11 @@ export function UserUsageSummarySection({
 
         <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
           <div className="flex items-center justify-between font-semibold text-foreground">
-            <span>按模型汇总</span>
-            <span className="text-2xs text-muted-foreground">{byModel.length} 项</span>
+            <span>{zh ? '按模型汇总' : 'Summary by model'}</span>
+            <span className="text-2xs text-muted-foreground">{byModel.length}{zh ? ' 项' : ' items'}</span>
           </div>
           {byModel.length === 0 ? (
-            <div className="py-4 text-center text-muted-foreground">该时段暂无模型调用</div>
+            <div className="py-4 text-center text-muted-foreground">{zh ? '该时段暂无模型调用' : 'No model calls in this period'}</div>
           ) : (
             byModel.map((r) => {
               const color = modelPaint.get(r.key) ?? REST_COLOR;
@@ -544,7 +547,7 @@ export function UserUsageSummarySection({
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-mono font-medium text-foreground">{r.key}</span>
                     <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-                      {r.calls} 次 · <strong className="text-foreground">{compactNum(tok)}</strong> (
+                      {r.calls}{zh ? ' 次' : ' calls'} · <strong className="text-foreground">{compactNum(tok)}</strong> (
                       {pctLabel(tok, totalTokens)})
                     </span>
                   </div>

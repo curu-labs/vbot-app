@@ -35,6 +35,9 @@ export function DesktopTerminalViewport({ terminal, visible }: { terminal: Termi
           cursor: style.getPropertyValue('--vc-primary').trim() || '#d97757',
         };
         emulator.options.fontFamily = style.getPropertyValue('--vc-font-mono').trim() || 'monospace';
+        // 终端字号 = 全局字号 - 1（默认 13 -> 12）；字体或字号变了要重新 fit 才能更新行列数。
+        emulator.options.fontSize = Math.round(13 * (parseFloat(style.getPropertyValue('--vc-font-scale')) || 1)) - 1;
+        if (host.clientWidth && host.clientHeight) fit.fit();
       };
       syncTheme();
       const input = emulator.onData((data) => getDesktopPty()?.write(terminal.id, data));

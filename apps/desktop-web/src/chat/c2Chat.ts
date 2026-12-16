@@ -23,6 +23,7 @@ import type {
   TurnSubmitResult,
 } from '../transport/c2.ts';
 import type { AppConnectRequest, ChatMessageEvent, ConfirmationType, HistoryChatMessage, UserQuestion } from '@vbot/shared';
+import I18n from '@vbot/ui/i18n/index.ts';
 
 /** The peer of the main chat; messages with other peers are colleague traffic. */
 export const USER_PEER = 'user';
@@ -35,9 +36,9 @@ export function isMainChatMessage(message: Pick<ChatMessageView, 'peer'>): boole
 export function attachmentsMarkdown(attachments: readonly AttachmentView[] | undefined): string {
   if (!attachments || attachments.length === 0) return '';
   const lines = attachments.map((a) => {
-    const name = a.name || a.path || a.url || '附件';
+    const name = a.name || a.path || a.url || (I18n.isZh() ? '附件' : 'Attachment');
     if (a.url && (a.kind === 'link' || !a.deliverable_id)) return `- 🔗 [${name}](${a.url})`;
-    if (a.kind === 'deliverable') return `- 📎 ${name}（交付物）`;
+    if (a.kind === 'deliverable') return `- 📎 ${name}${I18n.isZh() ? '（交付物）' : ' (deliverable)'}`;
     return a.path && a.path !== name ? `- 📎 ${name} \`${a.path}\`` : `- 📎 ${name}`;
   });
   return `\n\n${lines.join('\n')}`;
@@ -70,7 +71,7 @@ export function bubbleFromMessage(message: MessagePayload): ChatMessageEvent['me
         (message.direction === 'in' && item.kind === 'deliverable' && item.deliverable_id)) {
       files.push({
         type: item.mime_type?.startsWith('image/') ? 'image' : 'file',
-        name: item.name || item.path?.split('/').pop() || '附件',
+        name: item.name || item.path?.split('/').pop() || (I18n.isZh() ? '附件' : 'Attachment'),
         path: item.path,
         mimeType: item.mime_type,
         sizeBytes: item.size_bytes,
@@ -82,7 +83,7 @@ export function bubbleFromMessage(message: MessagePayload): ChatMessageEvent['me
     deliverables.push({
       kind: 'deliverable',
       deliverable_id: item.deliverable_id,
-      name: item.name || item.path || '交付物',
+      name: item.name || item.path || (I18n.isZh() ? '交付物' : 'Deliverable'),
       mime_type: item.mime_type,
       size_bytes: item.size_bytes,
     });
@@ -351,7 +352,7 @@ export interface ConfirmationRequestData {
 export function confirmationFor(action: PendingActionView & { questions?: QuestionSpec[] }): ConfirmationRequestData {
   if (action.kind === 'question') {
     const questions = questionsOf(action).map(questionSpecToUserQuestion);
-    const first = questions[0]?.question ?? action.reason ?? '请回答以下问题以继续';
+    const first = questions[0]?.question ?? action.reason ?? (I18n.isZh() ? '请回答以下问题以继续' : 'Answer the following questions to continue');
     return { confirmationType: 'user_question', summary: first, details: { question: first, questions } };
   }
   const preview = action.preview;
@@ -359,9 +360,11 @@ export function confirmationFor(action: PendingActionView & { questions?: Questi
   const command = str(args.command);
   const toolName = preview?.tool_name ?? action.tool_name;
   const deviceLine = preview?.kind === 'device_call'
-    ? `在「${preview.device_name || preview.device_runner_id || '我的电脑'}」上执行 ${toolName}`
+    ? (I18n.isZh()
+      ? `在「${preview.device_name || preview.device_runner_id || '我的电脑'}」上执行 ${toolName}`
+      : `Run ${toolName} on "${preview.device_name || preview.device_runner_id || 'My computer'}"`)
     : undefined;
-  const summary = deviceLine || action.reason || preview?.description || `批准执行 ${toolName}`;
+  const summary = deviceLine || action.reason || preview?.description || (I18n.isZh() ? `批准执行 ${toolName}` : `Approve running ${toolName}`);
   return {
     confirmationType: confirmationTypeFor(action.tool_name, preview),
     summary,
@@ -424,7 +427,7 @@ export function takeoverFromPending(action: PendingActionView, botId: string): T
     actionId: action.action_id,
     toolCallId: action.tool_call_id,
     botId,
-    reason: action.reason || action.preview?.description || '需要你接管云电脑完成操作',
+    reason: action.reason || action.preview?.description || (I18n.isZh() ? '需要你接管云电脑完成操作' : 'Your help is needed to take over the cloud computer'),
     ...(url ? { url } : {}),
     createdAtMs: action.created_at_ms,
   };
@@ -522,13 +525,13 @@ export function activityText(activity: Pick<ActivityPayload, 'phase' | 'step'> |
   const step = activity.step?.trim();
   switch (activity.phase) {
     case 'working':
-      return step || '正在工作…';
+      return step || (I18n.isZh() ? '正在工作…' : 'Working…');
     case 'waiting_approval':
-      return step || '等待你审批';
+      return step || (I18n.isZh() ? '等待你审批' : 'Waiting for your approval');
     case 'waiting_question':
-      return step || '等待你回答问题';
+      return step || (I18n.isZh() ? '等待你回答问题' : 'Waiting for your answer');
     case 'waiting_takeover':
-      return step || '等待你接管云电脑';
+      return step || (I18n.isZh() ? '等待你接管云电脑' : 'Waiting for you to take over the cloud computer');
     case 'idle':
       return null;
   }
@@ -541,12 +544,13 @@ export function turnFailedCode(code: TurnFailedPayload['code']) {
 
 /** The server schedules retries. Never promise a retry for a terminal failure. */
 export function turnFailedText(p: Pick<TurnFailedPayload, 'code' | 'error' | 'retry_after_ms'>): string {
-  const base = p.error?.trim() || '这一步执行失败了';
+  const base = p.error?.trim() || (I18n.isZh() ? '这一步执行失败了' : 'This step failed');
   if (p.code === 'NETWORK_BLOCKED' || p.code === 'retry_exhausted') return base;
   if (typeof p.retry_after_ms === 'number' && p.retry_after_ms > 0) {
     const seconds = Math.ceil(p.retry_after_ms / 1000);
-    const wait = seconds < 60 ? `${seconds} 秒` : `${Math.round(seconds / 60)} 分钟`;
-    return `${base}（约 ${wait}后自动重试）`;
+    const zh = I18n.isZh();
+    const wait = seconds < 60 ? `${seconds} ${zh ? '秒' : 'sec'}` : `${Math.round(seconds / 60)} ${zh ? '分钟' : 'min'}`;
+    return zh ? `${base}（约 ${wait}后自动重试）` : `${base} (retrying automatically in about ${wait})`;
   }
   return base;
 }

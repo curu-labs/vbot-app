@@ -87,7 +87,7 @@ function SetupCardShell({
         <AppMark slug={slug} name={appName} icon={icon} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 py-0.5 text-[length:calc(11px*var(--vc-font-scale,1))] font-medium text-primary">
               <Sparkles className="size-3" />
               {badge}
             </span>
