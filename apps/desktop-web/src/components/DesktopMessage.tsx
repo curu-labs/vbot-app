@@ -37,9 +37,9 @@ function ReplyActions({ text }: { text: string }) {
       title={label}
       aria-label={label}
       onClick={() => copyToClipboard(text)}
-      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
     >
-      {copied ? <Check size={14} /> : <Copy size={14} strokeWidth={1.6} />}
+      {copied ? <Check size={14} aria-hidden /> : <Copy size={14} strokeWidth={1.6} aria-hidden />}
     </button>
   );
 }
@@ -82,15 +82,23 @@ export function DesktopMessage({ message, previous, bot, controller, onOpenDetai
           <div className="group/reply relative min-w-0 flex-1">
             <div className="mb-1.5 flex min-h-[26px] items-center gap-2.5 text-[13.5px] @max-[500px]/desktop-stage:min-h-8 @max-[500px]/desktop-stage:pl-11">
               <button type="button" onClick={onOpenDetails} className="truncate font-semibold hover:text-link">{bot.name}</button>
-              {time && <time dateTime={message.timestamp} className="font-mono text-xs text-muted-foreground">{time}</time>}
-              {message.isComplete && message.content && <span className="opacity-0 transition-opacity group-hover/reply:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"><ReplyActions text={message.content} /></span>}
             </div>
             {brief}
             {message.content ? (
-              <div data-slot="teammate-bubble" className="min-w-0 max-w-full text-[14.5px] leading-relaxed text-foreground">
+              <div data-slot="teammate-bubble" className="w-fit min-w-0 max-w-full rounded-xl rounded-tl-sm border border-transparent bg-muted/60 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-foreground">
                 {children}
               </div>
             ) : children}
+            {(time || (message.isComplete && message.content)) && (
+              // 与用户消息同一套元信息行：气泡正下方、固定高度、悬停/聚焦淡入（用户靠右，Bot 靠左）。
+              <div
+                data-slot="teammate-message-meta"
+                className="mt-0.5 flex h-6 items-center justify-start gap-1 pl-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/reply:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"
+              >
+                {time && <time dateTime={message.timestamp} className="mr-0.5 font-mono text-xs whitespace-nowrap tabular-nums">{time}</time>}
+                {message.isComplete && message.content && <ReplyActions text={message.content} />}
+              </div>
+            )}
             {files}
             {message.deliverables?.map((item) => (
               <ChatDeliverable key={item.deliverable_id} item={item} controller={controller} botId={bot.bot_id} task={task} timestamp={message.timestamp} {...controls} />
