@@ -107,7 +107,7 @@ function DetailSection({ id, label, active, onSelect, children }: {
 
 // 折叠区做成圆角卡片（对齐 DS-bot 详情面板）；手风琴与原生 <details> 共用，保证同一页里长得一样
 const SECTION_CARD = 'overflow-hidden rounded-xl border border-border/60 bg-card';
-const SECTION_HEAD = 'flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-[13px] font-medium text-foreground outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
+const SECTION_HEAD = 'flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-[length:calc(13px*var(--vc-font-scale,1))] font-medium text-foreground outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
 
 // 项目组件库没有 select / textarea，这里复用 Input 的外观
 const CONTROL =
@@ -322,7 +322,7 @@ export function BotDetailDrawer({
     setStatusMsg(null);
     try {
       await onUpdateBot({ bot_id: bot.bot_id, instructions });
-      setStatusMsg('岗位设定已保存');
+      setStatusMsg(zh ? '岗位设定已保存' : 'Role settings saved');
       setSettingsOpen(false);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
@@ -410,7 +410,7 @@ export function BotDetailDrawer({
     setErrMsg(null);
     try {
       await onUpdateBot({ bot_id: bot.bot_id, avatar: em });
-      setStatusMsg('头像已更新');
+      setStatusMsg(zh ? '头像已更新' : 'Avatar updated');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
     }
@@ -423,7 +423,7 @@ export function BotDetailDrawer({
     setErrMsg(null);
     try {
       await onUpdateBot({ bot_id: bot.bot_id, name: v });
-      setStatusMsg('名称已更新');
+      setStatusMsg(zh ? '名称已更新' : 'Name updated');
     } catch (err) {
       setHeroName(bot.name);
       setErrMsg(err instanceof Error ? err.message : String(err));
@@ -574,7 +574,7 @@ export function BotDetailDrawer({
               e.currentTarget.blur();
             }
           }}
-          className="mt-2 h-8 w-full min-w-0 border-transparent bg-transparent px-1.5 text-center text-[17px] font-medium hover:bg-muted focus-visible:bg-background md:text-[17px] dark:bg-transparent"
+          className="mt-2 h-8 w-full min-w-0 border-transparent bg-transparent px-1.5 text-center text-[length:calc(17px*var(--vc-font-scale,1))] font-medium hover:bg-muted focus-visible:bg-background md:text-[length:calc(17px*var(--vc-font-scale,1))] dark:bg-transparent"
         />
         {bot.is_primary && (
           <div className="mt-1 flex max-w-full items-center justify-center gap-1.5 text-xs text-muted-foreground">
@@ -593,7 +593,7 @@ export function BotDetailDrawer({
               }}
               aria-label={zh ? '用量与预算详情' : 'Usage and budget details'}
               className={cn(
-                'mt-1 max-w-full cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-0.5 text-center text-[13px] leading-5 tabular-nums outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                'mt-1 max-w-full cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-0.5 text-center text-[length:calc(13px*var(--vc-font-scale,1))] leading-5 tabular-nums outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
                 usageSummary.budget_exceeded ? 'text-destructive' : 'text-muted-foreground',
               )}
             >
@@ -619,22 +619,22 @@ export function BotDetailDrawer({
                 <div className="space-y-4 text-sm">
               <div className="grid grid-cols-2 gap-4">
                 <div className="min-w-0">
-                  <div className="text-[13px] text-muted-foreground">{zh ? `今日 · ${usageSummary.today_turns} 轮` : `Today · ${usageSummary.today_turns} turns`}</div>
+                  <div className="text-[length:calc(13px*var(--vc-font-scale,1))] text-muted-foreground">{zh ? `今日 · ${usageSummary.today_turns} 轮` : `Today · ${usageSummary.today_turns} turns`}</div>
                   <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
                     {usageSummary.today_total_tokens.toLocaleString()}
-                    <span className="ml-1 text-[13px] font-normal text-muted-foreground">token</span>
+                    <span className="ml-1 text-[length:calc(13px*var(--vc-font-scale,1))] font-normal text-muted-foreground">token</span>
                   </div>
-                  <div className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-[length:calc(13px*var(--vc-font-scale,1))] tabular-nums text-muted-foreground">
                     {zh ? '入' : 'in'} {usageSummary.today_input_tokens.toLocaleString()} · {zh ? '出' : 'out'} {usageSummary.today_output_tokens.toLocaleString()}
                   </div>
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[13px] text-muted-foreground">{zh ? '近 7 日' : 'Last 7 days'}</div>
+                  <div className="text-[length:calc(13px*var(--vc-font-scale,1))] text-muted-foreground">{zh ? '近 7 日' : 'Last 7 days'}</div>
                   <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
                     {usageSummary.total_tokens_7d.toLocaleString()}
-                    <span className="ml-1 text-[13px] font-normal text-muted-foreground">token</span>
+                    <span className="ml-1 text-[length:calc(13px*var(--vc-font-scale,1))] font-normal text-muted-foreground">token</span>
                   </div>
-                  <div className="mt-0.5 text-[13px] text-muted-foreground">
+                  <div className="mt-0.5 text-[length:calc(13px*var(--vc-font-scale,1))] text-muted-foreground">
                     {usageSummary.daily_token_limit
                       ? (zh ? `上限 ${usageSummary.daily_token_limit.toLocaleString()}/日` : `Limit ${usageSummary.daily_token_limit.toLocaleString()}/day`)
                       : (zh ? '当前不限单日额度' : 'No daily limit')}
@@ -642,7 +642,7 @@ export function BotDetailDrawer({
                 </div>
               </div>
               <form onSubmit={(e) => void saveDailyLimit(e)} className="space-y-2">
-                <label htmlFor="bd-daily-limit" className="block text-[13px] text-muted-foreground">
+                <label htmlFor="bd-daily-limit" className="block text-[length:calc(13px*var(--vc-font-scale,1))] text-muted-foreground">
                   {zh ? '每日 Token 上限，填 0 表示不限额。' : 'Daily token limit. Enter 0 for no limit.'}
                 </label>
                 <div className="flex items-center gap-2">
@@ -674,7 +674,7 @@ export function BotDetailDrawer({
       >
         <TabsList aria-label={zh ? '同事详情' : 'Teammate details'} className="mx-3 h-auto w-auto shrink-0 justify-center gap-0.5 bg-transparent p-0">
           {botDetailPages.map(({ label, english, sections: [id] }) => (
-            <TabsTrigger key={id} value={id} className="h-7 flex-none rounded-full px-2.5 text-[13px] data-active:bg-muted data-active:shadow-none dark:data-active:border-transparent dark:data-active:bg-muted">
+            <TabsTrigger key={id} value={id} className="h-7 flex-none rounded-full px-2.5 text-[length:calc(13px*var(--vc-font-scale,1))] data-active:bg-muted data-active:shadow-none dark:data-active:border-transparent dark:data-active:bg-muted">
               {zh ? label : english}
             </TabsTrigger>
           ))}
@@ -695,7 +695,7 @@ export function BotDetailDrawer({
           </div>
         )}
 
-        <TabsContent ref={panelRef} key={page} value={page} className="mt-3 flex min-h-0 flex-col gap-3 overflow-y-auto px-3 pb-4 text-[13px] leading-5">
+        <TabsContent ref={panelRef} key={page} value={page} className="mt-3 flex min-h-0 flex-col gap-3 overflow-y-auto px-3 pb-4 text-[length:calc(13px*var(--vc-font-scale,1))] leading-5">
           {page === 'settings' && (
             <>
               <DetailSection id="settings" label={zh ? '岗位设定' : 'Role settings'} {...sectionProps}>
@@ -723,7 +723,7 @@ export function BotDetailDrawer({
                       )}
                     >
                       {role ? (
-                        <MarkdownContent content={role} className="text-[13px]" />
+                        <MarkdownContent content={role} className="text-[length:calc(13px*var(--vc-font-scale,1))]" />
                       ) : (
                         <p className="m-0 text-muted-foreground">
                           {zh ? '还没有填写岗位职责。点击这里，告诉它负责什么、怎么做事。' : 'No role described yet. Click to say what this teammate owns and how it works.'}
@@ -862,7 +862,7 @@ export function BotDetailDrawer({
                     checked={bot.is_primary}
                     slot="bot-primary-switch"
                     label={zh ? '设为首席总助' : 'Assign as lead teammate'}
-                    onToggle={() => void patchBot({ is_primary: !bot.is_primary }, !bot.is_primary ? '已设为首席总助' : '已取消首席总助')}
+                    onToggle={() => void patchBot({ is_primary: !bot.is_primary }, !bot.is_primary ? (zh ? '已设为首席总助' : 'Set as lead teammate') : (zh ? '已取消首席总助' : 'Lead teammate removed'))}
                   />
                 </div>
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -968,9 +968,9 @@ export function BotDetailDrawer({
                 </div>
               </DetailSection>
               <DetailSection id="skills" label={zh ? '技能' : 'Skills'} {...sectionProps}>
-                <p className="m-0 text-[13px] leading-5 text-muted-foreground">
+                <p className="m-0 text-[length:calc(13px*var(--vc-font-scale,1))] leading-5 text-muted-foreground">
                   {zh ? '技能由你的所有同事共享，统一在“团队”里管理。' : 'Skills are shared by all teammates and managed in Team.'}{' '}
-                  <Button type="button" variant="link" size="xs" className="h-auto p-0 text-[13px] text-link" onClick={() => onOpenTeam?.('skills')}>
+                  <Button type="button" variant="link" size="xs" className="h-auto p-0 text-[length:calc(13px*var(--vc-font-scale,1))] text-link" onClick={() => onOpenTeam?.('skills')}>
                     {zh ? '打开团队' : 'Open Team'}
                   </Button>
                 </p>
@@ -1238,7 +1238,9 @@ export function BotDetailDrawer({
         <DialogHeader className="pr-8">
           <DialogTitle>{roleEditing ? (zh ? '编辑设定' : 'Edit settings') : (zh ? '岗位设定' : 'Role settings')}</DialogTitle>
           <DialogDescription className={roleEditing ? undefined : 'sr-only'}>
-            {roleEditing ? `告诉 ${bot.name} 负责什么、怎么做事、产出什么。支持 Markdown，保存后立即生效。` : `${bot.name} 的岗位职责`}
+            {roleEditing
+              ? (zh ? `告诉 ${bot.name} 负责什么、怎么做事、产出什么。支持 Markdown，保存后立即生效。` : `Tell ${bot.name} what to be responsible for, how to work, and what to deliver. Markdown is supported; changes take effect once saved.`)
+              : (zh ? `${bot.name} 的岗位职责` : `${bot.name}'s role responsibilities`)}
           </DialogDescription>
         </DialogHeader>
         {/* 预览与编辑共用同一个固定高度的内容框，切换时弹窗不变形；内容过长在框内滚动 */}
@@ -1252,7 +1254,7 @@ export function BotDetailDrawer({
             {roleEditing ? (
               <>
                 <FieldLabel htmlFor="bd-instructions" className="sr-only">
-                  岗位职责说明
+                  {zh ? '岗位职责说明' : 'Role responsibilities'}
                 </FieldLabel>
                 {/* 字号与预览一致（13px），不用等宽字体 */}
                 <textarea
@@ -1260,16 +1262,16 @@ export function BotDetailDrawer({
                   autoFocus
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
-                  placeholder="负责什么、怎么做事、产出什么"
-                  className={cn(CONTROL, 'min-h-0 flex-1 resize-none py-2 text-[13px] leading-5')}
+                  placeholder={zh ? '负责什么、怎么做事、产出什么' : 'What to be responsible for, how to work, and what to deliver'}
+                  className={cn(CONTROL, 'min-h-0 flex-1 resize-none py-2 text-[length:calc(13px*var(--vc-font-scale,1))] leading-5')}
                 />
               </>
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
-                <MarkdownContent content={instructions} className="text-[13px]" />
+                <MarkdownContent content={instructions} className="text-[length:calc(13px*var(--vc-font-scale,1))]" />
               </div>
             )}
-            <p className="m-0 shrink-0 text-xs text-muted-foreground">{instructions.trim().length} 字</p>
+            <p className="m-0 shrink-0 text-xs text-muted-foreground">{instructions.trim().length} {zh ? '字' : 'chars'}</p>
           </div>
         </form>
         <DialogFooter>
@@ -1279,7 +1281,7 @@ export function BotDetailDrawer({
                 {zh ? '取消' : 'Cancel'}
               </Button>
               <Button key="save" type="submit" form="bot-settings-form" disabled={saving || instructions === (bot.instructions || '')}>
-                {saving ? '保存中…' : '保存'}
+                {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}
               </Button>
             </>
           ) : (

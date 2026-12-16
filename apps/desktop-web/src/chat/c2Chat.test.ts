@@ -18,6 +18,9 @@ import {
   turnFailedText,
 } from './c2Chat.ts';
 import type { ChatMessageView, PendingActionView } from '../transport/c2.ts';
+import I18n from '@vbot/ui/i18n/index.ts';
+
+I18n.init('zh-CN');
 
 const msg = (over: Partial<ChatMessageView>): ChatMessageView => ({
   id: 'm1',
@@ -321,4 +324,14 @@ test('extractFeishuPairCode and enriched app_connect confirmationFor', () => {
     endpointUrl: 'https://mcp.plane.so/mcp',
     tokenHint: '在 Plane API Tokens 获取',
   });
+});
+
+test('status and failure text follow the UI language', () => {
+  I18n.init('en-US');
+  try {
+    assert.equal(activityText({ phase: 'waiting_approval' }), 'Waiting for your approval');
+    assert.equal(turnFailedText({ code: 'RATE_LIMITED', error: '', retry_after_ms: 90_000 }), 'This step failed (retrying automatically in about 2 min)');
+  } finally {
+    I18n.init('zh-CN');
+  }
 });

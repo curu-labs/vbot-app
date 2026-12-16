@@ -18,6 +18,7 @@ import {
 } from '@vbot/shared';
 import { useStore } from '../store/useStore';
 import { postMessage } from '../bridge';
+import I18n from '../i18n';
 import { subscribeHostMessages } from '../hostMessageBus';
 import {
   applyProviderCatalogToStore,
@@ -294,7 +295,7 @@ export function useHostMessages(): void {
           state.failWorkspaceEntriesRequest();
           state.setError({
             code: 'INVALID_REQUEST',
-            message: message.data?.message ?? '操作失败',
+            message: message.data?.message ?? (I18n.isZh() ? '操作失败' : 'Action failed'),
             recoverable: true,
             action: message.data?.action,
           });

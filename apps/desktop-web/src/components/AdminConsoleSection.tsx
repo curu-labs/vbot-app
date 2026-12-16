@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { BotAvatar } from './BotAvatar.tsx';
 import { Button } from '@vbot/ui/components/button';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
@@ -84,10 +85,10 @@ interface BotTemplateEditorDraft {
   base_package?: BotSpecPackageInfo;
 }
 
-const AUTH_LABELS: Record<string, string> = {
-  none: '无需认证',
-  token: '手填 Token',
-  oauth: 'OAuth 登录授权',
+const AUTH_LABELS: Record<string, [string, string]> = {
+  none: ['无需认证', 'No authentication'],
+  token: ['手填 Token', 'Manual token'],
+  oauth: ['OAuth 登录授权', 'OAuth authorization'],
 };
 
 function isHubSource(src?: string): boolean {
@@ -139,6 +140,7 @@ export function AdminConsoleSection({
   onTemplatesChanged,
   controlledSection,
 }: AdminConsoleSectionProps) {
+  const zh = useI18n().language.startsWith('zh');
   const [confirmation, setConfirmation] = useState<{ description: string; remove: () => void } | null>(null);
   const [localSection, setSection] = useState<AdminTab>('users');
   const section = controlledSection ?? localSection;
@@ -286,7 +288,7 @@ export function AdminConsoleSection({
           Object.entries(obj as Record<string, unknown>).map(([k, v]) => [k, String(v ?? '')]),
         );
       } catch {
-        setErr('固定请求头必须是合法 JSON 对象，例如 {"X-Custom-Header": "value"}');
+        setErr(zh ? '固定请求头必须是合法 JSON 对象，例如 {"X-Custom-Header": "value"}' : 'Fixed headers must be a valid JSON object, e.g. {"X-Custom-Header": "value"}');
         return;
       }
     }
@@ -314,7 +316,9 @@ export function AdminConsoleSection({
         enabled: appDraft.enabled,
       });
       setAppDraft(null);
-      return appDraft.isNew ? '已发布并上架新应用' : '已保存应用配置';
+      return appDraft.isNew
+        ? (zh ? '已发布并上架新应用' : 'App published')
+        : (zh ? '已保存应用配置' : 'App settings saved');
     });
   };
 
@@ -362,7 +366,7 @@ export function AdminConsoleSection({
     if (!botDraft) return;
     const cleanName = botDraft.name.trim();
     if (!cleanName || !botDraft.instructions.trim()) {
-      setErr('请填写 Bot 名称与岗位设定（Instructions）');
+      setErr(zh ? '请填写 Bot 名称与岗位设定（Instructions）' : 'Enter a bot name and role instructions');
       return;
     }
     const toolsAllowlist = botDraft.tools_text
@@ -413,7 +417,9 @@ export function AdminConsoleSection({
       });
       setBotDraft(null);
       onTemplatesChanged?.();
-      return botDraft.isNew ? `已上架内置岗位「${cleanName}」` : `已更新岗位模板「${cleanName}」`;
+      return botDraft.isNew
+        ? (zh ? `已上架内置岗位「${cleanName}」` : `Built-in role "${cleanName}" published`)
+        : (zh ? `已更新岗位模板「${cleanName}」` : `Role template "${cleanName}" updated`);
     });
   };
 
@@ -422,7 +428,7 @@ export function AdminConsoleSection({
       (f) => /\.json$/i.test(f.name) && !f.name.startsWith('.'),
     );
     if (files.length === 0) {
-      setErr('未找到可导入的 .json 岗位文件');
+      setErr(zh ? '未找到可导入的 .json 岗位文件' : 'No importable .json role files found');
       return;
     }
     setBusy(true);
@@ -442,12 +448,12 @@ export function AdminConsoleSection({
       }>('admin.market.import_batch', { files: payloadFiles });
       const failed = (res.results ?? [])
         .filter((r) => !r.ok)
-        .map((r) => ({ file: r.file, error: r.error || '导入失败' }));
+        .map((r) => ({ file: r.file, error: r.error || (zh ? '导入失败' : 'Import failed') }));
       setBotBatchReport({ imported: res.imported ?? 0, failed });
       await onReload();
       onTemplatesChanged?.();
       if (failed.length === 0) {
-        setMsg(`批量上架完成：成功导入 ${res.imported} 个内置岗位模板`);
+        setMsg(zh ? `批量上架完成：成功导入 ${res.imported} 个内置岗位模板` : `Batch publish complete: imported ${res.imported} built-in role templates`);
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -461,7 +467,7 @@ export function AdminConsoleSection({
       (f) => /\.(md|markdown)$/i.test(f.name) && !f.name.startsWith('.'),
     );
     if (files.length === 0) {
-      setErr('未找到可导入的 .md 技能文件');
+      setErr(zh ? '未找到可导入的 .md 技能文件' : 'No importable .md skill files found');
       return;
     }
     setBusy(true);
@@ -489,7 +495,7 @@ export function AdminConsoleSection({
     await onReload();
     setBusy(false);
     if (failed.length === 0) {
-      setMsg(`成功上架 ${ok} 篇公共技能`);
+      setMsg(zh ? `成功上架 ${ok} 篇公共技能` : `Published ${ok} public skills`);
     }
   };
 
@@ -509,7 +515,7 @@ export function AdminConsoleSection({
         >
           <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <Users className="size-3.5" />
-            <span>用户与云电脑</span>
+            <span>{zh ? '用户与云电脑' : 'Users & machines'}</span>
           </div>
           <div className="mt-1 font-mono text-sm font-semibold">{adminData.users.length}</div>
         </button>
@@ -526,7 +532,7 @@ export function AdminConsoleSection({
         >
           <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <Plug className="size-3.5" />
-            <span>应用与 MCP 目录</span>
+            <span>{zh ? '应用与 MCP 目录' : 'Apps & MCP catalog'}</span>
           </div>
           <div className="mt-1 font-mono text-sm font-semibold">
             {adminData.catalog_apps.filter((a) => a.enabled).length} / {adminData.catalog_apps.length}
@@ -545,7 +551,7 @@ export function AdminConsoleSection({
         >
           <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <Bot className="size-3.5" />
-            <span>内置 Bot 与市场</span>
+            <span>{zh ? '内置 Bot 与市场' : 'Built-in bots & market'}</span>
           </div>
           <div className="mt-1 font-mono text-sm font-semibold">
             {adminData.market.filter((m) => m.enabled).length} / {adminData.market.length}
@@ -564,7 +570,7 @@ export function AdminConsoleSection({
         >
           <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <Sparkles className="size-3.5" />
-            <span>公共技能库</span>
+            <span>{zh ? '公共技能库' : 'Public skills'}</span>
           </div>
           <div className="mt-1 font-mono text-sm font-semibold">
             {adminData.public_skills.filter((s) => s.enabled).length} / {adminData.public_skills.length}
@@ -575,10 +581,10 @@ export function AdminConsoleSection({
       {!controlledSection && adminData.hub_status?.configured && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs">
           <div className="min-w-0">
-            <div className="font-medium text-foreground">外部 VBot Hub 热同步目录</div>
+            <div className="font-medium text-foreground">{zh ? '外部 VBot Hub 热同步目录' : 'External VBot Hub hot-sync directory'}</div>
             <div className="truncate font-mono text-2xs text-muted-foreground">
-              {adminData.hub_status.hub_dir || '已配置外部 Hub 目录'}
-              {adminData.hub_status.last_error ? ` · 错误: ${adminData.hub_status.last_error}` : ''}
+              {adminData.hub_status.hub_dir || (zh ? '已配置外部 Hub 目录' : 'External hub directory configured')}
+              {adminData.hub_status.last_error ? ` · ${zh ? '错误' : 'Error'}: ${adminData.hub_status.last_error}` : ''}
             </div>
           </div>
           <Button
@@ -590,12 +596,14 @@ export function AdminConsoleSection({
               void runAdminAction(async () => {
                 await controller.callCloudRpc('admin.hub.sync', {});
                 onTemplatesChanged?.();
-                return '已从外部 VBot Hub 热同步最新岗位模板、公共技能与 MCP 应用目录（管理员在线定制项自动保留）';
+                return zh
+                  ? '已从外部 VBot Hub 热同步最新岗位模板、公共技能与 MCP 应用目录（管理员在线定制项自动保留）'
+                  : 'Synced the latest role templates, public skills and MCP app catalog from the external VBot Hub (admin customizations are kept)';
               })
             }
           >
             <RefreshCw className="mr-1 size-3" />
-            同步 Hub
+            {zh ? '同步 Hub' : 'Sync hub'}
           </Button>
         </div>
       )}
@@ -605,9 +613,9 @@ export function AdminConsoleSection({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-foreground">租户用户与持久云电脑管控</div>
+              <div className="text-sm font-semibold text-foreground">{zh ? '租户用户与持久云电脑管控' : 'Tenant users & persistent cloud machines'}</div>
               <div className="text-2xs text-muted-foreground">
-                新建本地账号、重置本地密码、管理管理员角色、禁用/解封账号及清理已禁用账号数据。
+                {zh ? '新建本地账号、重置本地密码、管理管理员角色、禁用/解封账号及清理已禁用账号数据。' : 'Create local accounts, reset local passwords, manage admin roles, disable/enable accounts and purge data of disabled accounts.'}
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -617,7 +625,7 @@ export function AdminConsoleSection({
                   type="text"
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
-                  placeholder="搜索用户 ID / 组织..."
+                  placeholder={zh ? '搜索用户 ID / 组织...' : 'Search user ID / org...'}
                   className="w-full rounded-lg border border-input bg-background py-1.5 pr-2.5 pl-8 text-xs"
                 />
               </div>
@@ -627,7 +635,7 @@ export function AdminConsoleSection({
                 onClick={() => setCreateUserOpen((v) => !v)}
               >
                 <Plus className="mr-1 size-3.5" />
-                新建本地用户
+                {zh ? '新建本地用户' : 'New local user'}
               </Button>
             </div>
           </div>
@@ -638,11 +646,11 @@ export function AdminConsoleSection({
                 e.preventDefault();
                 const uname = newUsername.trim();
                 if (!/^[a-zA-Z0-9_.-]{2,32}$/.test(uname)) {
-                  setErr('用户名需为 2 到 32 位，且只能包含字母、数字、_ . -');
+                  setErr(zh ? '用户名需为 2 到 32 位，且只能包含字母、数字、_ . -' : 'Username must be 2-32 characters: letters, digits, _ . -');
                   return;
                 }
                 if (newPassword.length < 6) {
-                  setErr('初始密码长度至少 6 位');
+                  setErr(zh ? '初始密码长度至少 6 位' : 'Initial password must be at least 6 characters');
                   return;
                 }
                 void runAdminAction(async () => {
@@ -655,25 +663,25 @@ export function AdminConsoleSection({
                   setNewPassword('');
                   setNewIsAdmin(false);
                   setCreateUserOpen(false);
-                  return `已创建本地账号 ${uname}，用户现在可通过用户名与初始密码登录`;
+                  return zh ? `已创建本地账号 ${uname}，用户现在可通过用户名与初始密码登录` : `Created local account ${uname}. The user can now sign in with the username and initial password`;
                 });
               }}
               className="space-y-2.5 rounded-xl border border-primary/35 bg-primary/5 p-3.5"
             >
-              <div className="font-semibold text-foreground">新建本地账号（供无企业 SSO 环境使用）</div>
+              <div className="font-semibold text-foreground">{zh ? '新建本地账号（供无企业 SSO 环境使用）' : 'New local account (for environments without enterprise SSO)'}</div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <input
                   type="text"
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
-                  placeholder="用户名（2~32 位 字母/数字/_.-）"
+                  placeholder={zh ? '用户名（2~32 位 字母/数字/_.-）' : 'Username (2-32 chars: letters/digits/_.-)'}
                   className="rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                 />
                 <input
                   type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="初始密码（至少 6 位）"
+                  placeholder={zh ? '初始密码（至少 6 位）' : 'Initial password (min. 6 characters)'}
                   className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                 />
                 <div className="flex items-center justify-between gap-2">
@@ -683,7 +691,7 @@ export function AdminConsoleSection({
                       checked={newIsAdmin}
                       onChange={(e) => setNewIsAdmin(e.target.checked)}
                     />
-                    设为管理员
+                    {zh ? '设为管理员' : 'Make admin'}
                   </label>
                   <div className="flex gap-1.5">
                     <Button
@@ -692,10 +700,10 @@ export function AdminConsoleSection({
                       variant="ghost"
                       onClick={() => setCreateUserOpen(false)}
                     >
-                      取消
+                      {zh ? '取消' : 'Cancel'}
                     </Button>
                     <Button type="submit" size="sm" disabled={busy}>
-                      创建账号
+                      {zh ? '创建账号' : 'Create account'}
                     </Button>
                   </div>
                 </div>
@@ -708,7 +716,7 @@ export function AdminConsoleSection({
               onSubmit={(e) => {
                 e.preventDefault();
                 if (resetPassValue.length < 6) {
-                  setErr('新密码长度至少 6 位');
+                  setErr(zh ? '新密码长度至少 6 位' : 'New password must be at least 6 characters');
                   return;
                 }
                 const target = resetPassTarget;
@@ -721,20 +729,20 @@ export function AdminConsoleSection({
                   });
                   setResetPassTarget(null);
                   setResetPassValue('');
-                  return `已为 ${target.user_id} 设置新的本地登录密码`;
+                  return zh ? `已为 ${target.user_id} 设置新的本地登录密码` : `Set a new local password for ${target.user_id}`;
                 });
               }}
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3"
             >
               <span className="font-medium text-foreground">
-                为用户 <code>{resetPassTarget.user_id}</code> 设置/重置本地密码：
+                {zh ? '为用户 ' : 'Set / reset local password for user '}<code>{resetPassTarget.user_id}</code>{zh ? ' 设置/重置本地密码：' : ':'}
               </span>
               <div className="flex items-center gap-2">
                 <input
                   type="password"
                   value={resetPassValue}
                   onChange={(e) => setResetPassValue(e.target.value)}
-                  placeholder="输入新密码（至少 6 位）"
+                  placeholder={zh ? '输入新密码（至少 6 位）' : 'New password (min. 6 characters)'}
                   className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                 />
                 <Button
@@ -746,10 +754,10 @@ export function AdminConsoleSection({
                     setResetPassValue('');
                   }}
                 >
-                  取消
+                  {zh ? '取消' : 'Cancel'}
                 </Button>
                 <Button type="submit" size="sm" disabled={busy || resetPassValue.length < 6}>
-                  保存密码
+                  {zh ? '保存密码' : 'Save password'}
                 </Button>
               </div>
             </form>
@@ -758,17 +766,17 @@ export function AdminConsoleSection({
           {deletingUser && (
             <div className="space-y-2.5 rounded-xl border border-destructive/45 bg-destructive-subtle p-3.5">
               <div className="font-semibold text-destructive">
-                永久删除已禁用用户：{deletingUser.user_id} ({deletingUser.org_id})
+                {zh ? '永久删除已禁用用户：' : 'Permanently delete disabled user: '}{deletingUser.user_id} ({deletingUser.org_id})
               </div>
               <p className="m-0 text-2xs leading-relaxed text-muted-foreground">
-                该操作将彻底清除该用户名下的所有 Bot、会话记录、记忆、自建技能、外部应用连接、用量明细及云电脑实例，且不可恢复（平台公共技能与内置岗位模板不受影响）。
+                {zh ? '该操作将彻底清除该用户名下的所有 Bot、会话记录、记忆、自建技能、外部应用连接、用量明细及云电脑实例，且不可恢复（平台公共技能与内置岗位模板不受影响）。' : 'This permanently removes all bots, sessions, memories, custom skills, external app connections, usage records and cloud machine. This cannot be undone (public skills and built-in role templates are not affected).'}
               </p>
               <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={deleteConfirmInput}
                   onChange={(e) => setDeleteConfirmInput(e.target.value)}
-                  placeholder={`输入 ${deletingUser.user_id} 确认永久删除`}
+                  placeholder={zh ? `输入 ${deletingUser.user_id} 确认永久删除` : `Type ${deletingUser.user_id} to confirm permanent deletion`}
                   className="flex-1 rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                 />
                 <Button
@@ -781,7 +789,7 @@ export function AdminConsoleSection({
                     setDeleteConfirmInput('');
                   }}
                 >
-                  取消
+                  {zh ? '取消' : 'Cancel'}
                 </Button>
                 <Button
                   type="button"
@@ -797,11 +805,11 @@ export function AdminConsoleSection({
                       });
                       setDeletingUser(null);
                       setDeleteConfirmInput('');
-                      return `已永久删除用户 ${target.user_id}`;
+                      return zh ? `已永久删除用户 ${target.user_id}` : `Permanently deleted user ${target.user_id}`;
                     })
                   }
                 >
-                  确认永久删除
+                  {zh ? '确认永久删除' : 'Confirm permanent deletion'}
                 </Button>
               </div>
             </div>
@@ -810,7 +818,7 @@ export function AdminConsoleSection({
           <div className="space-y-2">
             {filteredUsers.length === 0 && (
               <div className="rounded-xl border border-dashed border-border py-6 text-center text-muted-foreground">
-                暂无匹配的用户记录
+                {zh ? '暂无匹配的用户记录' : 'No matching users'}
               </div>
             )}
             {filteredUsers.map((u) => {
@@ -832,17 +840,17 @@ export function AdminConsoleSection({
                       <span className="text-2xs text-muted-foreground">({u.org_id})</span>
                       {isSelf && (
                         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-sans text-2xs text-primary">
-                          我
+                          {zh ? '我' : 'Me'}
                         </span>
                       )}
                       {u.is_admin && (
                         <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-sans text-2xs text-amber-600 dark:text-amber-400">
-                          管理员
+                          {zh ? '管理员' : 'Admin'}
                         </span>
                       )}
                       {u.disabled && (
                         <span className="rounded bg-destructive/15 px-1.5 py-0.5 font-sans text-2xs text-destructive">
-                          已禁用
+                          {zh ? '已禁用' : 'Disabled'}
                         </span>
                       )}
                       {hasByok && (
@@ -852,13 +860,13 @@ export function AdminConsoleSection({
                       )}
                       {u.has_local_password && (
                         <span className="rounded bg-muted px-1.5 py-0.5 font-sans text-2xs text-muted-foreground">
-                          本地密码
+                          {zh ? '本地密码' : 'Local password'}
                         </span>
                       )}
                     </div>
                     <div className="mt-0.5 text-2xs text-muted-foreground">
-                      同事 {u.bot_count} · 会话 {u.session_count ?? 0} · 云电脑 {u.machine_id || '—'} ({u.machine_status})
-                      {u.default_model ? ` · 默认模型 ${u.default_model}` : ''}
+                      {zh ? '同事' : 'Teammates'} {u.bot_count} · {zh ? '会话' : 'Sessions'} {u.session_count ?? 0} · {zh ? '云电脑' : 'Machine'} {u.machine_id || '—'} ({u.machine_status})
+                      {u.default_model ? ` · ${zh ? '默认模型' : 'Default model'} ${u.default_model}` : ''}
                     </div>
                   </div>
 
@@ -866,7 +874,7 @@ export function AdminConsoleSection({
                     <select
                       value={u.is_admin ? 'admin' : 'member'}
                       disabled={busy || isSelf}
-                      title={isSelf ? '不能修改当前自身的管理员角色' : '切换成员 / 管理员角色'}
+                      title={isSelf ? (zh ? '不能修改当前自身的管理员角色' : 'You cannot change your own admin role') : (zh ? '切换成员 / 管理员角色' : 'Switch between member / admin role')}
                       onChange={(e) => {
                         const nextAdmin = e.target.value === 'admin';
                         void runAdminAction(async () => {
@@ -875,13 +883,13 @@ export function AdminConsoleSection({
                             user_id: u.user_id,
                             is_admin: nextAdmin,
                           });
-                          return `已将 ${u.user_id} 设为${nextAdmin ? '管理员' : '普通成员'}`;
+                          return zh ? `已将 ${u.user_id} 设为${nextAdmin ? '管理员' : '普通成员'}` : `Set ${u.user_id} as ${nextAdmin ? 'admin' : 'member'}`;
                         });
                       }}
                       className="h-7 rounded-lg border border-input bg-background px-2 text-2xs"
                     >
-                      <option value="member">普通成员</option>
-                      <option value="admin">管理员</option>
+                      <option value="member">{zh ? '普通成员' : 'Member'}</option>
+                      <option value="admin">{zh ? '管理员' : 'Admin'}</option>
                     </select>
 
                     <Button
@@ -894,7 +902,7 @@ export function AdminConsoleSection({
                         setResetPassValue('');
                       }}
                     >
-                      设密码
+                      {zh ? '设密码' : 'Set password'}
                     </Button>
 
                     <Button
@@ -911,13 +919,13 @@ export function AdminConsoleSection({
                             action: act,
                           });
                           return act === 'stop'
-                            ? `已休眠 ${u.user_id} 的云电脑`
-                            : `已唤醒 ${u.user_id} 的云电脑`;
+                            ? (zh ? `已休眠 ${u.user_id} 的云电脑` : `Hibernated machine of ${u.user_id}`)
+                            : (zh ? `已唤醒 ${u.user_id} 的云电脑` : `Woke machine of ${u.user_id}`);
                         })
                       }
                     >
                       <Power className="mr-1 size-3" />
-                      {u.machine_status === 'ready' ? '休眠云电脑' : '唤醒云电脑'}
+                      {u.machine_status === 'ready' ? (zh ? '休眠云电脑' : 'Hibernate machine') : (zh ? '唤醒云电脑' : 'Wake machine')}
                     </Button>
 
                     {!isSelf && (
@@ -934,12 +942,12 @@ export function AdminConsoleSection({
                               disabled: !u.disabled,
                             });
                             return u.disabled
-                              ? `已解封账号 ${u.user_id}`
-                              : `已禁用账号 ${u.user_id}`;
+                              ? (zh ? `已解封账号 ${u.user_id}` : `Enabled account ${u.user_id}`)
+                              : (zh ? `已禁用账号 ${u.user_id}` : `Disabled account ${u.user_id}`);
                           })
                         }
                       >
-                        {u.disabled ? '解封账号' : '禁用账号'}
+                        {u.disabled ? (zh ? '解封账号' : 'Enable account') : (zh ? '禁用账号' : 'Disable account')}
                       </Button>
                     )}
 
@@ -971,14 +979,14 @@ export function AdminConsoleSection({
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-foreground">外部应用与 MCP 服务目录</div>
+              <div className="text-sm font-semibold text-foreground">{zh ? '外部应用与 MCP 服务目录' : 'External apps & MCP service catalog'}</div>
               <div className="text-2xs text-muted-foreground">
-                发布企业内部 MCP 服务或代码仓库连接项；上架后所有用户可在 Bot 集成面板一键配置连接。
+                {zh ? '发布企业内部 MCP 服务或代码仓库连接项；上架后所有用户可在 Bot 集成面板一键配置连接。' : 'Publish internal MCP services or repository connections; once listed, all users can set them up in the bot integrations panel.'}
               </div>
             </div>
             <Button type="button" size="sm" disabled={busy} onClick={openNewAppEditor}>
               <Plus className="mr-1 size-3.5" />
-              发布新应用
+              {zh ? '发布新应用' : 'Publish new app'}
             </Button>
           </div>
 
@@ -986,7 +994,7 @@ export function AdminConsoleSection({
             <div className="space-y-3 rounded-xl border border-primary/40 bg-background p-4">
               <div className="flex items-center justify-between">
                 <div className="text-sm font-semibold text-foreground">
-                  {appDraft.isNew ? '发布新应用 / MCP 服务' : `编辑应用：${appDraft.title || appDraft.slug}`}
+                  {appDraft.isNew ? (zh ? '发布新应用 / MCP 服务' : 'Publish new app / MCP service') : (zh ? `编辑应用：${appDraft.title || appDraft.slug}` : `Edit app: ${appDraft.title || appDraft.slug}`)}
                 </div>
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
@@ -994,39 +1002,39 @@ export function AdminConsoleSection({
                     checked={appDraft.enabled}
                     onChange={(e) => setAppDraft({ ...appDraft, enabled: e.target.checked })}
                   />
-                  <span>立即上架</span>
+                  <span>{zh ? '立即上架' : 'List immediately'}</span>
                 </label>
               </div>
 
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    应用标识 Slug（用于工具名前缀）
+                    {zh ? '应用标识 Slug（用于工具名前缀）' : 'App slug (used as tool name prefix)'}
                   </label>
                   <input
                     type="text"
                     value={appDraft.slug}
                     disabled={!appDraft.isNew}
                     onChange={(e) => setAppDraft({ ...appDraft, slug: e.target.value })}
-                    placeholder="如 internal-crm"
+                    placeholder={zh ? '如 internal-crm' : 'e.g. internal-crm'}
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    显示名称
+                    {zh ? '显示名称' : 'Display name'}
                   </label>
                   <input
                     type="text"
                     value={appDraft.title}
                     onChange={(e) => setAppDraft({ ...appDraft, title: e.target.value })}
-                    placeholder="如 内部 CRM 系统"
+                    placeholder={zh ? '如 内部 CRM 系统' : 'e.g. Internal CRM'}
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    服务协议类型
+                    {zh ? '服务协议类型' : 'Service protocol'}
                   </label>
                   <select
                     value={appDraft.kind}
@@ -1044,7 +1052,7 @@ export function AdminConsoleSection({
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    服务端点 URL
+                    {zh ? '服务端点 URL' : 'Service endpoint URL'}
                   </label>
                   <input
                     type="text"
@@ -1056,7 +1064,7 @@ export function AdminConsoleSection({
                 </div>
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    认证方式
+                    {zh ? '认证方式' : 'Authentication'}
                   </label>
                   <select
                     value={appDraft.auth_type}
@@ -1068,29 +1076,29 @@ export function AdminConsoleSection({
                     }
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   >
-                    <option value="none">无需认证 (none)</option>
-                    <option value="token">个人访问令牌 / API Key (token)</option>
-                    <option value="oauth">OAuth 2.0 登录授权 (oauth)</option>
+                    <option value="none">{zh ? '无需认证 (none)' : 'No authentication (none)'}</option>
+                    <option value="token">{zh ? '个人访问令牌 / API Key (token)' : 'Personal access token / API key (token)'}</option>
+                    <option value="oauth">{zh ? 'OAuth 2.0 登录授权 (oauth)' : 'OAuth 2.0 authorization (oauth)'}</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                  功能简介
+                  {zh ? '功能简介' : 'Description'}
                 </label>
                 <input
                   type="text"
                   value={appDraft.description}
                   onChange={(e) => setAppDraft({ ...appDraft, description: e.target.value })}
-                  placeholder="简要说明此应用提供的工具能力"
+                  placeholder={zh ? '简要说明此应用提供的工具能力' : 'Briefly describe the tools this app provides'}
                   className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                  固定请求头（JSON 对象，可选）
+                  {zh ? '固定请求头（JSON 对象，可选）' : 'Fixed headers (JSON object, optional)'}
                 </label>
                 <textarea
                   rows={2}
@@ -1104,7 +1112,7 @@ export function AdminConsoleSection({
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                      凭据请求头名（Token Header）
+                      {zh ? '凭据请求头名（Token Header）' : 'Credential header name (Token Header)'}
                     </label>
                     <input
                       type="text"
@@ -1116,7 +1124,7 @@ export function AdminConsoleSection({
                   </div>
                   <div>
                     <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                      凭据前缀（如 Bearer ，留空表示无前缀）
+                      {zh ? '凭据前缀（如 Bearer ，留空表示无前缀）' : 'Credential prefix (e.g. Bearer ; leave empty for none)'}
                     </label>
                     <input
                       type="text"
@@ -1133,25 +1141,25 @@ export function AdminConsoleSection({
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                      获取 Token 指引（展示给用户）
+                      {zh ? '获取 Token 指引（展示给用户）' : 'How to get a token (shown to users)'}
                     </label>
                     <input
                       type="text"
                       value={appDraft.token_hint}
                       onChange={(e) => setAppDraft({ ...appDraft, token_hint: e.target.value })}
-                      placeholder="如：在个人设置 -> API Tokens 创建令牌"
+                      placeholder={zh ? '如：在个人设置 -> API Tokens 创建令牌' : 'e.g. Create a token under Settings -> API Tokens'}
                       className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                      OAuth Client ID（可选，GitHub 设备码登录用）
+                      {zh ? 'OAuth Client ID（可选，GitHub 设备码登录用）' : 'OAuth Client ID (optional, for GitHub device-code sign-in)'}
                     </label>
                     <input
                       type="text"
                       value={appDraft.oauth_client_id}
                       onChange={(e) => setAppDraft({ ...appDraft, oauth_client_id: e.target.value })}
-                      placeholder="如 Ov23li..."
+                      placeholder={zh ? '如 Ov23li...' : 'e.g. Ov23li...'}
                       className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                     />
                   </div>
@@ -1163,7 +1171,7 @@ export function AdminConsoleSection({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        OAuth 授权地址（Authorize URL）
+                        {zh ? 'OAuth 授权地址（Authorize URL）' : 'OAuth authorize URL'}
                       </label>
                       <input
                         type="text"
@@ -1176,7 +1184,7 @@ export function AdminConsoleSection({
                     </div>
                     <div>
                       <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        OAuth Token 交换地址（Token URL）
+                        {zh ? 'OAuth Token 交换地址（Token URL）' : 'OAuth token URL'}
                       </label>
                       <input
                         type="text"
@@ -1191,7 +1199,7 @@ export function AdminConsoleSection({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        Client ID（留空则由用户各自填写）
+                        {zh ? 'Client ID（留空则由用户各自填写）' : 'Client ID (leave empty to let each user enter their own)'}
                       </label>
                       <input
                         type="text"
@@ -1204,7 +1212,7 @@ export function AdminConsoleSection({
                     </div>
                     <div>
                       <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        Client Secret {appDraft.has_client_secret ? '（已加密保存，留空保持不变）' : ''}
+                        Client Secret {appDraft.has_client_secret ? (zh ? '（已加密保存，留空保持不变）' : ' (stored encrypted; leave empty to keep)') : ''}
                       </label>
                       <input
                         type="password"
@@ -1219,7 +1227,7 @@ export function AdminConsoleSection({
                   <div className="grid grid-cols-3 gap-2.5">
                     <div className="col-span-2">
                       <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        Scopes（空格分隔）
+                        {zh ? 'Scopes（空格分隔）' : 'Scopes (space-separated)'}
                       </label>
                       <input
                         type="text"
@@ -1231,7 +1239,7 @@ export function AdminConsoleSection({
                     </div>
                     <div>
                       <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        Token 请求体格式
+                        {zh ? 'Token 请求体格式' : 'Token request body format'}
                       </label>
                       <select
                         value={appDraft.oauth_token_body}
@@ -1243,13 +1251,13 @@ export function AdminConsoleSection({
                         }
                         className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                       >
-                        <option value="form">form（标准 OAuth2）</option>
-                        <option value="json">json（飞书等）</option>
+                        <option value="form">{zh ? 'form（标准 OAuth2）' : 'form (standard OAuth2)'}</option>
+                        <option value="json">{zh ? 'json（飞书等）' : 'json (Feishu, etc.)'}</option>
                       </select>
                     </div>
                   </div>
                   <div className="font-mono text-2xs text-muted-foreground">
-                    OAuth 回调地址：{serverHttpOrigin}/auth/mcp/oauth/callback
+                    {zh ? 'OAuth 回调地址：' : 'OAuth callback URL: '}{serverHttpOrigin}/auth/mcp/oauth/callback
                   </div>
                 </div>
               )}
@@ -1262,7 +1270,7 @@ export function AdminConsoleSection({
                   disabled={busy}
                   onClick={() => setAppDraft(null)}
                 >
-                  取消
+                  {zh ? '取消' : 'Cancel'}
                 </Button>
                 <Button
                   type="button"
@@ -1270,7 +1278,7 @@ export function AdminConsoleSection({
                   disabled={busy || !appDraft.slug.trim() || !appDraft.endpoint_url.trim()}
                   onClick={() => void handleSaveApp()}
                 >
-                  保存应用
+                  {zh ? '保存应用' : 'Save app'}
                 </Button>
               </div>
             </div>
@@ -1279,7 +1287,7 @@ export function AdminConsoleSection({
           <div className="space-y-2">
             {adminData.catalog_apps.length === 0 && (
               <div className="rounded-xl border border-dashed border-border py-6 text-center text-muted-foreground">
-                尚未登记任何应用目录项，点击右上角「发布新应用」添加
+                {zh ? '尚未登记任何应用目录项，点击右上角「发布新应用」添加' : 'No apps in the catalog yet. Click "Publish new app" at the top right to add one'}
               </div>
             )}
             {adminData.catalog_apps.map((app) => (
@@ -1307,15 +1315,15 @@ export function AdminConsoleSection({
                           : 'bg-muted text-muted-foreground',
                       )}
                     >
-                      {app.enabled ? '已上架' : '已下架'}
+                      {app.enabled ? (zh ? '已上架' : 'Listed') : (zh ? '已下架' : 'Unlisted')}
                     </span>
                     <span className="rounded bg-muted/70 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                      {isHubSource(app.source) ? 'Hub' : '管理员'}
+                      {isHubSource(app.source) ? 'Hub' : (zh ? '管理员' : 'Admin')}
                     </span>
                   </div>
                   <div className="mt-0.5 truncate text-2xs text-muted-foreground">
-                    {AUTH_LABELS[app.auth_type] || app.auth_type} · {app.endpoint_url} ·{' '}
-                    {app.connection_count ?? 0} 个用户连接
+                    {AUTH_LABELS[app.auth_type]?.[zh ? 0 : 1] || app.auth_type} · {app.endpoint_url} ·{' '}
+                    {app.connection_count ?? 0} {zh ? '个用户连接' : 'user connections'}
                   </div>
                 </div>
 
@@ -1328,7 +1336,7 @@ export function AdminConsoleSection({
                     onClick={() => openEditAppEditor(app)}
                   >
                     <Pencil className="mr-1 size-3" />
-                    编辑
+                    {zh ? '编辑' : 'Edit'}
                   </Button>
                   <Button
                     type="button"
@@ -1341,11 +1349,13 @@ export function AdminConsoleSection({
                           app_id: app.app_id,
                           enabled: !app.enabled,
                         });
-                        return app.enabled ? `已下架应用「${app.title}」` : `已上架应用「${app.title}」`;
+                        return app.enabled
+                          ? (zh ? `已下架应用「${app.title}」` : `Unlisted app "${app.title}"`)
+                          : (zh ? `已上架应用「${app.title}」` : `Listed app "${app.title}"`);
                       })
                     }
                   >
-                    {app.enabled ? '下架' : '上架'}
+                    {app.enabled ? (zh ? '下架' : 'Unlist') : (zh ? '上架' : 'List')}
                   </Button>
                   <Button
                     type="button"
@@ -1355,12 +1365,12 @@ export function AdminConsoleSection({
                     className="text-destructive hover:text-destructive"
                     onClick={() => {
                       setConfirmation({
-                        description: `确认删除应用目录项「${app.title}」？`,
+                        description: zh ? `确认删除应用目录项「${app.title}」？` : `Delete app catalog entry "${app.title}"?`,
                         remove: () => void runAdminAction(async () => {
                           await controller.callCloudRpc('admin.mcp.catalog.delete', {
                             app_id: app.app_id,
                           });
-                          return `已删除应用「${app.title}」`;
+                          return zh ? `已删除应用「${app.title}」` : `Deleted app "${app.title}"`;
                         }),
                       });
                     }}
@@ -1379,9 +1389,9 @@ export function AdminConsoleSection({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-foreground">内置 Bot 岗位与市场模板管理</div>
+              <div className="text-sm font-semibold text-foreground">{zh ? '内置 Bot 岗位与市场模板管理' : 'Built-in bot roles & market templates'}</div>
               <div className="text-2xs text-muted-foreground">
-                上架的 Bot 模板对全体用户在「新建同事 → 内置岗位 / 岗位市场」中立即可见，支持批量上传 .json 岗位包。
+                {zh ? '上架的 Bot 模板对全体用户在「新建同事 → 内置岗位 / 岗位市场」中立即可见，支持批量上传 .json 岗位包。' : 'Listed bot templates are immediately visible to all users under "New teammate → Built-in roles / Role market". Batch upload of .json role packages is supported.'}
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1393,7 +1403,7 @@ export function AdminConsoleSection({
                 onClick={() => botFileInputRef.current?.click()}
               >
                 <Upload className="mr-1 size-3.5" />
-                上传 .json
+                {zh ? '上传 .json' : 'Upload .json'}
               </Button>
               <Button
                 type="button"
@@ -1403,11 +1413,11 @@ export function AdminConsoleSection({
                 onClick={() => botDirInputRef.current?.click()}
               >
                 <FolderUp className="mr-1 size-3.5" />
-                上传文件夹
+                {zh ? '上传文件夹' : 'Upload folder'}
               </Button>
               <Button type="button" size="sm" disabled={busy} onClick={openNewBotEditor}>
                 <Plus className="mr-1 size-3.5" />
-                新建上架 Bot
+                {zh ? '新建上架 Bot' : 'New listed bot'}
               </Button>
             </div>
           </div>
@@ -1438,7 +1448,7 @@ export function AdminConsoleSection({
           {botBatchReport && botBatchReport.failed.length > 0 && (
             <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-2xs">
               <div className="font-semibold text-foreground">
-                批量导入结果：成功 {botBatchReport.imported} 个，失败 {botBatchReport.failed.length} 个
+                {zh ? `批量导入结果：成功 ${botBatchReport.imported} 个，失败 ${botBatchReport.failed.length} 个` : `Batch import result: ${botBatchReport.imported} succeeded, ${botBatchReport.failed.length} failed`}
               </div>
               {botBatchReport.failed.map((f, idx) => (
                 <div key={idx} className="font-mono text-destructive">
@@ -1452,7 +1462,7 @@ export function AdminConsoleSection({
             <div className="space-y-3 rounded-xl border border-primary/40 bg-background p-4">
               <div className="flex items-center justify-between">
                 <div className="text-sm font-semibold text-foreground">
-                  {botDraft.isNew ? '新建并上架内置 Bot 岗位' : `编辑内置 Bot：${botDraft.name}`}
+                  {botDraft.isNew ? (zh ? '新建并上架内置 Bot 岗位' : 'Create and list built-in bot role') : (zh ? `编辑内置 Bot：${botDraft.name}` : `Edit built-in bot: ${botDraft.name}`)}
                 </div>
                 <div className="flex items-center gap-3 text-xs">
                   <label className="flex items-center gap-1.5">
@@ -1463,7 +1473,7 @@ export function AdminConsoleSection({
                         setBotDraft({ ...botDraft, default_primary: e.target.checked })
                       }
                     />
-                    <span>新用户默认主助理</span>
+                    <span>{zh ? '新用户默认主助理' : 'Default primary assistant for new users'}</span>
                   </label>
                   <label className="flex items-center gap-1.5">
                     <input
@@ -1471,7 +1481,7 @@ export function AdminConsoleSection({
                       checked={botDraft.enabled}
                       onChange={(e) => setBotDraft({ ...botDraft, enabled: e.target.checked })}
                     />
-                    <span>立即上架</span>
+                    <span>{zh ? '立即上架' : 'List immediately'}</span>
                   </label>
                 </div>
               </div>
@@ -1479,7 +1489,7 @@ export function AdminConsoleSection({
               <div className="grid grid-cols-4 gap-2.5">
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    头像 Emoji
+                    {zh ? '头像 Emoji' : 'Avatar emoji'}
                   </label>
                   <input
                     type="text"
@@ -1490,31 +1500,31 @@ export function AdminConsoleSection({
                 </div>
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    岗位名称
+                    {zh ? '岗位名称' : 'Role name'}
                   </label>
                   <input
                     type="text"
                     value={botDraft.name}
                     onChange={(e) => setBotDraft({ ...botDraft, name: e.target.value })}
-                    placeholder="如 数据分析专家"
+                    placeholder={zh ? '如 数据分析专家' : 'e.g. Data analyst'}
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    角色标识 Role
+                    {zh ? '角色标识 Role' : 'Role ID'}
                   </label>
                   <input
                     type="text"
                     value={botDraft.role}
                     onChange={(e) => setBotDraft({ ...botDraft, role: e.target.value })}
-                    placeholder="如 analyst"
+                    placeholder={zh ? '如 analyst' : 'e.g. analyst'}
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    首轮引导技能（可选）
+                    {zh ? '首轮引导技能（可选）' : 'First-turn getting-started skill (optional)'}
                   </label>
                   <input
                     type="text"
@@ -1523,7 +1533,7 @@ export function AdminConsoleSection({
                     onChange={(e) =>
                       setBotDraft({ ...botDraft, getting_started: e.target.value })
                     }
-                    placeholder="如 assistant-getting-started"
+                    placeholder={zh ? '如 assistant-getting-started' : 'e.g. assistant-getting-started'}
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                   />
                   <datalist id="admin-public-skill-names">
@@ -1538,26 +1548,26 @@ export function AdminConsoleSection({
 
               <div>
                 <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                  卡片一句话简介（Tagline）
+                  {zh ? '卡片一句话简介（Tagline）' : 'One-line card tagline'}
                 </label>
                 <input
                   type="text"
                   value={botDraft.tagline}
                   onChange={(e) => setBotDraft({ ...botDraft, tagline: e.target.value })}
-                  placeholder="展示在新建同事与岗位市场卡片上的简短职责描述"
+                  placeholder={zh ? '展示在新建同事与岗位市场卡片上的简短职责描述' : 'Short role description shown on the new-teammate and role market cards'}
                   className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                  岗位系统提示词（Instructions）
+                  {zh ? '岗位系统提示词（Instructions）' : 'Role instructions (system prompt)'}
                 </label>
                 <textarea
                   rows={7}
                   value={botDraft.instructions}
                   onChange={(e) => setBotDraft({ ...botDraft, instructions: e.target.value })}
-                  placeholder="定义该岗位的职责边界、作业规程与工具使用约定..."
+                  placeholder={zh ? '定义该岗位的职责边界、作业规程与工具使用约定...' : 'Define the role scope, procedures and tool usage conventions...'}
                   className="w-full rounded-lg border border-input bg-background p-2.5 text-xs leading-relaxed"
                 />
               </div>
@@ -1565,7 +1575,7 @@ export function AdminConsoleSection({
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    工具白名单（逗号分隔，留空允许全部标准工具）
+                    {zh ? '工具白名单（逗号分隔，留空允许全部标准工具）' : 'Tool allowlist (comma-separated; leave empty to allow all standard tools)'}
                   </label>
                   <input
                     type="text"
@@ -1577,7 +1587,7 @@ export function AdminConsoleSection({
                 </div>
                 <div>
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    需审批正则规则（每行一条）
+                    {zh ? '需审批正则规则（每行一条）' : 'Regex rules requiring approval (one per line)'}
                   </label>
                   <textarea
                     rows={2}
@@ -1595,7 +1605,7 @@ export function AdminConsoleSection({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-2xs font-semibold text-muted-foreground">
-                      随包附带专属技能 ({botDraft.skills.length})
+                      {zh ? '随包附带专属技能' : 'Bundled skills'} ({botDraft.skills.length})
                     </span>
                     <button
                       type="button"
@@ -1610,7 +1620,7 @@ export function AdminConsoleSection({
                       }
                       className="text-2xs font-medium text-primary hover:underline"
                     >
-                      + 添加随包技能
+                      {zh ? '+ 添加随包技能' : '+ Add bundled skill'}
                     </button>
                   </div>
                   {botDraft.skills.map((sk, idx) => (
@@ -1635,7 +1645,7 @@ export function AdminConsoleSection({
                             next[idx] = { ...next[idx], description: e.target.value };
                             setBotDraft({ ...botDraft, skills: next });
                           }}
-                          placeholder="触发时机描述"
+                          placeholder={zh ? '触发时机描述' : 'When to trigger'}
                           className="flex-1 rounded border border-input bg-background px-2 py-1 text-2xs"
                         />
                         <button
@@ -1659,7 +1669,7 @@ export function AdminConsoleSection({
                           next[idx] = { ...next[idx], body: e.target.value };
                           setBotDraft({ ...botDraft, skills: next });
                         }}
-                        placeholder="Markdown 技能正文..."
+                        placeholder={zh ? 'Markdown 技能正文...' : 'Markdown skill body...'}
                         className="w-full rounded border border-input bg-background p-1.5 font-mono text-2xs"
                       />
                     </div>
@@ -1669,7 +1679,7 @@ export function AdminConsoleSection({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-2xs font-semibold text-muted-foreground">
-                      预置记忆条目 ({botDraft.memories.length})
+                      {zh ? '预置记忆条目' : 'Preset memories'} ({botDraft.memories.length})
                     </span>
                     <button
                       type="button"
@@ -1681,7 +1691,7 @@ export function AdminConsoleSection({
                       }
                       className="text-2xs font-medium text-primary hover:underline"
                     >
-                      + 添加预置记忆
+                      {zh ? '+ 添加预置记忆' : '+ Add preset memory'}
                     </button>
                   </div>
                   {botDraft.memories.map((mem, idx) => (
@@ -1694,7 +1704,7 @@ export function AdminConsoleSection({
                           next[idx] = e.target.value;
                           setBotDraft({ ...botDraft, memories: next });
                         }}
-                        placeholder="导入该岗位后默认带入的记忆..."
+                        placeholder={zh ? '导入该岗位后默认带入的记忆...' : 'Memory included by default when this role is imported...'}
                         className="flex-1 rounded border border-input bg-background px-2 py-1 text-2xs"
                       />
                       <button
@@ -1722,7 +1732,7 @@ export function AdminConsoleSection({
                   disabled={busy}
                   onClick={() => setBotDraft(null)}
                 >
-                  取消
+                  {zh ? '取消' : 'Cancel'}
                 </Button>
                 <Button
                   type="button"
@@ -1730,7 +1740,7 @@ export function AdminConsoleSection({
                   disabled={busy || !botDraft.name.trim() || !botDraft.instructions.trim()}
                   onClick={() => void handleSaveBotTemplate()}
                 >
-                  保存岗位模板
+                  {zh ? '保存岗位模板' : 'Save role template'}
                 </Button>
               </div>
             </div>
@@ -1739,7 +1749,7 @@ export function AdminConsoleSection({
           <div className="grid grid-cols-2 gap-2.5">
             {adminData.market.length === 0 && (
               <div className="col-span-2 rounded-xl border border-dashed border-border py-6 text-center text-muted-foreground">
-                尚未上架任何内置 Bot 模板，可上传 .json 文件或点击「新建上架 Bot」
+                {zh ? '尚未上架任何内置 Bot 模板，可上传 .json 文件或点击「新建上架 Bot」' : 'No built-in bot templates listed yet. Upload a .json file or click "New listed bot"'}
               </div>
             )}
             {adminData.market.map((tpl) => (
@@ -1768,23 +1778,23 @@ export function AdminConsoleSection({
                             : 'bg-muted text-muted-foreground',
                         )}
                       >
-                        {tpl.enabled ? '已上架' : '已下架'}
+                        {tpl.enabled ? (zh ? '已上架' : 'Listed') : (zh ? '已下架' : 'Unlisted')}
                       </span>
                       <span className="rounded bg-muted/70 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                        {isHubSource(tpl.source) ? 'Hub 内置' : '管理员'}
+                        {isHubSource(tpl.source) ? (zh ? 'Hub 内置' : 'Hub built-in') : (zh ? '管理员' : 'Admin')}
                       </span>
                     </div>
                   </div>
                   <p className="m-0 line-clamp-2 text-2xs leading-relaxed text-muted-foreground">
-                    {tpl.tagline || tpl.package?.description || '暂无简介'}
+                    {tpl.tagline || tpl.package?.description || (zh ? '暂无简介' : 'No description')}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-border/60 pt-2">
                   <span className="font-mono text-2xs text-muted-foreground">
-                    {tpl.package?.getting_started ? `引导: ${tpl.package.getting_started}` : '通用引导'}
+                    {tpl.package?.getting_started ? `${zh ? '引导' : 'Getting started'}: ${tpl.package.getting_started}` : (zh ? '通用引导' : 'Generic getting started')}
                     {(tpl.package?.skills?.length ?? 0) > 0
-                      ? ` · ${tpl.package!.skills.length} 技能`
+                      ? ` · ${tpl.package!.skills.length} ${zh ? '技能' : 'skills'}`
                       : ''}
                   </span>
                   <div className="flex items-center gap-1">
@@ -1795,7 +1805,7 @@ export function AdminConsoleSection({
                       disabled={busy}
                       onClick={() => openEditBotEditor(tpl)}
                     >
-                      编辑
+                      {zh ? '编辑' : 'Edit'}
                     </Button>
                     <Button
                       type="button"
@@ -1810,12 +1820,12 @@ export function AdminConsoleSection({
                           });
                           onTemplatesChanged?.();
                           return tpl.enabled
-                            ? `已下架岗位「${tpl.name}」`
-                            : `已上架岗位「${tpl.name}」`;
+                            ? (zh ? `已下架岗位「${tpl.name}」` : `Unlisted role "${tpl.name}"`)
+                            : (zh ? `已上架岗位「${tpl.name}」` : `Listed role "${tpl.name}"`);
                         })
                       }
                     >
-                      {tpl.enabled ? '下架' : '上架'}
+                      {tpl.enabled ? (zh ? '下架' : 'Unlist') : (zh ? '上架' : 'List')}
                     </Button>
                     <Button
                       type="button"
@@ -1825,13 +1835,13 @@ export function AdminConsoleSection({
                       className="text-destructive hover:text-destructive"
                       onClick={() => {
                         setConfirmation({
-                          description: `确认删除岗位模板「${tpl.name}」？（已创建的同事不受影响）`,
+                          description: zh ? `确认删除岗位模板「${tpl.name}」？（已创建的同事不受影响）` : `Delete role template "${tpl.name}"? (Existing teammates are not affected)`,
                           remove: () => void runAdminAction(async () => {
                             await controller.callCloudRpc('admin.market.delete', {
                               template_id: tpl.template_id,
                             });
                             onTemplatesChanged?.();
-                            return `已删除岗位模板「${tpl.name}」`;
+                            return zh ? `已删除岗位模板「${tpl.name}」` : `Deleted role template "${tpl.name}"`;
                           }),
                         });
                       }}
@@ -1868,9 +1878,9 @@ export function AdminConsoleSection({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-foreground">平台公共技能库（全员可见）</div>
+              <div className="text-sm font-semibold text-foreground">{zh ? '平台公共技能库（全员可见）' : 'Platform public skills (visible to everyone)'}</div>
               <div className="text-2xs text-muted-foreground">
-                上架的公共技能自动注入全体用户 Bot 的技能索引（支持多选或直接拖入 .md 文件批量上架）。
+                {zh ? '上架的公共技能自动注入全体用户 Bot 的技能索引（支持多选或直接拖入 .md 文件批量上架）。' : 'Listed public skills are automatically added to the skill index of every bot (select multiple files or drag .md files here to publish in bulk).'}
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1880,7 +1890,7 @@ export function AdminConsoleSection({
                   type="text"
                   value={skillQuery}
                   onChange={(e) => setSkillQuery(e.target.value)}
-                  placeholder="搜索技能名称或触发语..."
+                  placeholder={zh ? '搜索技能名称或触发语...' : 'Search skill name or trigger...'}
                   className="w-full rounded-lg border border-input bg-background py-1.5 pr-2.5 pl-8 text-xs"
                 />
               </div>
@@ -1892,7 +1902,7 @@ export function AdminConsoleSection({
                 onClick={() => skillFileInputRef.current?.click()}
               >
                 <Upload className="mr-1 size-3.5" />
-                上传 .md
+                {zh ? '上传 .md' : 'Upload .md'}
               </Button>
               <Button
                 type="button"
@@ -1902,12 +1912,14 @@ export function AdminConsoleSection({
                   setEditingSkill({
                     skill: null,
                     markdown:
-                      '---\nname: my-team-skill\ndescription: 遇到某类具体任务时使用。\n---\n\n# my-team-skill\n\n1. 第一步...\n2. 第二步...\n',
+                      zh
+                        ? '---\nname: my-team-skill\ndescription: 遇到某类具体任务时使用。\n---\n\n# my-team-skill\n\n1. 第一步...\n2. 第二步...\n'
+                        : '---\nname: my-team-skill\ndescription: Use when handling a specific kind of task.\n---\n\n# my-team-skill\n\n1. Step one...\n2. Step two...\n',
                   })
                 }
               >
                 <Plus className="mr-1 size-3.5" />
-                新建技能
+                {zh ? '新建技能' : 'New skill'}
               </Button>
             </div>
           </div>
@@ -1927,7 +1939,7 @@ export function AdminConsoleSection({
           {skillBatchReport && skillBatchReport.failed.length > 0 && (
             <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-2xs">
               <div className="font-semibold text-foreground">
-                技能导入结果：成功 {skillBatchReport.ok} 篇，失败 {skillBatchReport.failed.length} 篇
+                {zh ? `技能导入结果：成功 ${skillBatchReport.ok} 篇，失败 ${skillBatchReport.failed.length} 篇` : `Skill import result: ${skillBatchReport.ok} succeeded, ${skillBatchReport.failed.length} failed`}
               </div>
               {skillBatchReport.failed.map((f, idx) => (
                 <div key={idx} className="font-mono text-destructive">
@@ -1942,8 +1954,8 @@ export function AdminConsoleSection({
               <div className="flex items-center justify-between">
                 <div className="text-sm font-semibold text-foreground">
                   {editingSkill.skill
-                    ? `编辑公共技能：${editingSkill.skill.name}`
-                    : '新建上架公共技能（SKILL.md）'}
+                    ? (zh ? `编辑公共技能：${editingSkill.skill.name}` : `Edit public skill: ${editingSkill.skill.name}`)
+                    : (zh ? '新建上架公共技能（SKILL.md）' : 'Create and list public skill (SKILL.md)')}
                 </div>
                 <Button
                   type="button"
@@ -1953,7 +1965,7 @@ export function AdminConsoleSection({
                   onClick={() => skillEditorFileRef.current?.click()}
                 >
                   <Upload className="mr-1 size-3" />
-                  从本地 .md 载入
+                  {zh ? '从本地 .md 载入' : 'Load from local .md'}
                 </Button>
                 <input
                   ref={skillEditorFileRef}
@@ -1981,7 +1993,7 @@ export function AdminConsoleSection({
                 onChange={(e) =>
                   setEditingSkill({ ...editingSkill, markdown: e.target.value })
                 }
-                placeholder={'---\nname: my-skill\ndescription: 什么时候用\n---\n\n正文…'}
+                placeholder={zh ? '---\nname: my-skill\ndescription: 什么时候用\n---\n\n正文…' : '---\nname: my-skill\ndescription: When to use it\n---\n\nBody…'}
                 className="w-full rounded-lg border border-input bg-background p-3 font-mono text-xs leading-relaxed"
               />
               <div className="flex justify-end gap-2">
@@ -1992,7 +2004,7 @@ export function AdminConsoleSection({
                   disabled={busy}
                   onClick={() => setEditingSkill(null)}
                 >
-                  取消
+                  {zh ? '取消' : 'Cancel'}
                 </Button>
                 <Button
                   type="button"
@@ -2006,11 +2018,11 @@ export function AdminConsoleSection({
                         enabled: editingSkill.skill ? editingSkill.skill.enabled : true,
                       });
                       setEditingSkill(null);
-                      return '已保存公共技能';
+                      return zh ? '已保存公共技能' : 'Public skill saved';
                     })
                   }
                 >
-                  保存公共技能
+                  {zh ? '保存公共技能' : 'Save public skill'}
                 </Button>
               </div>
             </div>
@@ -2019,7 +2031,7 @@ export function AdminConsoleSection({
           <div className="grid grid-cols-2 gap-2.5">
             {filteredSkills.length === 0 && (
               <div className="col-span-2 rounded-xl border border-dashed border-border py-6 text-center text-muted-foreground">
-                暂无匹配的公共技能，点击右上角「上传 .md」或将 Markdown 文件拖入此处
+                {zh ? '暂无匹配的公共技能，点击右上角「上传 .md」或将 Markdown 文件拖入此处' : 'No matching public skills. Click "Upload .md" at the top right or drag Markdown files here'}
               </div>
             )}
             {filteredSkills.map((sk) => (
@@ -2044,10 +2056,10 @@ export function AdminConsoleSection({
                             : 'bg-muted text-muted-foreground',
                         )}
                       >
-                        {sk.enabled ? '已启用' : '已下线'}
+                        {sk.enabled ? (zh ? '已启用' : 'Enabled') : (zh ? '已下线' : 'Offline')}
                       </span>
                       <span className="rounded bg-muted/70 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                        {isHubSource(sk.source) ? 'Hub 内置' : '管理员'}
+                        {isHubSource(sk.source) ? (zh ? 'Hub 内置' : 'Hub built-in') : (zh ? '管理员' : 'Admin')}
                       </span>
                     </div>
                   </div>
@@ -2058,7 +2070,7 @@ export function AdminConsoleSection({
 
                 <div className="flex items-center justify-between border-t border-border/60 pt-2">
                   <span className="text-2xs text-muted-foreground">
-                    {sk.used_by_count ?? 0} 个 Bot 用过
+                    {zh ? `${sk.used_by_count ?? 0} 个 Bot 用过` : `Used by ${sk.used_by_count ?? 0} bots`}
                   </span>
                   <div className="flex items-center gap-1">
                     <Button
@@ -2073,7 +2085,7 @@ export function AdminConsoleSection({
                         })
                       }
                     >
-                      编辑
+                      {zh ? '编辑' : 'Edit'}
                     </Button>
                     <Button
                       type="button"
@@ -2087,12 +2099,12 @@ export function AdminConsoleSection({
                             enabled: !sk.enabled,
                           });
                           return sk.enabled
-                            ? `已下线公共技能「${sk.name}」`
-                            : `已上线公共技能「${sk.name}」`;
+                            ? (zh ? `已下线公共技能「${sk.name}」` : `Took public skill "${sk.name}" offline`)
+                            : (zh ? `已上线公共技能「${sk.name}」` : `Brought public skill "${sk.name}" online`);
                         })
                       }
                     >
-                      {sk.enabled ? '下线' : '上线'}
+                      {sk.enabled ? (zh ? '下线' : 'Take offline') : (zh ? '上线' : 'Bring online')}
                     </Button>
                     <Button
                       type="button"
@@ -2102,12 +2114,12 @@ export function AdminConsoleSection({
                       className="text-destructive hover:text-destructive"
                       onClick={() => {
                         setConfirmation({
-                          description: `确认删除公共技能「${sk.name}」？`,
+                          description: zh ? `确认删除公共技能「${sk.name}」？` : `Delete public skill "${sk.name}"?`,
                           remove: () => void runAdminAction(async () => {
                             await controller.callCloudRpc('admin.skills.delete', {
                               skill_id: sk.skill_id,
                             });
-                            return `已删除公共技能「${sk.name}」`;
+                            return zh ? `已删除公共技能「${sk.name}」` : `Deleted public skill "${sk.name}"`;
                           }),
                         });
                       }}
@@ -2123,7 +2135,7 @@ export function AdminConsoleSection({
       )}
       {confirmation && (
         <ConfirmAction
-          title="确认删除" description={confirmation.description} confirmLabel="删除"
+          title={zh ? '确认删除' : 'Confirm deletion'} description={confirmation.description} confirmLabel={zh ? '删除' : 'Delete'}
           onClose={() => setConfirmation(null)}
           onConfirm={() => {
             setConfirmation(null);

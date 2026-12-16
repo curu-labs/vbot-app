@@ -1,5 +1,6 @@
 import { resumeTeammate } from './chat/conversations.ts';
 import { useStore } from '@vbot/ui/store/useStore';
+import I18n from '@vbot/ui/i18n/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getCloudBotBridge,
@@ -859,7 +860,7 @@ export function useBotWorkspace() {
       decision: ApprovalDecision,
       options?: { modifiedArguments?: Record<string, unknown>; feedback?: string },
     ) => {
-      if (item.kind !== 'approval') throw new Error('只有审批类待办可以批准或拒绝。');
+      if (item.kind !== 'approval') throw new Error(I18n.isZh() ? '只有审批类待办可以批准或拒绝。' : 'Only approval items can be approved or rejected.');
       try {
         await controller.respondAction(item, {
           decision,

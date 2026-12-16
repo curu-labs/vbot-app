@@ -46,7 +46,7 @@ export function DesktopInspector({
             <TabsTrigger value="work" data-slot="inspector-tab" data-tab="work" className="text-base after:bg-primary">
               <ListChecks className="size-3.5" />
               {zh ? '工作记录' : 'Activity'}
-              {running > 0 && <span className="text-[11px] tabular-nums">{running}</span>}
+              {running > 0 && <span className="text-[length:calc(11px*var(--vc-font-scale,1))] tabular-nums">{running}</span>}
             </TabsTrigger>
             <TabsTrigger value="files" data-slot="inspector-tab" data-tab="files" className="text-base after:bg-primary">
               <Folder className="size-3.5" />

@@ -242,6 +242,7 @@ interface FeishuConciergeSectionProps {
 const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function FeishuConciergeSection({ controller, onStatus, onError }: FeishuConciergeSectionProps) {
+  const zh = useI18n().language.startsWith('zh');
   const [info, setInfo] = useState<FeishuStatusInfo | null>(null);
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
@@ -273,14 +274,14 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
         .then(async (st) => {
           setScan(st);
           if (st.status === 'connected') {
-            onStatus(`飞书应用已创建并连接（App ID：${st.app_id ?? ''}）`);
+            onStatus(zh ? `飞书应用已创建并连接（App ID：${st.app_id ?? ''}）` : `Feishu app created and connected (App ID: ${st.app_id ?? ''})`);
             await load();
           }
         })
         .catch(() => {});
     }, 2000);
     return () => clearInterval(t);
-  }, [controller, load, onStatus, scan?.status]);
+  }, [controller, load, onStatus, scan?.status, zh]);
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
@@ -310,7 +311,7 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
       setInfo(saved);
       setAppSecret('');
       setManual(false);
-      onStatus('飞书应用配置已加密保存');
+      onStatus(zh ? '飞书应用配置已加密保存' : 'Feishu app settings saved (encrypted)');
     });
   };
 
@@ -324,7 +325,9 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
     run(async () => {
       const next = !info?.away;
       await controller.callCloudRpc('channel.feishu.set_away', { away: next });
-      onStatus(next ? '已开启外出模式：审批与进展会推送到飞书，回到桌面发消息后自动关闭' : '已关闭外出模式');
+      onStatus(next
+        ? (zh ? '已开启外出模式：审批与进展会推送到飞书，回到桌面发消息后自动关闭' : 'Away mode on: approvals and progress will be pushed to Feishu. It turns off automatically when you send a message from the desktop.')
+        : (zh ? '已关闭外出模式' : 'Away mode off'));
       await load();
     });
 
@@ -332,26 +335,26 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
   const bound = Boolean(info?.bound_open_id);
 
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-3" aria-label="飞书接入">
+    <section className="space-y-3 rounded-xl border border-border bg-card p-3" aria-label={zh ? '飞书接入' : 'Feishu integration'}>
       <div className="flex items-center justify-between gap-2">
-        <h3 className="m-0 text-xs font-semibold text-foreground">飞书接入</h3>
+        <h3 className="m-0 text-xs font-semibold text-foreground">{zh ? '飞书接入' : 'Feishu integration'}</h3>
         <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
           <i className={cn('size-2 rounded-full', bound ? 'bg-success' : connected ? 'bg-warning' : 'bg-muted-foreground/40')} aria-hidden />
-          {bound ? '已绑定飞书账号' : connected ? '应用已连接，待绑定账号' : '未连接'}
+          {bound ? (zh ? '已绑定飞书账号' : 'Feishu account bound') : connected ? (zh ? '应用已连接，待绑定账号' : 'App connected; account not bound') : (zh ? '未连接' : 'Not connected')}
         </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant={connected ? 'outline' : 'default'} disabled={busy} onClick={() => void startScan()}>
           <QrCode data-icon="inline-start" />
-          {connected ? '扫码更换应用' : '扫码创建应用'}
+          {connected ? (zh ? '扫码更换应用' : 'Scan to replace app') : (zh ? '扫码创建应用' : 'Scan to create app')}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setManual((v) => !v)} aria-expanded={manual}>
-          用 App ID 连接
+          {zh ? '用 App ID 连接' : 'Connect with App ID'}
         </Button>
         {scan?.status === 'pending' && scan.qr_url && (
           <a href={scan.qr_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-2xs text-primary underline">
-            在飞书里打开扫码页 <ExternalLink className="size-2.5" />
+            {zh ? '在飞书里打开扫码页' : 'Open scan page in Feishu'} <ExternalLink className="size-2.5" />
           </a>
         )}
       </div>
@@ -370,7 +373,7 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
                 type="password"
                 value={appSecret}
                 onChange={(e) => setAppSecret(e.target.value)}
-                placeholder={info?.secret_mask ? `已保存（${info.secret_mask}），留空保持不变` : undefined}
+                placeholder={info?.secret_mask ? (zh ? `已保存（${info.secret_mask}），留空保持不变` : `Saved (${info.secret_mask}); leave blank to keep`) : undefined}
                 disabled={busy}
                 autoComplete="off"
               />
@@ -378,10 +381,10 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
           </FieldGroup>
           <div className="flex justify-end gap-2">
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setManual(false)}>
-              取消
+              {zh ? '取消' : 'Cancel'}
             </Button>
             <Button type="submit" size="sm" disabled={busy || !appId.trim()}>
-              保存
+              {zh ? '保存' : 'Save'}
             </Button>
           </div>
         </form>
@@ -389,11 +392,11 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
         <Button size="sm" variant="secondary" disabled={busy || !connected} onClick={() => void genBindCode()}>
-          生成一次性配对码
+          {zh ? '生成一次性配对码' : 'Generate one-time pairing code'}
         </Button>
-        <Button size="sm" variant={info?.away ? 'default' : 'outline'} disabled={busy || !connected} aria-pressed={Boolean(info?.away)} onClick={() => void toggleAway()} title="离开电脑时开启，回到桌面发消息自动关闭">
+        <Button size="sm" variant={info?.away ? 'default' : 'outline'} disabled={busy || !connected} aria-pressed={Boolean(info?.away)} onClick={() => void toggleAway()} title={zh ? '离开电脑时开启，回到桌面发消息自动关闭' : 'Turn on when away from your computer; turns off when you send a message from the desktop'}>
           <Moon data-icon="inline-start" />
-          {info?.away ? '外出模式已开启' : '开启外出模式'}
+          {info?.away ? (zh ? '外出模式已开启' : 'Away mode on') : (zh ? '开启外出模式' : 'Turn on away mode')}
         </Button>
       </div>
 

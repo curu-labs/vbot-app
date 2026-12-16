@@ -506,6 +506,10 @@ function App() {
               setPlatformSettingsOpen(true);
             }}
             onOpenAccountSettings={openAccountSettings}
+            onOpenAppearanceSettings={() => {
+              setPlatformSettingsTab('appearance');
+              setPlatformSettingsOpen(true);
+            }}
             isAdmin={isAdmin}
             onOpenAdminPanel={() => navigateAdmin('overview')}
           />

@@ -1,7 +1,8 @@
 import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
 import { useCallback, useEffect, useState } from 'react';
 import { DeviceSettings } from './AccessSettings.tsx';
-import { Laptop, BarChart3, Cpu, ExternalLink, KeyRound, Link2, RefreshCw, Shield } from 'lucide-react';
+import { AppearanceSettings } from './AppearanceSettings.tsx';
+import { Laptop, BarChart3, Cpu, ExternalLink, KeyRound, Link2, Palette, RefreshCw, Shield } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
@@ -19,17 +20,18 @@ import { FeishuPushPolicyControls } from './FeishuConciergeSection.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
 
-export type PlatformSettingsTab = 'byok' | 'devices' | 'account' | 'usage' | 'admin';
+export type PlatformSettingsTab = 'appearance' | 'byok' | 'devices' | 'account' | 'usage' | 'admin';
 
 // 每个入口只打开自己的内容，不在弹窗里再切换。
 const TAB_TITLE: Record<PlatformSettingsTab, [string, string]> = {
+  appearance: ['外观与语言', 'Appearance & language'],
   byok: ['模型设置', 'Model settings'],
   account: ['账号与连接', 'Account & connections'],
   devices: ['我的电脑', 'My computer'],
   usage: ['用量', 'Usage'],
   admin: ['管理后台', 'Admin console'],
 };
-const TAB_ICON = { devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
+const TAB_ICON = { appearance: Palette, devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
 
 type Notice = string | [string, string];
 
@@ -192,7 +194,7 @@ export function PlatformSettingsModal({
       setTab(initialTab);
       setMsg(null);
       setErr(null);
-      void loadAll();
+      if (initialTab !== 'appearance') void loadAll(); // 外观是纯本地设置，离线也要能打开
     }
   }, [open, initialTab, loadAll]);
 
@@ -337,7 +339,7 @@ export function PlatformSettingsModal({
             ? 'sm:max-w-[min(896px,92vw)]' : 'sm:max-w-[min(672px,92vw)]',
         )}
       >
-        <DialogTitle className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3.5 text-[14px] font-semibold">
+        <DialogTitle className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3.5 text-[length:calc(14px*var(--vc-font-scale,1))] font-semibold">
           <TitleIcon className="size-4 text-muted-foreground" />
           {TAB_TITLE[tab][zh ? 0 : 1]}
         </DialogTitle>
@@ -354,7 +356,9 @@ export function PlatformSettingsModal({
             </div>
           )}
 
-          {tab === 'usage' && <UserUsageSummarySection controller={controller} bots={bots} />}
+          {tab === 'appearance' && <AppearanceSettings />}
+
+          {tab === 'usage' &&<UserUsageSummarySection controller={controller} bots={bots} />}
 
           {tab === 'devices' && <DeviceSettings controller={controller} />}
 

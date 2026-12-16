@@ -229,7 +229,7 @@ function SearchDialog({
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation();
           }}
           wrapperClassName="shrink-0 border-b-0 px-5 py-2 [&>svg]:size-4 [&>svg]:text-muted-foreground"
-          className="min-w-0 flex-1 border-none bg-transparent font-sans text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground"
+          className="min-w-0 flex-1 border-none bg-transparent font-sans text-[length:calc(13.5px*var(--vc-font-scale,1))] text-foreground outline-none placeholder:text-muted-foreground"
           data-testid="command-palette-input"
           placeholder={placeholder} aria-label={placeholder}
           onClose={onClose}

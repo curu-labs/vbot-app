@@ -10,6 +10,9 @@ import type { PendingActionView } from '../transport/c2.ts';
 import { fixedApprovalReview, patchReview } from './actionReview.ts';
 import { canRememberAction, missingRequiredAnswer, submitPendingAction } from './pendingActions.ts';
 import { RpcError } from '../transport/socket.ts';
+import I18n from '@vbot/ui/i18n/index.ts';
+
+I18n.init('zh-CN');
 
 const approval: PendingActionView = {
   action_id: 'a', kind: 'approval', session_id: 's', tool_call_id: 'c', tool_name: 'local__edit',
@@ -88,6 +91,7 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 after(() => vite.close());
+(await vite.ssrLoadModule('@vbot/ui/i18n/index') as typeof import('@vbot/ui/i18n/index')).default.init('zh-CN');
 const { CloudBotBridgeController } = await vite.ssrLoadModule('/src/cloudBotBridge.ts') as typeof import('../cloudBotBridge.ts');
 const { RpcError: BridgeRpcError } = await vite.ssrLoadModule('/src/transport/socket.ts') as typeof import('../transport/socket.ts');
 const bridge = new CloudBotBridgeController({

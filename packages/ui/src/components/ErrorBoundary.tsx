@@ -87,7 +87,7 @@ export class ErrorBoundary extends Component<Props, State> {
             >
               <TriangleExclamationPoint />
             </div>
-            <h2 className="m-0 mb-2 text-[14px] font-semibold">{errorDetails.title}</h2>
+            <h2 className="m-0 mb-2 text-[length:calc(14px*var(--vc-font-scale,1))] font-semibold">{errorDetails.title}</h2>
             <p className="m-0 mb-3 leading-[1.45] opacity-88">{errorDetails.message}</p>
 
             <details

@@ -64,7 +64,7 @@ function ModelSearch({ models, value, emptyLabel, onPick }: ModelSearchProps) {
               if (n) setCursor(event.key === 'ArrowDown' ? (index + 1) % n : (index <= 0 ? n : index) - 1);
             }
           }}
-          className="min-w-0 flex-1 border-0 bg-transparent text-[14px] leading-5 text-foreground caret-primary outline-none placeholder:text-muted-foreground"
+          className="min-w-0 flex-1 border-0 bg-transparent text-[length:calc(14px*var(--vc-font-scale,1))] leading-5 text-foreground caret-primary outline-none placeholder:text-muted-foreground"
         />
       </label>
       <div id={id} role="listbox" aria-label={zh ? '模型' : 'Models'} className="min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none]">
@@ -82,7 +82,7 @@ function ModelSearch({ models, value, emptyLabel, onPick }: ModelSearchProps) {
               title={model}
               onClick={() => onPick(model)}
               className={cn(
-                'group flex h-[38px] w-full cursor-pointer items-center gap-2.5 px-3.5 text-left text-[13px] text-foreground transition-colors hover:bg-accent max-[360px]:gap-1.5 max-[360px]:px-2',
+                'group flex h-[38px] w-full cursor-pointer items-center gap-2.5 px-3.5 text-left text-[length:calc(13px*var(--vc-font-scale,1))] text-foreground transition-colors hover:bg-accent max-[360px]:gap-1.5 max-[360px]:px-2',
                 i === index && 'bg-accent',
               )}
             >
@@ -97,7 +97,7 @@ function ModelSearch({ models, value, emptyLabel, onPick }: ModelSearchProps) {
           );
         })}
         {!results.length && (
-          <div role="status" className="px-2 py-[18px] text-center text-[12px] text-muted-foreground">
+          <div role="status" className="px-2 py-[18px] text-center text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground">
             {term ? (zh ? '未找到匹配的模型' : 'No matching models') : t('V2.Composer.NoModels')}
           </div>
         )}

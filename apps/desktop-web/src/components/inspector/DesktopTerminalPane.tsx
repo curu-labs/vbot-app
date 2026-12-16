@@ -123,7 +123,7 @@ export function DesktopTerminalPane({
                 {term.exited && (
                   <span
                     data-slot="terminal-exit-badge"
-                    className="rounded-[3px] bg-muted px-1 text-[9.5px] text-warning"
+                    className="rounded-[3px] bg-muted px-1 text-[length:calc(9.5px*var(--vc-font-scale,1))] text-warning"
                   >
                     exit {term.exitCode ?? 0}
                   </span>
@@ -191,7 +191,7 @@ export function DesktopTerminalPane({
       {effectiveCwd && (
         <div
           data-slot="terminal-cwd"
-          className="flex shrink-0 items-center gap-1.5 truncate border-b border-border bg-card px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground [--ico-sz:11px] [&_svg]:size-[11px] [&_svg]:shrink-0"
+          className="flex shrink-0 items-center gap-1.5 truncate border-b border-border bg-card px-2.5 py-1 font-mono text-[length:calc(10.5px*var(--vc-font-scale,1))] text-muted-foreground [--ico-sz:11px] [&_svg]:size-[11px] [&_svg]:shrink-0"
           title={`${launchDirectoryLabel}: ${effectiveCwd} (${directoryNote})`}
         >
           <Folder />
@@ -229,7 +229,7 @@ export function DesktopTerminalPane({
       {terminalError && (
         <div
           data-slot="terminal-error"
-          className="shrink-0 bg-destructive-subtle px-2.5 py-1.5 text-[11.5px] text-destructive"
+          className="shrink-0 bg-destructive-subtle px-2.5 py-1.5 text-[length:calc(11.5px*var(--vc-font-scale,1))] text-destructive"
           role="alert"
         >
           {terminalError}
@@ -249,7 +249,7 @@ export function DesktopTerminalPane({
         <pre
           ref={terminalOutputRef}
           data-slot="terminal-output"
-          className="m-0 min-h-0 flex-1 overflow-auto bg-background px-3 py-2.5 font-mono text-[11.5px] leading-normal break-all whitespace-pre-wrap text-foreground"
+          className="m-0 min-h-0 flex-1 overflow-auto bg-background px-3 py-2.5 font-mono text-[length:calc(11.5px*var(--vc-font-scale,1))] leading-normal break-all whitespace-pre-wrap text-foreground"
           data-testid="desktop-terminal-output"
           onClick={() => terminalInputRef.current?.focus()}
         >
@@ -272,7 +272,7 @@ export function DesktopTerminalPane({
           ref={terminalInputRef}
           type="text"
           data-slot="terminal-input"
-          className="h-[26px] min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-[11.5px] text-foreground outline-none focus:border-primary"
+          className="h-[26px] min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-[length:calc(11.5px*var(--vc-font-scale,1))] text-foreground outline-none focus:border-primary"
           aria-label={label('发送命令到选中终端', 'Send command to selected terminal')}
           placeholder={label('发送命令到选中终端…', 'Send command to selected terminal…')}
           value={terminalInput}

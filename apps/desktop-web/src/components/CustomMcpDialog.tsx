@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from '@vbot/ui/components/alert';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@vbot/ui/components/dialog';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
 import { parseMcpPaste, toMcpSlug, type ParsedMcpEntry } from '../mcpPaste.ts';
@@ -40,6 +41,7 @@ export function CustomMcpDialog({ open, controller, bot, onClose, onSaved }: Cus
 }
 
 function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDialogProps, 'open'>) {
+  const zh = useI18n().language.startsWith('zh');
   const [paste, setPaste] = useState('');
   const [pasteNote, setPasteNote] = useState('');
   const [pick, setPick] = useState<ParsedMcpEntry[]>([]);
@@ -99,7 +101,7 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
       if (text.trim()) setPasteNote(r.error);
       return;
     }
-    if (r.skipped.length) setPasteNote(`已跳过：${r.skipped.join('；')}`);
+    if (r.skipped.length) setPasteNote(zh ? `已跳过：${r.skipped.join('；')}` : `Skipped: ${r.skipped.join('; ')}`);
     if (r.items.length === 1) apply(r.items[0]);
     else if (r.items.length > 1) setPick(r.items);
   };
@@ -111,15 +113,17 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
 
   const problem = (needIdentity: boolean): string => {
     if (needIdentity) {
-      if (!name.trim()) return '请填写显示名称';
-      if (!SLUG_RE.test(slug)) return '请填写标识：小写字母、数字、_ -，以字母开头，最长 24 位（中文名称需要手动填写）';
+      if (!name.trim()) return zh ? '请填写显示名称' : 'Enter a display name';
+      if (!SLUG_RE.test(slug)) return zh
+        ? '请填写标识：小写字母、数字、_ -，以字母开头，最长 24 位（中文名称需要手动填写）'
+        : 'Enter an ID: lowercase letters, digits, _ and -, starting with a letter, up to 24 characters (enter it manually for non-English names)';
     }
-    if (!/^https?:\/\/\S+$/i.test(url.trim())) return '服务地址必须以 http:// 或 https:// 开头';
+    if (!/^https?:\/\/\S+$/i.test(url.trim())) return zh ? '服务地址必须以 http:// 或 https:// 开头' : 'Server URL must start with http:// or https://';
     const ks = rows.map((r) => r.k.trim()).filter(Boolean);
-    if (new Set(ks.map((k) => k.toLowerCase())).size !== ks.length) return '请求头名称重复';
+    if (new Set(ks.map((k) => k.toLowerCase())).size !== ks.length) return zh ? '请求头名称重复' : 'Duplicate header names';
     const empty = rows.find((r) => r.k.trim() && !r.v.trim());
-    if (empty) return `请求头 ${empty.k.trim()} 还没有填值`;
-    if (token.trim() && !authHeader.trim()) return '填写了访问令牌时，需要指定放令牌的请求头名称';
+    if (empty) return zh ? `请求头 ${empty.k.trim()} 还没有填值` : `Header ${empty.k.trim()} has no value`;
+    if (token.trim() && !authHeader.trim()) return zh ? '填写了访问令牌时，需要指定放令牌的请求头名称' : 'Specify the header name that carries the access token';
     return '';
   };
 
@@ -171,15 +175,17 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
   return (
     <>
       <DialogHeader className="pr-8">
-        <DialogTitle>添加自定义 MCP</DialogTitle>
+        <DialogTitle>{zh ? '添加自定义 MCP' : 'Add custom MCP'}</DialogTitle>
         <DialogDescription>
-          连接你自己的远程 MCP 服务（Streamable HTTP）。只有你的同事能用，请求由控制面发出。
+          {zh
+            ? '连接你自己的远程 MCP 服务（Streamable HTTP）。只有你的同事能用，请求由控制面发出。'
+            : 'Connect your own remote MCP server (Streamable HTTP). Only your teammates can use it; requests are sent from the control plane.'}
         </DialogDescription>
       </DialogHeader>
 
       <form id={FORM_ID} onSubmit={(e) => void save(e)} className="min-h-0 space-y-4 overflow-y-auto pr-1 pb-1">
         <Field data-disabled={busy || undefined}>
-          <FieldLabel htmlFor="mcp-paste">粘贴配置（可选）</FieldLabel>
+          <FieldLabel htmlFor="mcp-paste">{zh ? '粘贴配置（可选）' : 'Paste config (optional)'}</FieldLabel>
           <textarea
             id="mcp-paste"
             rows={3}
@@ -187,13 +193,13 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
             onChange={(e) => onPaste(e.target.value)}
             disabled={busy}
             spellCheck={false}
-            placeholder={'粘贴服务地址，或 {"mcpServers": {"名字": {"url": "https://…"}}}'}
+            placeholder={zh ? '粘贴服务地址，或 {"mcpServers": {"名字": {"url": "https://…"}}}' : 'Paste a server URL, or {"mcpServers": {"name": {"url": "https://…"}}}'}
             className="w-full min-w-0 resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
           />
           {pasteNote && <FieldDescription>{pasteNote}</FieldDescription>}
           {pick.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              里面有 {pick.length} 个服务，选一个填入：
+              {zh ? `里面有 ${pick.length} 个服务，选一个填入：` : `${pick.length} servers found. Pick one to fill in:`}
               {pick.map((p) => (
                 <Button key={p.name} type="button" size="xs" variant="outline" onClick={() => apply(p)}>
                   {p.name}
@@ -206,11 +212,11 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
         <FieldGroup className="gap-3">
           <div className="grid grid-cols-2 gap-3">
             <Field data-disabled={busy || undefined}>
-              <FieldLabel htmlFor="mcp-name">显示名称</FieldLabel>
-              <Input id="mcp-name" value={name} onChange={(e) => changeName(e.target.value)} disabled={busy} autoComplete="off" placeholder="如 公司知识库" />
+              <FieldLabel htmlFor="mcp-name">{zh ? '显示名称' : 'Display name'}</FieldLabel>
+              <Input id="mcp-name" value={name} onChange={(e) => changeName(e.target.value)} disabled={busy} autoComplete="off" placeholder={zh ? '如 公司知识库' : 'e.g. Company wiki'} />
             </Field>
             <Field data-disabled={busy || undefined}>
-              <FieldLabel htmlFor="mcp-slug">标识</FieldLabel>
+              <FieldLabel htmlFor="mcp-slug">{zh ? '标识' : 'ID'}</FieldLabel>
               <Input
                 id="mcp-slug"
                 value={slug}
@@ -222,15 +228,15 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
                 disabled={busy}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="如 wiki"
+                placeholder={zh ? '如 wiki' : 'e.g. wiki'}
                 className="font-mono"
               />
             </Field>
           </div>
-          <FieldDescription className="-mt-1.5">标识会作为工具名前缀给同事使用，保存后不要随意改动。</FieldDescription>
+          <FieldDescription className="-mt-1.5">{zh ? '标识会作为工具名前缀给同事使用，保存后不要随意改动。' : 'The ID is used as the tool-name prefix for teammates. Avoid changing it after saving.'}</FieldDescription>
 
           <Field data-disabled={busy || undefined}>
-            <FieldLabel htmlFor="mcp-url">服务地址</FieldLabel>
+            <FieldLabel htmlFor="mcp-url">{zh ? '服务地址' : 'Server URL'}</FieldLabel>
             <Input
               id="mcp-url"
               value={url}
@@ -247,7 +253,7 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
           </Field>
 
           <Field data-disabled={busy || undefined}>
-            <FieldLabel htmlFor="mcp-token">访问令牌（可选）</FieldLabel>
+            <FieldLabel htmlFor="mcp-token">{zh ? '访问令牌（可选）' : 'Access token (optional)'}</FieldLabel>
             <Input
               id="mcp-token"
               type="password"
@@ -259,48 +265,48 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
               disabled={busy}
               autoComplete="new-password"
             />
-            <FieldDescription>服务需要认证时填写，加密保存；无认证可留空。</FieldDescription>
+            <FieldDescription>{zh ? '服务需要认证时填写，加密保存；无认证可留空。' : 'Fill in if the server requires authentication. Stored encrypted; leave blank if not needed.'}</FieldDescription>
           </Field>
         </FieldGroup>
 
         <div className="space-y-3">
           <Button type="button" variant="ghost" size="sm" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
-            {advanced ? '收起高级设置' : '高级设置'}
+            {advanced ? (zh ? '收起高级设置' : 'Hide advanced settings') : zh ? '高级设置' : 'Advanced settings'}
           </Button>
           {advanced && (
             <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3">
               <div className="grid grid-cols-[1fr_8rem] gap-3">
                 <Field data-disabled={busy || undefined}>
-                  <FieldLabel htmlFor="mcp-auth-header">令牌所在的请求头</FieldLabel>
+                  <FieldLabel htmlFor="mcp-auth-header">{zh ? '令牌所在的请求头' : 'Token header'}</FieldLabel>
                   <Input id="mcp-auth-header" value={authHeader} onChange={(e) => { touch(); setAuthHeader(e.target.value); }} disabled={busy} autoComplete="off" spellCheck={false} />
                 </Field>
                 <Field data-disabled={busy || undefined}>
-                  <FieldLabel htmlFor="mcp-auth-prefix">前缀</FieldLabel>
-                  <Input id="mcp-auth-prefix" value={authPrefix} onChange={(e) => { touch(); setAuthPrefix(e.target.value); }} disabled={busy} autoComplete="off" spellCheck={false} placeholder="可为空" />
+                  <FieldLabel htmlFor="mcp-auth-prefix">{zh ? '前缀' : 'Prefix'}</FieldLabel>
+                  <Input id="mcp-auth-prefix" value={authPrefix} onChange={(e) => { touch(); setAuthPrefix(e.target.value); }} disabled={busy} autoComplete="off" spellCheck={false} placeholder={zh ? '可为空' : 'Can be empty'} />
                 </Field>
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium">其他请求头</span>
-                  <Button type="button" variant="ghost" size="icon-sm" aria-label="添加请求头" title="添加请求头" disabled={busy} onClick={() => { touch(); setRows((r) => [...r, { k: '', v: '' }]); }}>
+                  <span className="text-sm font-medium">{zh ? '其他请求头' : 'Other headers'}</span>
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label={zh ? '添加请求头' : 'Add header'} title={zh ? '添加请求头' : 'Add header'} disabled={busy} onClick={() => { touch(); setRows((r) => [...r, { k: '', v: '' }]); }}>
                     <Plus />
                   </Button>
                 </div>
                 {rows.length === 0 ? (
-                  <p className="m-0 text-xs text-muted-foreground">没有其他请求头。点右上角的加号添加。</p>
+                  <p className="m-0 text-xs text-muted-foreground">{zh ? '没有其他请求头。点右上角的加号添加。' : 'No other headers. Click the plus button at the top right to add one.'}</p>
                 ) : (
                   rows.map((r, i) => (
                     <div key={i} className="flex items-center gap-2">
-                      <Input aria-label={`请求头 ${i + 1} 名称`} placeholder="名称" value={r.k} onChange={(e) => setRow(i, { k: e.target.value })} disabled={busy} autoComplete="off" spellCheck={false} />
-                      <Input aria-label={`请求头 ${i + 1} 的值`} placeholder="值" value={r.v} onChange={(e) => setRow(i, { v: e.target.value })} disabled={busy} autoComplete="off" spellCheck={false} />
-                      <Button type="button" variant="ghost" size="icon-sm" aria-label={`删除请求头 ${i + 1}`} disabled={busy} onClick={() => { touch(); setRows((x) => x.filter((_, j) => j !== i)); }}>
+                      <Input aria-label={zh ? `请求头 ${i + 1} 名称` : `Header ${i + 1} name`} placeholder={zh ? '名称' : 'Name'} value={r.k} onChange={(e) => setRow(i, { k: e.target.value })} disabled={busy} autoComplete="off" spellCheck={false} />
+                      <Input aria-label={zh ? `请求头 ${i + 1} 的值` : `Header ${i + 1} value`} placeholder={zh ? '值' : 'Value'} value={r.v} onChange={(e) => setRow(i, { v: e.target.value })} disabled={busy} autoComplete="off" spellCheck={false} />
+                      <Button type="button" variant="ghost" size="icon-sm" aria-label={zh ? `删除请求头 ${i + 1}` : `Remove header ${i + 1}`} disabled={busy} onClick={() => { touch(); setRows((x) => x.filter((_, j) => j !== i)); }}>
                         <X />
                       </Button>
                     </div>
                   ))
                 )}
-                <p className="m-0 text-xs text-muted-foreground">请求头的值在控制面是明文保存的，密钥请填在「访问令牌」里。</p>
+                <p className="m-0 text-xs text-muted-foreground">{zh ? '请求头的值在控制面是明文保存的，密钥请填在「访问令牌」里。' : 'Header values are stored in plain text on the control plane. Put secrets in "Access token" instead.'}</p>
               </div>
             </div>
           )}
@@ -313,23 +319,27 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
         )}
         {result?.ok && (
           <p role="status" className="m-0 rounded-lg bg-success/10 px-3 py-2 text-sm text-success">
-            {result.message || `连接成功，发现 ${result.tools} 个工具`}
-            {result.tools > MANY_TOOLS ? '（工具较多，可能占用较多上下文）' : ''}
-            {result.writes > 0 ? `；其中 ${result.writes} 个没有声明只读，同事每次调用都需要你批准` : ''}
+            {result.message || (zh ? `连接成功，发现 ${result.tools} 个工具` : `Connected. Found ${result.tools} tools`)}
+            {result.tools > MANY_TOOLS ? (zh ? '（工具较多，可能占用较多上下文）' : ' (many tools; may use a lot of context)') : ''}
+            {result.writes > 0
+              ? zh
+                ? `；其中 ${result.writes} 个没有声明只读，同事每次调用都需要你批准`
+                : `; ${result.writes} not marked read-only, so each call by a teammate needs your approval`
+              : ''}
           </p>
         )}
       </form>
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-          取消
+          {zh ? '取消' : 'Cancel'}
         </Button>
         <Button type="button" variant="secondary" disabled={busy || !url.trim()} onClick={() => void test()}>
           <FlaskConical data-icon="inline-start" />
-          测试连接
+          {zh ? '测试连接' : 'Test connection'}
         </Button>
         <Button type="submit" form={FORM_ID} disabled={busy || !url.trim()}>
-          {busy ? '处理中…' : '保存'}
+          {busy ? (zh ? '处理中…' : 'Working…') : zh ? '保存' : 'Save'}
         </Button>
       </DialogFooter>
     </>

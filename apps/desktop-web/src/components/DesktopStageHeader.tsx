@@ -94,7 +94,7 @@ export function DesktopStageHeader({
       ) : <h1 className="mx-auto text-sm font-medium text-muted-foreground">VBot</h1>}
       <div className="ml-auto flex items-center gap-1.5 @max-[670px]/desktop-stage:gap-0.5 @max-[500px]/desktop-stage:gap-0">
         {activeBot && (
-          <button type="button" className={cn(toolClass, 'w-auto gap-1.5 px-2 text-[12.5px] @max-[500px]/desktop-stage:w-[30px] @max-[500px]/desktop-stage:px-0')}
+          <button type="button" className={cn(toolClass, 'w-auto gap-1.5 px-2 text-[length:calc(12.5px*var(--vc-font-scale,1))] @max-[500px]/desktop-stage:w-[30px] @max-[500px]/desktop-stage:px-0')}
             onClick={() => onToggleInspectorTab('work')} title={work} aria-label={work} aria-pressed={activeInspectorTab === 'work'}>
             <History />
             <span className="@max-[500px]/desktop-stage:hidden">{work}</span>

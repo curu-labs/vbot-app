@@ -14,6 +14,7 @@ import {
 } from './helpers';
 import { rpc } from '../../bridge';
 import { RpcError } from '@vbot/shared/rpc';
+import I18n from '../../i18n';
 import { getQueueItems } from './queueSlice';
 
 export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
@@ -900,7 +901,7 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
             ...(operation ? { operation } : {}),
         }).catch((err: unknown) => {
             const message = err instanceof RpcError && err.code === 'timeout'
-                ? '宿主未响应编辑请求，请重试。'
+                ? (I18n.isZh() ? '宿主未响应编辑请求，请重试。' : 'The host did not respond to the edit request. Please try again.')
                 : err instanceof Error ? err.message : String(err);
             get().rejectEditSubmission(sessionId, requestId, message);
         });

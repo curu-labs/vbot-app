@@ -260,7 +260,7 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
       <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop sm:max-w-[512px] [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-3" showCloseButton={!busy}>
-        <DialogTitle className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4 pr-10 text-[15px] font-semibold">
+        <DialogTitle className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4 pr-10 text-[length:calc(15px*var(--vc-font-scale,1))] font-semibold">
           {draft ? (
             <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={zh ? '返回例行工作' : 'Back to routines'} onClick={() => edit(null)}>
               <ChevronLeft />

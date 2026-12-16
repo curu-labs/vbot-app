@@ -44,7 +44,7 @@ function AvatarChoices({ zh, value, onChange }: {
                 choices.current[next]?.focus();
                 onChange(animals[next]);
               }} />
-            <span className="flex flex-col items-center justify-center gap-1 rounded-lg border border-border py-1.5 text-[11.5px] hover:bg-accent/60 peer-checked:border-link peer-checked:bg-[var(--vc-sidebar-accent)] peer-checked:text-link peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+            <span className="flex flex-col items-center justify-center gap-1 rounded-lg border border-border py-1.5 text-[length:calc(11.5px*var(--vc-font-scale,1))] hover:bg-accent/60 peer-checked:border-link peer-checked:bg-[var(--vc-sidebar-accent)] peer-checked:text-link peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
               <span aria-hidden><BotAvatar bot={{ avatar: animal }} size={40}
                 className="motion-safe:transition-transform motion-safe:group-hover:-translate-y-0.5" /></span>
               {zh ? seaAnimals[animal] : englishAnimals[animal]}
@@ -240,7 +240,7 @@ export function BotCreatorModal({
                   ref={nameInput}
                   aria-required="true"
                   aria-invalid={!!err && !name.trim()}
-                  className="block h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px]"
+                  className="block h-9 w-full rounded-lg border border-input bg-background px-3 text-[length:calc(13px*var(--vc-font-scale,1))]"
                 />
               </label>
               {templates.length > 0 && (
@@ -249,7 +249,7 @@ export function BotCreatorModal({
                   <select
                     value={template?.template_id ?? ''}
                     onChange={(event) => setTemplateId(event.target.value)}
-                    className="block h-9 w-full rounded-lg border border-input bg-background px-2 text-[13px]"
+                    className="block h-9 w-full rounded-lg border border-input bg-background px-2 text-[length:calc(13px*var(--vc-font-scale,1))]"
                   >
                     <option value="">{zh ? '自定义岗位' : 'Custom role'}</option>
                     {templates.map((tpl) => (
@@ -268,7 +268,7 @@ export function BotCreatorModal({
                     onChange={(event) => setInstructions(event.target.value)}
                     rows={3}
                     placeholder={zh ? '例如，判断构建失败是否影响发布，说明依据和待核实项，禁止修改生产配置。' : 'Assess whether a failed build blocks release. Include evidence and unknowns. Leave production settings untouched.'}
-                    className="block w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-[13px]"
+                    className="block w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-[length:calc(13px*var(--vc-font-scale,1))]"
                   />
                 </label>
               )}
@@ -300,7 +300,7 @@ export function BotCreatorModal({
               >
                 <span aria-hidden><BotAvatar bot={tpl} /></span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{tpl.name}</span>
+                  <span className="block truncate text-[length:calc(13px*var(--vc-font-scale,1))] font-medium">{tpl.name}</span>
                   <span className="line-clamp-2 text-xs text-muted-foreground">{tpl.tagline || botRoleLabel(tpl, zh)}</span>
                 </span>
               </button>

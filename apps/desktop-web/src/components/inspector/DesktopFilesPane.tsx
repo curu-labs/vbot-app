@@ -181,7 +181,7 @@ export function DesktopFilesPane({ controller, connected, botId, runnerId }: Des
         </section>
       )}
       {!unavailable && (
-        <p className="shrink-0 border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+        <p className="shrink-0 border-t border-border px-3 py-1.5 text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
           {zh ? '目录快照 · 最多 3 层、500 项' : 'Snapshot · Up to 3 levels and 500 entries'}
         </p>
       )}

@@ -65,7 +65,7 @@ export function DesktopMessage({ message, previous, bot, controller, onOpenDetai
         </time>
       )}
       {message.role === 'user' ? (
-        <div className="flex items-start gap-3 [&_[data-slot=user-message]]:my-0 [&_[data-slot=bubble-content]]:rounded-xl [&_[data-slot=bubble-content]]:rounded-tr-sm [&_[data-slot=bubble-content]]:py-2.5 [&_[data-slot=bubble-content]]:text-[14px] [&_[data-slot=bubble-content]]:border-transparent [&_[data-slot=bubble-content]]:bg-primary/10 dark:[&_[data-slot=bubble-content]]:bg-primary/17">
+        <div className="flex items-start gap-3 [&_[data-slot=user-message]]:my-0 [&_[data-slot=bubble-content]]:rounded-xl [&_[data-slot=bubble-content]]:rounded-tr-sm [&_[data-slot=bubble-content]]:py-2.5 [&_[data-slot=bubble-content]]:text-[length:calc(14px*var(--vc-font-scale,1))] [&_[data-slot=bubble-content]]:border-transparent [&_[data-slot=bubble-content]]:bg-primary/10 dark:[&_[data-slot=bubble-content]]:bg-primary/17">
           <div className="flex min-w-0 flex-1 flex-col items-end">
             {children}
             {files}
@@ -80,12 +80,12 @@ export function DesktopMessage({ message, previous, bot, controller, onOpenDetai
             <BotAvatar bot={bot} size={34} />
           </button>
           <div className="group/reply relative min-w-0 flex-1">
-            <div className="mb-1.5 flex min-h-[26px] items-center gap-2.5 text-[13.5px] @max-[500px]/desktop-stage:min-h-8 @max-[500px]/desktop-stage:pl-11">
+            <div className="mb-1.5 flex min-h-[26px] items-center gap-2.5 text-[length:calc(13.5px*var(--vc-font-scale,1))] @max-[500px]/desktop-stage:min-h-8 @max-[500px]/desktop-stage:pl-11">
               <button type="button" onClick={onOpenDetails} className="truncate font-semibold hover:text-link">{bot.name}</button>
             </div>
             {brief}
             {message.content ? (
-              <div data-slot="teammate-bubble" className="w-fit min-w-0 max-w-full rounded-xl rounded-tl-sm border border-transparent bg-muted/60 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-foreground">
+              <div data-slot="teammate-bubble" className="w-fit min-w-0 max-w-full rounded-xl rounded-tl-sm border border-transparent bg-muted/60 px-3.5 py-2.5 text-[length:calc(14.5px*var(--vc-font-scale,1))] leading-relaxed text-foreground">
                 {children}
               </div>
             ) : children}

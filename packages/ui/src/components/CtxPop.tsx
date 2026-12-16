@@ -200,7 +200,7 @@ export function CtxPop({ detail, open, onOpenChange, onOpenChangeComplete, fallb
       >
         {!detail ? (
           <>
-            <span data-slot="ctx-title" className="text-[12.5px] font-semibold text-foreground">
+            <span data-slot="ctx-title" className="text-[length:calc(12.5px*var(--vc-font-scale,1))] font-semibold text-foreground">
               {t('V2.CtxPop.Title')}
             </span>
             <div data-slot="ctx-empty" className="py-1 text-center text-xs text-muted-foreground">
@@ -209,14 +209,14 @@ export function CtxPop({ detail, open, onOpenChange, onOpenChangeComplete, fallb
           </>
         ) : <>
         <div className="flex items-baseline justify-between gap-2">
-          <span data-slot="ctx-title" className="text-[12.5px] font-semibold text-foreground">
+          <span data-slot="ctx-title" className="text-[length:calc(12.5px*var(--vc-font-scale,1))] font-semibold text-foreground">
             {t('V2.CtxPop.Title')}
           </span>
           <span
             data-slot="ctx-pct"
             data-level={level}
             className={cn(
-              'font-mono text-[13px] font-semibold tabular-nums',
+              'font-mono text-[length:calc(13px*var(--vc-font-scale,1))] font-semibold tabular-nums',
               level === 'danger'
                 ? 'text-destructive'
                 : level === 'warn'

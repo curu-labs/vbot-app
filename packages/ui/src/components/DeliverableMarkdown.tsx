@@ -32,7 +32,7 @@ export function DeliverableMarkdown({ text }: { text: string }) {
     <DocumentBoundary text={text}>
       <Streamdown
         mode="static"
-        className="vc-markdown text-[14px]! leading-[1.75]! wrap-anywhere [&_h1]:text-[22px]! [&_h1]:mb-3 [&_h2]:mt-5 [&_table]:my-0! [&_table]:tabular-nums [&_th]:bg-muted! [&_th]:text-muted-foreground [&_th]:font-medium! [&_td]:border-x-0! [&_th]:border-x-0! [&_li]:marker:text-link"
+        className="vc-markdown text-[length:calc(14px*var(--vc-font-scale,1))]! leading-[1.75]! wrap-anywhere [&_h1]:text-[length:calc(22px*var(--vc-font-scale,1))]! [&_h1]:mb-3 [&_h2]:mt-5 [&_table]:my-0! [&_table]:tabular-nums [&_th]:bg-muted! [&_th]:text-muted-foreground [&_th]:font-medium! [&_td]:border-x-0! [&_th]:border-x-0! [&_li]:marker:text-link"
         allowedElements={allowed}
         components={components}
         controls={false}

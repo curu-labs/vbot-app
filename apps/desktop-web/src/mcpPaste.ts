@@ -2,6 +2,8 @@
 // single server objects, or raw `http(s)://` URLs) to pre-fill remote Streamable HTTP MCP connections.
 // Ported from `bot-lite/web/src/mcpPaste.ts`.
 
+import I18n from '@vbot/ui/i18n';
+
 export interface ParsedMcpEntry {
   name: string;
   url: string;
@@ -29,6 +31,7 @@ function isPlainObject(x: unknown): x is Record<string, unknown> {
 }
 
 export function parseMcpPaste(text: string): McpPasteResult {
+  const zh = I18n.isZh();
   const t = text.trim();
   if (!t) return { items: [], skipped: [] };
 
@@ -55,12 +58,12 @@ export function parseMcpPaste(text: string): McpPasteResult {
     return {
       items: [],
       skipped: [],
-      error: '不是有效的 JSON，也不是以 http(s):// 开头的地址',
+      error: zh ? '不是有效的 JSON，也不是以 http(s):// 开头的地址' : 'Not valid JSON or an http(s):// URL',
     };
   }
 
   if (!isPlainObject(parsed)) {
-    return { items: [], skipped: [], error: '需要是 JSON 对象' };
+    return { items: [], skipped: [], error: zh ? '需要是 JSON 对象' : 'Expected a JSON object' };
   }
 
   let map: Record<string, unknown>;
@@ -87,8 +90,12 @@ export function parseMcpPaste(text: string): McpPasteResult {
     if (!url) {
       skipped.push(
         typeof v.command === 'string'
-          ? `${k}：本地命令（stdio）暂不支持云端托管，请使用远程 HTTP MCP`
-          : `${k}：没有 url`,
+          ? zh
+            ? `${k}：本地命令（stdio）暂不支持云端托管，请使用远程 HTTP MCP`
+            : `${k}: local commands (stdio) can't be hosted in the cloud; use a remote HTTP MCP`
+          : zh
+            ? `${k}：没有 url`
+            : `${k}: no url`,
       );
       continue;
     }
@@ -102,7 +109,7 @@ export function parseMcpPaste(text: string): McpPasteResult {
   }
 
   if (!items.length && !skipped.length) {
-    return { items, skipped, error: '没有找到可用的远程 MCP 服务配置' };
+    return { items, skipped, error: zh ? '没有找到可用的远程 MCP 服务配置' : 'No usable remote MCP server config found' };
   }
   return { items, skipped };
 }

@@ -7,10 +7,10 @@ import { cn } from '@vbot/ui/lib/utils';
 import type { RemoteMcpToolItem } from '../botClient.ts';
 import type { ToolMode } from './appPermissions.ts';
 
-export const TOOL_MODES: Array<{ mode: ToolMode; label: string; bar: string; on: string; text: string }> = [
-  { mode: 'allow', label: '总是允许', bar: 'bg-success', on: 'bg-success text-success-foreground', text: 'text-success' },
-  { mode: 'ask', label: '每次询问', bar: 'bg-warning', on: 'bg-warning text-warning-foreground', text: 'text-warning' },
-  { mode: 'deny', label: '禁止', bar: 'bg-destructive', on: 'bg-destructive text-destructive-foreground', text: 'text-destructive' },
+export const TOOL_MODES: Array<{ mode: ToolMode; label: string; labelEn: string; bar: string; on: string; text: string }> = [
+  { mode: 'allow', label: '总是允许', labelEn: 'Always allow', bar: 'bg-success', on: 'bg-success text-success-foreground', text: 'text-success' },
+  { mode: 'ask', label: '每次询问', labelEn: 'Ask every time', bar: 'bg-warning', on: 'bg-warning text-warning-foreground', text: 'text-warning' },
+  { mode: 'deny', label: '禁止', labelEn: 'Deny', bar: 'bg-destructive', on: 'bg-destructive text-destructive-foreground', text: 'text-destructive' },
 ];
 
 /**
@@ -51,8 +51,8 @@ export function ToolPermRow({ tool, mode, zh, onMode, disabled }: {
           </span>
         </button>
         {onMode ? (
-          <div role="radiogroup" aria-label={`${tool.name} 的权限`} className="flex shrink-0 rounded-lg bg-muted p-0.5">
-            {TOOL_MODES.map(({ mode: m, label, on }) => (
+          <div role="radiogroup" aria-label={zh ? `${tool.name} 的权限` : `Permission for ${tool.name}`} className="flex shrink-0 rounded-lg bg-muted p-0.5">
+            {TOOL_MODES.map(({ mode: m, label, labelEn, on }) => (
               <button
                 key={m}
                 type="button"
@@ -66,12 +66,12 @@ export function ToolPermRow({ tool, mode, zh, onMode, disabled }: {
                   mode === m ? on : 'bg-transparent text-muted-foreground hover:text-foreground',
                 )}
               >
-                {label}
+                {zh ? label : labelEn}
               </button>
             ))}
           </div>
         ) : (
-          <span className={cn('shrink-0 text-sm font-medium', current.text)}>{current.label}</span>
+          <span className={cn('shrink-0 text-sm font-medium', current.text)}>{zh ? current.label : current.labelEn}</span>
         )}
       </div>
       {open && (
@@ -80,7 +80,7 @@ export function ToolPermRow({ tool, mode, zh, onMode, disabled }: {
           data-slot="tool-perm-desc"
           className="border-t border-border/60 py-2 pr-4 pl-[2.375rem] text-base leading-relaxed break-words whitespace-pre-wrap text-secondary-foreground"
         >
-          {tool.description?.trim() || <span className="text-muted-foreground">这个工具没有提供描述。</span>}
+          {tool.description?.trim() || <span className="text-muted-foreground">{zh ? '这个工具没有提供描述。' : 'This tool provides no description.'}</span>}
         </div>
       )}
     </div>
@@ -128,12 +128,12 @@ export function ToolPermDialog({ open, onClose, title, description, hint, tools,
         {tools && tools.length > 0 && (
           // 汇总：和列表里的颜色一一对应，先看总体再逐个调
           <div data-slot="tool-perm-summary" className="flex shrink-0 items-center gap-4 text-base">
-            {TOOL_MODES.map(({ mode, label, bar, text }) => {
+            {TOOL_MODES.map(({ mode, label, labelEn, bar, text }) => {
               const n = tools.filter((t) => modeOf(t) === mode).length;
               return (
                 <span key={mode} className="inline-flex items-center gap-1.5 text-muted-foreground">
                   <i className={cn('size-2 rounded-full', bar)} aria-hidden />
-                  {label}
+                  {zh ? label : labelEn}
                   <b className={cn('font-semibold tabular-nums', n > 0 ? text : 'text-muted-foreground')}>{n}</b>
                 </span>
               );

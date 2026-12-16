@@ -99,7 +99,7 @@ export function DesktopWorkPane(props: WorkPaneProps) {
         <details open className="group/tasks">
           <summary className={heading + ' group-open/tasks:mb-2 list-none [&::-webkit-details-marker]:hidden'}>
             {zh ? '后台任务' : 'Background tasks'}
-            {!!tasks.length && <span className="rounded bg-muted px-1.5 text-[11px] font-normal tabular-nums text-muted-foreground">
+            {!!tasks.length && <span className="rounded bg-muted px-1.5 text-[length:calc(11px*var(--vc-font-scale,1))] font-normal tabular-nums text-muted-foreground">
               {tasks.length}
             </span>}
             <ChevronDown size={15} className="ml-auto -rotate-90 text-muted-foreground group-open/tasks:rotate-0" />
@@ -115,7 +115,7 @@ export function DesktopWorkPane(props: WorkPaneProps) {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="wrap-anywhere font-medium">{taskLabel(task, zh)}</div>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
                       <span className={task.status === 'failed' ? 'text-destructive' : 'text-foreground'}>
                         {task.cancel_requested ? (zh ? '等待停止' : 'Stopping') : labels[task.status]}
                       </span>
@@ -169,7 +169,7 @@ export function DesktopWorkPane(props: WorkPaneProps) {
 
       {onOpenTakeover && (
         <button onClick={onOpenTakeover}
-          className="mt-4 mb-6 flex w-full items-center gap-2.5 rounded-md border border-border bg-muted/50 p-3.5 text-left text-[12.5px] font-medium hover:bg-muted">
+          className="mt-4 mb-6 flex w-full items-center gap-2.5 rounded-md border border-border bg-muted/50 p-3.5 text-left text-[length:calc(12.5px*var(--vc-font-scale,1))] font-medium hover:bg-muted">
           <Monitor size={19} className="text-muted-foreground" />
           {zh ? '云桌面' : 'Cloud desktop'}
           <ArrowUpRight size={16} className="ml-auto text-muted-foreground" />

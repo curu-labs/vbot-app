@@ -1,4 +1,5 @@
 import { cn } from '@vbot/ui/lib/utils';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import whale from '../assets/avatars/whale.svg';
 import octopus from '../assets/avatars/octopus.svg';
 import dolphin from '../assets/avatars/dolphin.svg';
@@ -14,6 +15,11 @@ const sprites: Record<SeaAnimal, string> = {
   '🦈': shark, '🦀': crab, '🦦': otter, '🐢': turtle,
 };
 
+const seaAnimalsEn: Record<SeaAnimal, string> = {
+  '🐳': 'Whale', '🐙': 'Octopus', '🐬': 'Dolphin', '🪼': 'Jellyfish',
+  '🦈': 'Shark', '🦀': 'Crab', '🦦': 'Otter', '🐢': 'Turtle',
+};
+
 interface BotAvatarProps {
   bot: BotIdentity;
   size?: number;
@@ -21,6 +27,7 @@ interface BotAvatarProps {
 }
 
 export function BotAvatar({ bot, size = 32, className }: BotAvatarProps) {
+  const zh = useI18n().language.startsWith('zh');
   const avatar = seaAvatar(bot);
   if (!avatar) {
     return (
@@ -36,7 +43,7 @@ export function BotAvatar({ bot, size = 32, className }: BotAvatarProps) {
     <img
       draggable={false}
       src={sprites[avatar]}
-      alt={seaAnimals[avatar]}
+      alt={zh ? seaAnimals[avatar] : seaAnimalsEn[avatar]}
       width={size}
       height={size}
       className={cn('shrink-0 object-contain [image-rendering:pixelated]', className)}
@@ -51,17 +58,18 @@ interface BotAvatarPickerProps {
 }
 
 export function BotAvatarPicker({ value, onChange, compact = false }: BotAvatarPickerProps) {
+  const zh = useI18n().language.startsWith('zh');
   return (
-    <div role="group" aria-label="海洋头像" className={cn('grid grid-cols-4', compact ? 'gap-1' : 'gap-2')}>
+    <div role="group" aria-label={zh ? '海洋头像' : 'Sea animal avatar'} className={cn('grid grid-cols-4', compact ? 'gap-1' : 'gap-2')}>
       {(Object.keys(seaAnimals) as SeaAnimal[]).map((animal) => (
         <button
           type="button"
           key={animal}
-          aria-label={seaAnimals[animal]}
+          aria-label={zh ? seaAnimals[animal] : seaAnimalsEn[animal]}
           aria-pressed={animal === value}
           onClick={() => onChange(animal)}
           className={cn(
-            'group flex flex-col items-center justify-center gap-1 rounded-lg border py-1.5 text-[11.5px]',
+            'group flex flex-col items-center justify-center gap-1 rounded-lg border py-1.5 text-[length:calc(11.5px*var(--vc-font-scale,1))]',
             animal === value
               ? 'border-link bg-[var(--vc-sidebar-accent)] text-link'
               : 'border-border text-foreground hover:bg-accent/60',
@@ -72,7 +80,7 @@ export function BotAvatarPicker({ value, onChange, compact = false }: BotAvatarP
             size={compact ? 32 : 40}
             className="motion-safe:transition-transform motion-safe:group-hover:-translate-y-0.5"
           />
-          {seaAnimals[animal]}
+          {zh ? seaAnimals[animal] : seaAnimalsEn[animal]}
         </button>
       ))}
     </div>
