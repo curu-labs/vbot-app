@@ -21,6 +21,15 @@ export function canDownload(content: Pick<DeliverableContentInfo, 'size' | 'cont
   return withinLimit(content, DOWNLOAD_LIMIT);
 }
 
+/** 链接类交付物只显示域名，不显示完整地址；不是网址就原样返回。 */
+export function deliverableHost(ref: string): string {
+  try {
+    return new URL(ref).host;
+  } catch {
+    return ref;
+  }
+}
+
 /** CSV and TSV can contain quoted separators, doubled quotes and embedded CRLFs.
  * Malformed quoting falls back to the original text rather than guessing column boundaries. */
 export function parseSheet(text: string, delimiter: ',' | '\t'): SheetPreview | null {

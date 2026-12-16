@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   BarChart3, CalendarClock, ChevronDown, ChevronRight, Crown, Ellipsis, FolderClosed,
   Inbox, KeyRound, Laptop, Moon, PanelLeftClose, PanelLeftOpen, Plug, PlugZap, Plus,
-  Search, Shield, SlidersHorizontal, Sun,
+  Search, Shield, SlidersHorizontal, Sun, Users,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { useThemeMode } from '@vbot/ui/hooks/useThemeMode';
@@ -41,6 +41,7 @@ export interface BotRosterSidebarProps {
   onOpenCommandPalette: () => void;
   onShowEcosystem: () => void;
   onOpenPlatformSettings?: () => void;
+  onOpenTeam?: () => void;
   onOpenUsageSummary?: () => void;
   onOpenDeviceSettings?: () => void;
   onOpenAccountSettings?: () => void;
@@ -54,7 +55,7 @@ export function BotRosterSidebar({
   onConnect, collapsed, onToggleCollapse, bots, activeBot, pendingItems, connectionStatus,
   connectedApps = [], authState, lastError, isBotUnread, onSelectBot, onOpenBotDetail,
   onOpenNewBot, onOpenPendingInbox, onOpenDeliverables, onOpenRoutines, onToggleTheme,
-  onOpenCommandPalette, onShowEcosystem, onOpenPlatformSettings, onOpenUsageSummary,
+  onOpenCommandPalette, onShowEcosystem, onOpenPlatformSettings, onOpenTeam, onOpenUsageSummary,
   onOpenDeviceSettings, onOpenAccountSettings, isAdmin = false, onOpenAdminPanel,
 }: BotRosterSidebarProps) {
   const [teamOpen, setTeamOpen] = useState(true);
@@ -313,6 +314,11 @@ export function BotRosterSidebar({
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
+              {onOpenTeam && (
+                <DropdownMenuItem disabled={!connected} onClick={onOpenTeam} title={zh ? '所有同事共享的记忆、技能、工具与应用连接' : 'Memory, skills, tools and apps shared by all teammates'}>
+                  <Users />{zh ? '团队' : 'Team'}
+                </DropdownMenuItem>
+              )}
               {onOpenPlatformSettings && (
                 <DropdownMenuItem onClick={onOpenPlatformSettings} title={zh ? '自定义模型 (BYOK) 设置' : 'Bring your own key (BYOK)'}>
                   <SlidersHorizontal />{zh ? '模型设置' : 'Model settings'}

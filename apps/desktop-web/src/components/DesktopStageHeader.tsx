@@ -1,5 +1,5 @@
 import {
-  BookOpen, ChevronDown, Contact, Download, Ellipsis, Folder, History, Inbox,
+  BookOpen, ChevronRight, Contact, Download, Ellipsis, Folder, History, Inbox,
   Maximize, Minimize2, Monitor, PanelLeft, Search, ShieldCheck,
 } from 'lucide-react';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
@@ -89,7 +89,7 @@ export function DesktopStageHeader({
             <i className="size-1.5 rounded-full bg-current" />
             <span className={cn(!zh && '@max-[450px]/desktop-stage:sr-only')}>{status.label}</span>
           </span>
-          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
       ) : <h1 className="mx-auto text-sm font-medium text-muted-foreground">VBot</h1>}
       <div className="ml-auto flex items-center gap-1.5 @max-[670px]/desktop-stage:gap-0.5 @max-[500px]/desktop-stage:gap-0">

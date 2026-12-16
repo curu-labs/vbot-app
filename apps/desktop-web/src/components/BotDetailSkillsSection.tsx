@@ -1,17 +1,54 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Plus, RotateCcw, Save, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronRight, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { ConfirmAction } from './ConfirmAction';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
+import { Alert, AlertDescription } from '@vbot/ui/components/alert';
 import { Button } from '@vbot/ui/components/button';
-import { cn } from '@vbot/ui/lib/utils';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@vbot/ui/components/dialog';
+import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
+import { Input } from '@vbot/ui/components/input';
+import { MarkdownContent } from '@vbot/ui/components/MarkdownContent';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSkillItem, BotSummary } from '../botClient.ts';
 
 interface BotDetailSkillsSectionProps {
-  bot: BotSummary;
+  bot?: BotSummary;
   controller: CloudBotBridgeController;
   onStatus: (msg: string | null) => void;
   onError: (msg: string | null) => void;
+}
+
+/** 一行技能：名称 + 说明，点击打开完整预览；actions 只有自己的技能才有。 */
+function SkillRow({
+  skill,
+  onOpen,
+  actions,
+}: {
+  skill: BotSkillItem;
+  onOpen: () => void;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <li className="py-2.5">
+      <div className="flex items-start gap-2">
+        <button
+          type="button"
+          onClick={onOpen}
+          title="查看完整内容"
+          className="-mx-1 min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-transparent px-1 py-0.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="flex items-center gap-1.5">
+            <span className="min-w-0 truncate font-mono text-base font-medium text-foreground">{skill.name}</span>
+            {skill.used_by_bot && (
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 text-sm text-primary">本岗位常用</span>
+            )}
+          </span>
+          <span className="mt-0.5 block line-clamp-2 text-sm leading-5 text-muted-foreground">{skill.description}</span>
+        </button>
+        {actions && <div className="flex shrink-0 items-center gap-0.5">{actions}</div>}
+      </div>
+    </li>
+  );
 }
 
 export function BotDetailSkillsSection({
@@ -23,24 +60,26 @@ export function BotDetailSkillsSection({
   const zh = useI18n().language.startsWith('zh');
   const [deleting, setDeleting] = useState<BotSkillItem | null>(null);
   const [skills, setSkills] = useState<BotSkillItem[]>([]);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [body, setBody] = useState('');
+  const [formErr, setFormErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadSkills = useCallback(async () => {
     try {
       const res = await controller.callCloudRpc<{ skills: BotSkillItem[] }>('skills.list', {
-        bot_id: bot.bot_id,
+        bot_id: bot?.bot_id,
         include_body: true,
       });
       setSkills(Array.isArray(res?.skills) ? res.skills : []);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     }
-  }, [bot.bot_id, controller, onError]);
+  }, [bot?.bot_id, controller, onError]);
 
   useEffect(() => {
     void loadSkills();
@@ -48,22 +87,26 @@ export function BotDetailSkillsSection({
 
   const userSkills = skills.filter((s) => s.scope === 'user');
   const publicSkills = skills.filter((s) => s.scope === 'public');
+  const preview = skills.find((s) => s.skill_id === previewId);
 
-  const resetEditor = () => {
-    setEditingId(null);
-    setName('');
-    setDescription('');
-    setBody('');
+  // 新建和编辑共用一个弹窗；编辑时带入原内容
+  const openEditor = (sk?: BotSkillItem) => {
+    setEditingId(sk?.skill_id ?? null);
+    setName(sk?.name ?? '');
+    setDescription(sk?.description ?? '');
+    setBody(sk?.body ?? '');
+    setFormErr(null);
+    setEditorOpen(true);
   };
 
   const handleSaveSkill = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !description.trim() || !body.trim()) {
-      onError('请填写技能名称（小写字母与连字符）、场景说明与 Markdown 正文');
+      setFormErr('名称、使用场景和正文都要填写。');
       return;
     }
     setBusy(true);
-    onError(null);
+    setFormErr(null);
     try {
       await controller.callCloudRpc('skills.save', {
         ...(editingId ? { skill_id: editingId } : {}),
@@ -71,11 +114,11 @@ export function BotDetailSkillsSection({
         description: description.trim(),
         body: body.trim(),
       });
-      onStatus(editingId ? `已更新技能 ${name.trim()}` : `已新建自建云端技能 ${name.trim()}`);
-      resetEditor();
+      onStatus(editingId ? `已更新技能 ${name.trim()}` : `已新建技能 ${name.trim()}`);
+      setEditorOpen(false);
       await loadSkills();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      setFormErr(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -105,7 +148,6 @@ export function BotDetailSkillsSection({
     try {
       await controller.callCloudRpc('skills.delete', { skill_id: sk.skill_id });
       onStatus(`已删除技能 ${sk.name}`);
-      if (editingId === sk.skill_id) resetEditor();
       await loadSkills();
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
@@ -115,178 +157,177 @@ export function BotDetailSkillsSection({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 text-base">
       {deleting && (
         <ConfirmAction
-          title={zh ? '删除自建技能？' : 'Delete this skill?'}
+          title={zh ? '删除这项技能？' : 'Delete this skill?'}
           description={zh ? `删除后，使用「${deleting.name}」的同事将无法继续调用这项技能。` : `Teammates using ${deleting.name} will lose access to this skill.`}
           confirmLabel={zh ? '删除技能' : 'Delete skill'}
           onClose={() => setDeleting(null)}
           onConfirm={() => void handleDelete(deleting)}
         />
       )}
-      <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Sparkles className="size-3.5 text-primary" />
-            我的自建云端技能 ({userSkills.length})
+
+      <section className="flex flex-col gap-1.5" aria-label="我的技能">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="m-0 text-base font-medium text-foreground">
+            我的技能 <span className="font-normal tabular-nums text-muted-foreground">{userSkills.length}</span>
           </h3>
-          <span className="text-2xs text-muted-foreground">按需通过 skill_load 懒加载</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => openEditor()}>
+            <Plus data-icon="inline-start" />
+            新建技能
+          </Button>
         </div>
 
-        <form
-          onSubmit={(e) => void handleSaveSkill(e)}
-          className="space-y-2 rounded-xl border border-border bg-muted/20 p-3"
-        >
-          <div className="grid grid-cols-[1fr_1.4fr] gap-1.5">
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="名称（如 weekly-report）"
-              className="rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-            />
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="一句话说明何时调用该 SOP"
-              className="rounded-md border border-border bg-background px-2 py-1 text-xs"
-            />
-          </div>
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={4}
-            placeholder="Markdown SOP 正文（严禁填写密码或 Token）…"
-            className="w-full rounded-md border border-border bg-background p-2 font-mono text-xs"
-          />
-          <div className="flex items-center justify-end gap-1.5">
-            {editingId && (
-              <Button type="button" size="sm" variant="ghost" onClick={resetEditor}>
-                取消编辑
-              </Button>
-            )}
-            <Button type="submit" size="sm" variant="default" disabled={busy}>
-              {editingId ? <Save className="mr-1 size-3.5" /> : <Plus className="mr-1 size-3.5" />}
-              {editingId ? '保存修改' : '新建自建技能'}
-            </Button>
-          </div>
-        </form>
-
         {userSkills.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border p-3 text-center text-muted-foreground">
-            暂无自建技能。你也可以在对话中让同事把跑通的流程调用 skill_save 沉淀为可复用 SOP。
+          <p className="m-0 rounded-lg border border-dashed border-border p-4 text-center text-base leading-5 text-muted-foreground">
+            还没有自己的技能。把常做的事写成一份步骤说明，同事遇到类似场景就会照着做；也可以在对话里让同事把刚跑通的流程存成技能。
           </p>
         ) : (
-          <div className="space-y-1.5">
-            {userSkills.map((sk) => {
-              const expanded = expandedId === sk.skill_id;
-              return (
-                <div
-                  key={sk.skill_id}
-                  className="space-y-1.5 rounded-xl border border-border bg-background p-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <button
+          <ul className="m-0 list-none divide-y divide-border/60 p-0">
+            {userSkills.map((sk) => (
+              <SkillRow
+                key={sk.skill_id}
+                skill={sk}
+                onOpen={() => setPreviewId(sk.skill_id)}
+                actions={
+                  <>
+                    {sk.can_undo && (
+                      <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void handleUndo(sk)}>
+                        <RotateCcw data-icon="inline-start" />
+                        撤销修改
+                      </Button>
+                    )}
+                    <Button type="button" size="xs" variant="ghost" onClick={() => openEditor(sk)}>
+                      编辑
+                    </Button>
+                    <Button
                       type="button"
-                      onClick={() => setExpandedId(expanded ? null : sk.skill_id)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-label={`删除技能 ${sk.name}`}
+                      onClick={() => setDeleting(sk)}
+                      className="text-muted-foreground hover:text-destructive"
                     >
-                      <span className="font-mono text-xs font-semibold text-foreground">
-                        {sk.name}
-                      </span>
-                      {sk.used_by_bot && (
-                        <span className="rounded bg-primary/15 px-1.5 py-0.2 text-2xs text-primary">
-                          本岗位常用
-                        </span>
-                      )}
-                    </button>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {sk.can_undo && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleUndo(sk)}
-                          className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-2xs text-foreground hover:bg-accent"
-                          title="基于 SHA-256 乐观锁回退上一版内容"
-                        >
-                          <RotateCcw className="size-2.5" /> 撤销
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(sk.skill_id);
-                          setName(sk.name);
-                          setDescription(sk.description);
-                          setBody(sk.body ?? '');
-                        }}
-                        className="rounded px-1.5 py-0.5 text-2xs text-primary hover:bg-muted"
-                      >
-                        编辑
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        aria-label={`删除技能 ${sk.name}`}
-                        onClick={() => setDeleting(sk)}
-                        className="rounded p-1 text-muted-foreground hover:text-destructive"
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
-                    </div>
-                  </div>
-                  <p className="m-0 text-2xs text-muted-foreground">{sk.description}</p>
-                  {expanded && sk.body && (
-                    <pre className="m-0 max-h-48 overflow-auto rounded-lg bg-muted/40 p-2 font-mono text-2xs whitespace-pre-wrap text-foreground">
-                      {sk.body}
-                    </pre>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                      <Trash2 />
+                    </Button>
+                  </>
+                }
+              />
+            ))}
+          </ul>
         )}
       </section>
 
-      <section className="space-y-2 border-t border-border pt-4">
-        <div className="flex items-center justify-between">
-          <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <BookOpen className="size-3.5 text-primary" />
-            平台内置引导与元技能 ({publicSkills.length})
-          </h3>
-          <span className="text-2xs text-muted-foreground">点击展开阅读</span>
-        </div>
-        <div className="space-y-1.5">
-          {publicSkills.map((sk) => {
-            const expanded = expandedId === sk.skill_id;
-            return (
-              <div
-                key={sk.skill_id}
-                className={cn(
-                  'rounded-lg border border-border bg-background p-2 transition-colors',
-                  expanded && 'border-primary/40',
-                )}
+      {publicSkills.length > 0 && (
+        <details className="group border-t border-border/60 pt-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-base font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <span>
+              平台内置技能 <span className="font-normal tabular-nums text-muted-foreground">{publicSkills.length}</span>
+            </span>
+            <ChevronRight className="size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none group-open:rotate-90" />
+          </summary>
+          <ul className="m-0 mt-1 list-none divide-y divide-border/60 p-0">
+            {publicSkills.map((sk) => (
+              <SkillRow key={sk.skill_id} skill={sk} onOpen={() => setPreviewId(sk.skill_id)} />
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <Dialog open={!!preview} onOpenChange={(o) => { if (!o) setPreviewId(null); }}>
+        {/* 固定高度的内容框，正文再长也只在框内滚动 */}
+        <DialogContent className="max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-[clamp(36rem,60vw,60rem)]">
+          <DialogHeader className="pr-8">
+            <DialogTitle className="font-mono">{preview?.name}</DialogTitle>
+            <DialogDescription>{preview?.description}</DialogDescription>
+          </DialogHeader>
+          <div className="h-[56vh] min-h-0 overflow-y-auto rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+            {preview?.body ? (
+              <MarkdownContent content={preview.body} className="text-base" />
+            ) : (
+              <p className="m-0 text-base text-muted-foreground">这项技能没有正文。</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPreviewId(null)}>
+              关闭
+            </Button>
+            {preview?.scope === 'user' && (
+              <Button
+                type="button"
+                onClick={() => {
+                  openEditor(preview);
+                  setPreviewId(null);
+                }}
               >
-                <button
-                  type="button"
-                  onClick={() => setExpandedId(expanded ? null : sk.skill_id)}
-                  className="flex w-full items-center justify-between gap-2 text-left"
-                >
-                  <span className="font-mono text-xs font-medium text-foreground">{sk.name}</span>
-                  <span className="truncate text-2xs text-muted-foreground">{sk.description}</span>
-                </button>
-                {expanded && sk.body && (
-                  <pre className="mt-2 mb-0 max-h-48 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-2xs whitespace-pre-wrap text-foreground">
-                    {sk.body}
-                  </pre>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
+                编辑
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="max-h-[88vh] sm:max-w-[clamp(36rem,60vw,60rem)]">
+          <DialogHeader className="pr-8">
+            <DialogTitle>{editingId ? '编辑技能' : '新建技能'}</DialogTitle>
+            <DialogDescription>
+              技能是一份写给同事的步骤说明，遇到对应场景时会按它办。不要写入密码或 token。
+            </DialogDescription>
+          </DialogHeader>
+          <form id="bot-skill-form" onSubmit={(e) => void handleSaveSkill(e)} className="space-y-3">
+            {formErr && (
+              <Alert variant="destructive">
+                <AlertDescription className="[overflow-wrap:anywhere]">{formErr}</AlertDescription>
+              </Alert>
+            )}
+            <Field>
+              <FieldLabel htmlFor="skill-name">名称</FieldLabel>
+              <Input
+                id="skill-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="weekly-report"
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono"
+              />
+              <FieldDescription className="text-sm">小写字母和连字符，同事靠它来调用。</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="skill-desc">什么时候用</FieldLabel>
+              <Input
+                id="skill-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="例如：每周五整理本周进展并发给团队"
+                autoComplete="off"
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="skill-body">步骤说明</FieldLabel>
+              <textarea
+                id="skill-body"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                rows={10}
+                placeholder="用 Markdown 写下具体步骤、注意事项和产出格式"
+                className="w-full min-w-0 resize-y rounded-lg border border-input bg-transparent px-2.5 py-2 text-base leading-5 transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+              />
+            </Field>
+          </form>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setEditorOpen(false)}>
+              取消
+            </Button>
+            <Button type="submit" form="bot-skill-form" disabled={busy}>
+              {busy ? '保存中…' : '保存'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

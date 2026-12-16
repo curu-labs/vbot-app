@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ALL_TOOLS, enabledToolNames, toAllowlist, unknownToolNames } from './botToolCatalog.ts';
+
+test('empty allowlist means every tool is on, and saves back as empty', () => {
+  const on = enabledToolNames([]);
+  assert.equal(on.size, ALL_TOOLS.length);
+  assert.deepEqual(toAllowlist(on, []), []);
+});
+
+test('allowlist names match case-insensitively; unknown names are kept', () => {
+  const list = ['read', 'GREP', 'my_custom_tool'];
+  assert.deepEqual([...enabledToolNames(list)], ['Read', 'Grep']);
+  assert.deepEqual(unknownToolNames(list), ['my_custom_tool']);
+  assert.deepEqual(toAllowlist(enabledToolNames(list), unknownToolNames(list)), ['Read', 'Grep', 'my_custom_tool']);
+});
+
+test('turning one tool off writes an explicit list', () => {
+  const on = enabledToolNames([]);
+  on.delete('Bash');
+  const list = toAllowlist(on, []);
+  assert.equal(list.length, ALL_TOOLS.length - 1);
+  assert.ok(!list.includes('Bash'));
+});
+
+test('catalog names are unique', () => {
+  const names = ALL_TOOLS.map((t) => t.name.toLowerCase());
+  assert.equal(new Set(names).size, names.length);
+});

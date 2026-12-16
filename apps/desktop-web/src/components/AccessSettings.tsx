@@ -5,7 +5,6 @@ import { Input } from '@vbot/ui/components/input';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { DeviceView, DeviceGrant } from '../transport/c2.ts';
 import { getRustDesktopController } from '../rustDesktopBridge';
-import type { BotGrantViewItem } from '../botClient.ts';
 
 type Props = { controller: CloudBotBridgeController };
 const grants: Record<DeviceGrant, string> = {
@@ -122,73 +121,5 @@ export function DeviceSettings({ controller }: Props) {
       {devices?.length === 0 && <p className="py-6 text-center text-sm">尚未登记电脑。请先在桌面端选择本机工作目录。</p>}
       {devices?.map(d => <DesktopCard key={d.runner_id + ':' + d.name} device={d} update={refresh} busy={busy} />)}
     </div>
-  );
-}
-
-type Permission = { action_kind: string; scope: string };
-type Scope = Permission & { label: string };
-type Permissions = { authorizations: Permission[]; available_scopes: Scope[] };
-const same = (a: Permission, b: Permission) => a.action_kind === b.action_kind && a.scope === b.scope;
-
-export function EmployeeAuthorizations({ controller, botId, grants }: Props & {
-  botId: string;
-  grants: BotGrantViewItem[];
-}) {
-  const [data, setData] = useState<Permissions>();
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setData(undefined);
-    setError('');
-    controller.callCloudRpc<Permissions>('bot.authorizations.list', { bot_id: botId })
-      .then(result => { if (active) setData(result); })
-      .catch(err => { if (active) setError(String(err)); });
-    return () => { active = false; };
-  }, [controller, botId, grants]);
-  const toggle = async (item: Permission | undefined, enabled: boolean) => {
-    if (!data) return;
-    const authorizations = !item
-      ? data.authorizations.filter(a => data.available_scopes.some(s => same(a, s)))
-      : enabled
-      ? [...data.authorizations, { action_kind: item.action_kind, scope: item.scope }]
-      : data.authorizations.filter(a => !same(a, item));
-    setSaving(true);
-    setError('');
-    try {
-      const result = await controller.callCloudRpc<Pick<Permissions, 'authorizations'>>(
-        'bot.authorizations.save', { bot_id: botId, authorizations },
-      );
-      setData({ ...data, authorizations: result.authorizations });
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const unavailable = data?.authorizations.filter(a => !data.available_scopes.some(s => same(a, s))) ?? [];
-  return (
-    <section className="space-y-2 rounded-lg border border-border p-3">
-      <h3 className="text-sm font-medium">入职授权</h3>
-      <p className="text-xs text-muted-foreground">勾选后，这位同事可以直接执行对应操作。涉及不可信内容或岗位规定需审批的操作，仍会向你确认。</p>
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      {data && data.available_scopes.length === 0 && <p className="text-xs">当前没有可免审的应用操作。</p>}
-      {data?.available_scopes.map(item => (
-        <label className="flex items-center gap-2 text-xs" key={item.scope}>
-          <input type="checkbox" disabled={saving || unavailable.length > 0}
-            checked={data.authorizations.some(a => same(a, item))}
-            onChange={e => void toggle(item, e.target.checked)} />
-          <span className="break-all">{item.label}</span>
-        </label>
-      ))}
-      {unavailable.length > 0 && (
-        <div className="space-y-1 text-xs">
-          <p>部分操作暂不可用。可重新连接应用，或撤销这些授权。</p>
-          {unavailable.map(item => <p className="break-all" key={item.scope}>{item.scope}</p>)}
-          <Button variant="outline" size="sm" disabled={saving}
-            onClick={() => void toggle(undefined, false)}>撤销不可用授权</Button>
-        </div>
-      )}
-    </section>
   );
 }

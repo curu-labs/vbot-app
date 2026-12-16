@@ -32,7 +32,9 @@ export function saveFile(content: Pick<DeliverableContentInfo, 'name' | 'content
   }
 }
 
-const action = 'inline-flex size-7 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring disabled:opacity-60';
+const action = 'inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring disabled:opacity-60';
+/** 列表行里其他图标按钮（如“在文件夹中显示”）沿用同一外观。 */
+export const deliverableAction = action;
 
 interface FileProps {
   controller: CloudBotBridgeController;
@@ -203,12 +205,18 @@ function DeliverableFileInner({ controller, id, name, children, downloadOnly = f
       )}
       {open && (
         <Dialog open disablePointerDismissal={false} onOpenChange={(value) => { if (!value) close(); }}>
-          <DialogContent className="flex max-h-[min(90dvh,820px)] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop sm:max-w-[684px] [&_[data-slot=dialog-close]]:top-3.5 [&_[data-slot=dialog-close]]:right-3">
-            <DialogTitle className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border pr-12 pl-5 text-[15px] leading-normal font-semibold">
-              <Icon size={18} className="shrink-0 text-muted-foreground" strokeWidth={1.6} />
-              <span title={title} className="truncate">{title}</span>
-            </DialogTitle>
-            <div className="min-h-0 overflow-auto overscroll-contain">
+          <DialogContent className="flex max-h-[min(90dvh,820px)] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop sm:max-w-[684px] [&_[data-slot=dialog-close]]:top-[18px] [&_[data-slot=dialog-close]]:right-3">
+            {/* 标题栏：类型图标 + 文件名，下面一行写大小；大小不再挤在底栏里 */}
+            <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border pr-12 pl-5">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-link"><Icon size={18} strokeWidth={1.6} /></span>
+              <div className="min-w-0">
+                <DialogTitle title={title} className="m-0 truncate text-lg leading-5 font-semibold">{title}</DialogTitle>
+                <DialogDescription className="m-0 text-sm text-muted-foreground tabular-nums">
+                  {content ? formatFileSize(content.size) : zh ? '下载上限 10 MB' : '10 MB download limit'}
+                </DialogDescription>
+              </div>
+            </header>
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
               {busy === 'preview' && (
                 <p role="status" className="flex items-center justify-center gap-2 p-12 text-base text-muted-foreground">
                   <LoaderCircle size={16} className="motion-safe:animate-spin" />
@@ -217,22 +225,31 @@ function DeliverableFileInner({ controller, id, name, children, downloadOnly = f
               )}
               {preview && <PreviewBody preview={preview} title={title} source={source} zh={zh} />}
             </div>
-            {error && <p role="alert" className="max-h-24 overflow-auto px-5 py-4 wrap-anywhere text-destructive">{error}</p>}
-            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
-              <DialogDescription className="mr-auto tabular-nums">
-                {content ? formatFileSize(content.size) : zh ? '下载上限 10 MB' : '10 MB download limit'}
-              </DialogDescription>
+            {error && (
+              <div role="alert" className="flex shrink-0 items-start gap-3 border-t border-destructive/20 bg-destructive/5 px-5 py-3">
+                <p className="m-0 max-h-24 min-w-0 flex-1 overflow-auto text-base wrap-anywhere text-destructive">{error}</p>
+                {!preview && (
+                  <Button type="button" size="sm" variant="outline" className="shrink-0" disabled={!!busy} onClick={() => void load(false)}>
+                    {zh ? '重试预览' : 'Retry preview'}
+                  </Button>
+                )}
+              </div>
+            )}
+            <footer className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
               {(preview?.kind === 'markdown' || preview?.kind === 'sheet') && preview.text && (
-                <Button type="button" variant="ghost" onClick={() => setSource(!source)}>
-                  {source ? zh ? '预览' : 'Preview' : zh ? '查看原文' : 'View source'}
-                </Button>
+                <div role="group" aria-label={zh ? '查看方式' : 'View as'} className="inline-flex rounded-lg bg-muted p-0.5">
+                  {([false, true] as const).map((asSource) => (
+                    <button key={String(asSource)} type="button" aria-pressed={source === asSource} onClick={() => setSource(asSource)}
+                      className={cn(
+                        'cursor-pointer rounded-md border-0 px-3 py-1 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        source === asSource ? 'bg-background text-foreground shadow-2xs' : 'bg-transparent text-muted-foreground hover:text-foreground',
+                      )}>
+                      {asSource ? (zh ? '原文' : 'Source') : (zh ? '预览' : 'Preview')}
+                    </button>
+                  ))}
+                </div>
               )}
-              {!preview && error && (
-                <Button type="button" variant="outline" disabled={!!busy} onClick={() => void load(false)}>
-                  {zh ? '重试预览' : 'Retry preview'}
-                </Button>
-              )}
-              <Button type="button" disabled={!!busy} onClick={() => void load(true)}>
+              <Button type="button" className="ml-auto" disabled={!!busy} onClick={() => void load(true)}>
                 {busy === 'download' ? <LoaderCircle className="motion-safe:animate-spin" /> : <Download />}
                 {zh ? '下载' : 'Download'}
               </Button>
