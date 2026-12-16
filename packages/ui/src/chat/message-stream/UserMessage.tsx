@@ -16,7 +16,12 @@ import { Button } from '../../components/button';
 import AttachmentList from '../AttachmentList';
 import { Message, MessageContent } from '../../components/message';
 import { Bubble, BubbleContent } from '../../components/bubble';
-import { CopyIcon, Pencil, RotateCcw } from 'lucide-react';
+import { Check, CopyIcon, Pencil, RotateCcw } from 'lucide-react';
+import { cn } from 'cn';
+
+/** 元信息行里的操作按钮：与 Bot 消息头部的复制按钮同一视觉语言（无边框、悬停淡底）。 */
+const metaActionClass =
+  'inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border-none bg-transparent px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40';
 
 interface UserMessageProps {
   msg: ChatMessage;
@@ -151,17 +156,67 @@ function UserMessageImpl({ msg, sessionId, renderOwnAttachments = true }: UserMe
             <BubbleContent className="rounded-2xl border-border px-3.5 text-base wrap-anywhere">
               {msg.content}
             </BubbleContent>
-            {timestamp && (
-              <time
-                data-slot="user-message-time"
-                className="pointer-events-none absolute right-2.5 -bottom-1.5 z-2 rounded-lg border border-border bg-popover/95 px-1.5 font-sans text-2xs leading-[14px] font-medium whitespace-nowrap text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/user-msg:pointer-events-auto group-hover/user-msg:opacity-100 group-focus-within/user-msg:pointer-events-auto group-focus-within/user-msg:opacity-100"
-                dateTime={msg.timestamp}
-                title={new Date(msg.timestamp!).toLocaleString(language)}
-              >
-                {timestamp}
-              </time>
-            )}
           </Bubble>}
+          {(timestamp || msg.content) && (
+            // 元信息行：占位在气泡正下方（不再绝对定位悬挂在气泡边缘），预留固定高度，
+            // 悬停/键盘聚焦时淡入，不引起布局抖动，也不会被滚动容器裁剪或与相邻消息重叠。
+            <div
+              data-slot="user-message-meta"
+              className="mt-0.5 flex h-6 items-center justify-end gap-1 pr-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/user-msg:opacity-100 group-focus-within/user-msg:opacity-100 pointer-coarse:opacity-100"
+            >
+              {timestamp && (
+                <time
+                  data-slot="user-message-time"
+                  className="mr-0.5 font-mono text-xs whitespace-nowrap tabular-nums"
+                  dateTime={msg.timestamp}
+                  title={new Date(msg.timestamp!).toLocaleString(language)}
+                >
+                  {timestamp}
+                </time>
+              )}
+              <div data-slot="user-message-actions" className="flex items-center gap-0.5 [&_svg]:size-3.5 [&_svg]:stroke-[1.6]">
+                {!residentSession && <>
+                  <button
+                    ref={editButtonRef}
+                    data-slot="message-action"
+                    className={metaActionClass}
+                    aria-label={t('V2.Edit.Edit')}
+                    title={disabledReason ?? t('V2.Edit.Edit')}
+                    disabled={!canEdit}
+                    onClick={beginInlineEdit}
+                  >
+                    <Pencil aria-hidden="true" />
+                    {t('V2.Edit.Edit')}
+                  </button>
+                  <button
+                    type="button"
+                    data-slot="checkpoint-restore-btn"
+                    data-testid="restore-checkpoint-btn"
+                    className={metaActionClass}
+                    aria-label={t('V2.Edit.RestoreCheckpoint')}
+                    title={disabledReason ?? t('V2.Edit.RestoreCheckpoint')}
+                    disabled={!canEdit}
+                    onClick={openCheckpointRestore}
+                  >
+                    <RotateCcw />
+                    {t('V2.Edit.RestoreCheckpoint')}
+                  </button>
+                </>}
+                {msg.content && (
+                  <button
+                    type="button"
+                    data-slot="message-action"
+                    className={cn(metaActionClass, 'w-6 justify-center px-0')}
+                    aria-label={copied ? t('Agent.MessageCopied') : t('Agent.CopyMessage')}
+                    title={copied ? t('Agent.MessageCopied') : t('Agent.CopyMessage')}
+                    onClick={() => copyToClipboard(msg.content)}
+                  >
+                    {copied ? <Check aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {renderOwnAttachments && <AttachmentList
             className="mt-1.5 ml-auto w-fit max-w-[88%]"
             items={msg.attachments?.map((attachment, idx) => ({
@@ -179,48 +234,6 @@ function UserMessageImpl({ msg, sessionId, renderOwnAttachments = true }: UserMe
                 : msg.filesRewound ? t('V2.Edit.EditedFilesRewound') : t('V2.Edit.EditedTag')}
             </span>
           )}
-          <div
-            data-slot="user-message-actions"
-            className="absolute -top-2.5 right-2 z-2 hidden items-center gap-0.5 rounded-xl border border-border bg-popover/95 p-0.5 shadow-sm backdrop-blur-xs group-hover/user-msg:flex group-focus-within/user-msg:flex [&_svg]:size-[11px]"
-          >
-            {!residentSession && <>
-              <button
-                ref={editButtonRef}
-                data-slot="message-action"
-                className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
-                aria-label={t('V2.Edit.Edit')}
-                title={disabledReason ?? t('V2.Edit.Edit')}
-                disabled={!canEdit}
-                onClick={beginInlineEdit}
-              >
-                <Pencil size={11} aria-hidden="true" />
-                {t('V2.Edit.Edit')}
-              </button>
-              <button
-                type="button"
-                data-slot="checkpoint-restore-btn"
-                data-testid="restore-checkpoint-btn"
-                className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
-                aria-label={t('V2.Edit.RestoreCheckpoint')}
-                title={disabledReason ?? t('V2.Edit.RestoreCheckpoint')}
-                disabled={!canEdit}
-                onClick={openCheckpointRestore}
-              >
-                <RotateCcw size={11} />
-                {t('V2.Edit.RestoreCheckpoint')}
-              </button>
-            </>}
-            <button
-              data-slot="message-action"
-              className="flex cursor-pointer items-center gap-1 rounded-xl border-none bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
-              aria-label={t('Agent.CopyMessage')}
-              title={t('Agent.CopyMessage')}
-              onClick={() => copyToClipboard(msg.content)}
-            >
-              <CopyIcon size={11} />
-              {copied ? t('Agent.MessageCopied') : t('Agent.CopyMessage')}
-            </button>
-          </div>
           {showRetry && (
             <div
               data-slot="user-edit-retry"
