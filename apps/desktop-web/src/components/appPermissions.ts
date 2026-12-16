@@ -21,7 +21,7 @@ export function connectionIssue(connection: AppConnectionItem, zh: boolean): str
       : 'Credentials expired. Reconnect and grant teammates access again after changing credentials.';
   }
   if (connection.kind === 'mcp_http' && connection.status === 'error') {
-    return zh ? '工具服务暂不可用，可刷新工具清单重试。' : 'Tool service unavailable. Refresh the tool list to retry.';
+    return zh ? '工具服务暂不可用，可刷新工具权限重试。' : 'Tool service unavailable. Refresh the tool permissions to retry.';
   }
   return zh ? '连接状态待核对。' : 'Check connection status.';
 }

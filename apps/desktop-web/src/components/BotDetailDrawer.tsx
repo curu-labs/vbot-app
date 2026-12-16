@@ -3,6 +3,8 @@ import {
   ChevronRight,
   Crown,
   FolderOpen,
+  FolderSearch,
+  LoaderCircle,
   Monitor,
   CalendarClock,
   Share2,
@@ -15,22 +17,24 @@ import {
 import { Button } from '@vbot/ui/components/button';
 import { Alert, AlertDescription } from '@vbot/ui/components/alert';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@vbot/ui/components/dialog';
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/components/field';
+import { FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@vbot/ui/components/popover';
-import { DeliverableActions, DeliverableIcon } from './DeliverableFile';
+import { DeliverableActions, DeliverableIcon, deliverableAction } from './DeliverableFile';
+import { deliverableHost } from './deliverablePreview';
 import { AppMark } from './AppMark';
 import { ConfirmAction } from './ConfirmAction';
-import { connectionIssue, effectiveToolMode, grantConfirmation, grantPayload, withToolMode, type ToolMode } from './appPermissions.ts';
+import { connectionIssue, effectiveToolMode, grantConfirmation, grantPayload, withToolMode } from './appPermissions.ts';
 import type { RoutineSeed } from './routines.ts';
 import { BotAvatar, BotAvatarPicker } from './BotAvatar.tsx';
 import { botRoleLabel, seaAvatar } from './botIdentity.ts';
-import { EmployeeAuthorizations } from './AccessSettings.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@vbot/ui/components/collapsible';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
 import { SwitchControl } from '@vbot/ui/components/SwitchControl';
+import { MarkdownContent } from '@vbot/ui/components/MarkdownContent';
 import { useStore } from '@vbot/ui/store/useStore';
 import { cn } from '@vbot/ui/lib/utils';
+import { formatTokens } from '@vbot/ui/utils/tokenFormat';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
@@ -43,9 +47,10 @@ import type {
   MachineStatusInfo,
   RemoteMcpToolItem,
   UpdateBotParams,
-  UserFact,
 } from '../botClient.ts';
-import { BotDetailSkillsSection } from './BotDetailSkillsSection.tsx';
+import { BotToolScopeSection } from './BotToolScopeSection.tsx';
+import { ToolPermDialog } from './ToolPermRow.tsx';
+import { ago } from './relativeTime.ts';
 import { CoderWorkspacesSection } from './CoderWorkspacesSection.tsx';
 import { FeishuConciergeSection, isFeishuConcierge } from './FeishuConciergeSection.tsx';
 import { BotMemoryScopeSection } from './BotMemoryScopeSection.tsx';
@@ -62,9 +67,12 @@ interface BotDetailDrawerProps {
   machineInfo: MachineStatusInfo | null;
   onWakeMachine?: () => Promise<void>;
   onOpenTakeover?: () => void;
-  onOpenFiles?: () => void;
+  /** 不传 path = 只切到文件面板；传 path = 在云电脑的文件夹里定位并选中该文件。 */
+  onOpenFiles?: (path?: string) => void;
   /** 打开全局「连接应用」弹窗（添加、重新连接、删除应用）。 */
   onOpenApps?: () => void;
+  /** 共享技能不在抽屉里编辑，打开团队弹窗。 */
+  onOpenTeam?: (tab: 'skills') => void;
   onGrantsChanged?: () => void;
   onOpenRoutines?: (seed?: RoutineSeed) => void;
   /** 连接应用弹窗里的变动计数，变化时重新拉取授权列表。 */
@@ -86,30 +94,24 @@ function DetailSection({ id, label, active, onSelect, children }: {
     <Collapsible
       open={active === id}
       onOpenChange={(expanded) => onSelect(expanded ? id : null)}
-      className="border-b border-border/60 last:border-0"
+      className={SECTION_CARD}
     >
-      <CollapsibleTrigger className="group flex w-full items-center gap-1.5 px-3 py-2.5 text-left text-sm font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground aria-expanded:text-foreground">
-        <ChevronRight className="size-3.5 transition-transform group-aria-expanded:rotate-90" />
+      <CollapsibleTrigger className={cn('group text-left', SECTION_HEAD)}>
         {label}
+        <ChevronRight className="size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none group-aria-expanded:rotate-90" />
       </CollapsibleTrigger>
-      <CollapsibleContent className="px-4 pb-4 pt-1">{children}</CollapsibleContent>
+      <CollapsibleContent className="border-t border-border/60 px-4 pb-4 pt-3">{children}</CollapsibleContent>
     </Collapsible>
   );
 }
 
+// 折叠区做成圆角卡片（对齐 DS-bot 详情面板）；手风琴与原生 <details> 共用，保证同一页里长得一样
+const SECTION_CARD = 'overflow-hidden rounded-xl border border-border/60 bg-card';
+const SECTION_HEAD = 'flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-[13px] font-medium text-foreground outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
+
 // 项目组件库没有 select / textarea，这里复用 Input 的外观
 const CONTROL =
   'w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30';
-
-/**
- * 三种权限各有固定颜色，对齐 bot-lite：绿 = 放行、琥珀 = 要问你、红 = 禁止。
- * bar 是行左侧的状态条，on 是选中态的按钮底色，text 用于状态文字。
- */
-const TOOL_MODES: Array<{ mode: ToolMode; label: string; bar: string; on: string; text: string }> = [
-  { mode: 'allow', label: '总是允许', bar: 'bg-success', on: 'bg-success text-success-foreground', text: 'text-success' },
-  { mode: 'ask', label: '每次询问', bar: 'bg-warning', on: 'bg-warning text-warning-foreground', text: 'text-warning' },
-  { mode: 'deny', label: '禁止', bar: 'bg-destructive', on: 'bg-destructive text-destructive-foreground', text: 'text-destructive' },
-];
 
 export function BotDetailDrawer({
   open,
@@ -122,6 +124,7 @@ export function BotDetailDrawer({
   onOpenTakeover,
   onOpenFiles,
   onOpenApps,
+  onOpenTeam,
   onGrantsChanged,
   onOpenRoutines,
   appsRev = 0,
@@ -141,6 +144,8 @@ export function BotDetailDrawer({
   }, [tab]);
   const [wakeBusy, setWakeBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [roleEditing, setRoleEditing] = useState(false);
   const [heroName, setHeroName] = useState('');
   const [avatarOpen, setAvatarOpen] = useState(false);
   useEffect(() => {
@@ -153,17 +158,9 @@ export function BotDetailDrawer({
 
   // Settings form state：名称、头像、首席在头部和设定页就地保存；只有岗位职责走弹窗
   const [instructions, setInstructions] = useState('');
-  const [toolsText, setToolsText] = useState('');
-  const [requireRulesText, setRequireRulesText] = useState('');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
-
-  // User Facts state (Bot/Team memories managed in BotMemoryScopeSection)
-  const [facts, setFacts] = useState<UserFact[]>([]);
-  const [factKey, setFactKey] = useState('');
-  const [factVal, setFactVal] = useState('');
-  const [memBusy, setMemBusy] = useState(false);
 
   const [schedules, setSchedules] = useState<BotSchedule[]>([]);
   const [reminders, setReminders] = useState<BotReminder[]>([]);
@@ -179,8 +176,6 @@ export function BotDetailDrawer({
   const [permTools, setPermTools] = useState<RemoteMcpToolItem[]>();
   const toolRequest = useRef(0);
   const [toolPermsFor, setToolPermsFor] = useState<string | null>(null);
-  // 工具权限弹窗里已展开描述的工具名；换应用或关闭弹窗时清空
-  const [openToolDescs, setOpenToolDescs] = useState<ReadonlySet<string>>(new Set());
 
   // M5 + M6: Deliverables, Per-Bot Token Budget, Upload, Preview & Share Code state
   const [deliverables, setDeliverables] = useState<BotDeliverable[]>([]);
@@ -195,11 +190,7 @@ export function BotDetailDrawer({
   }, [initialTab, open]);
 
   // The roster is polled. An unrelated activity update must not wipe an in-progress edit or error.
-  const tools = (bot?.tools_allowlist ?? []).join(', ');
-  const requireRules = (bot?.require_rules ?? []).join('\n');
   const botId = bot?.bot_id;
-  useEffect(() => { setToolsText(tools); }, [tools, botId]);
-  useEffect(() => { setRequireRulesText(requireRules); }, [requireRules, botId]);
   useEffect(() => {
     setStatusMsg(null);
     setErrMsg(null);
@@ -216,18 +207,25 @@ export function BotDetailDrawer({
     setUsageSummary(null);
     setDeliverables([]);
     setSettingsOpen(false);
+    setUsageOpen(false);
     setConfirmRemoval(null);
   }, [botId, open]);
 
-  const loadMemoriesAndFacts = useCallback(async () => {
-    if (!botId) return;
-    try {
-      const factRes = await controller.callCloudRpc<{ facts: UserFact[] }>('user.facts.list', {});
-      setFacts(Array.isArray(factRes?.facts) ? factRes.facts : []);
-    } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
-    }
-  }, [botId, controller]);
+  // 头部的用量行要一打开就有数据；换同事或重新打开时重新拉取
+  useEffect(() => {
+    if (!open || !botId) return;
+    let stale = false;
+    controller
+      .callCloudRpc<BotUsageSummary>('bot.usage.get', { bot_id: botId })
+      .then((r) => {
+        if (stale) return;
+        setUsageSummary(r);
+        setDailyLimitInput(String(r.daily_token_limit ?? 0));
+      })
+      .catch(() => {}); // 头部统计拿不到就不显示，不打扰用户
+    return () => { stale = true; };
+  }, [botId, open, controller]);
+
 
   const loadSchedules = useCallback(async () => {
     if (!botId) return;
@@ -289,9 +287,8 @@ export function BotDetailDrawer({
     if (!open || !botId || collapsed) return;
     if (tab === 'deliverables') void loadDeliverables();
     if (tab === 'integrations') void loadGrants();
-    if (tab === 'memory') void loadMemoriesAndFacts();
     if (tab === 'routines') void loadSchedules();
-  }, [open, botId, tab, collapsed, appsRev, loadDeliverables, loadGrants, loadMemoriesAndFacts, loadSchedules]);
+  }, [open, botId, tab, collapsed, appsRev, loadDeliverables, loadGrants, loadSchedules]);
 
   if (!open || !bot) return null;
 
@@ -317,19 +314,6 @@ export function BotDetailDrawer({
     }
   };
 
-  const blurOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
-  };
-
-  const commitTools = () => {
-    const list = toolsText.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
-    if (list.join(',') !== (bot.tools_allowlist ?? []).join(',')) void patchBot({ tools_allowlist: list }, '工具白名单已更新');
-  };
-  const commitRules = () => {
-    const list = requireRulesText.split('\n').map((s) => s.trim()).filter(Boolean);
-    if (list.join('\n') !== (bot.require_rules ?? []).join('\n')) void patchBot({ require_rules: list }, '必审规则已更新');
-  };
-
   // 弹窗只改岗位职责
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -347,12 +331,21 @@ export function BotDetailDrawer({
     }
   };
 
-  // 每次打开弹窗都从当前同事重新取值，取消后的改动不会残留
+  // 每次打开弹窗都从当前同事重新取值，取消后的改动不会残留；已有内容先看预览，还没写过就直接进入编辑
   const openSettings = () => {
     setInstructions(bot.instructions || '');
+    setRoleEditing(!(bot.instructions || '').trim());
     setErrMsg(null);
     setStatusMsg(null);
     setSettingsOpen(true);
+  };
+
+  // 取消编辑：有原内容就丢弃改动回到预览，没有原内容则直接关闭
+  const cancelRoleEdit = () => {
+    if (!(bot.instructions || '').trim()) return setSettingsOpen(false);
+    setInstructions(bot.instructions || '');
+    setErrMsg(null);
+    setRoleEditing(false);
   };
 
   // 分享 = 发一句自然的话（同 bot-lite），由同事按技能描述自己选 export-bot-template（去敏后 bot_export），预览与发布卡片出现在对话里。
@@ -373,6 +366,29 @@ export function BotDetailDrawer({
     }
   };
 
+  const saveDailyLimit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBudgetBusy(true);
+    setErrMsg(null);
+    try {
+      const limitVal = Math.max(0, Number.parseInt(dailyLimitInput, 10) || 0);
+      const updated = await controller.callCloudRpc<BotUsageSummary>('bot.usage.set_limit', {
+        bot_id: bot.bot_id,
+        daily_token_limit: limitVal,
+      });
+      setUsageSummary(updated);
+      setStatusMsg(
+        limitVal > 0
+          ? (zh ? `已设置每日用量上限：${limitVal.toLocaleString()} tokens` : `Daily limit set to ${limitVal.toLocaleString()} tokens`)
+          : (zh ? '已解除单日 Token 预算上限' : 'Daily token limit removed'),
+      );
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBudgetBusy(false);
+    }
+  };
+
   const showBudget = async () => {
     try {
       const result = await controller.callCloudRpc<BotUsageSummary>('bot.usage.get', { bot_id: bot.bot_id });
@@ -383,7 +399,9 @@ export function BotDetailDrawer({
     }
   };
 
-  const brief = (bot.instructions || '').trim().replace(/\s+/g, ' ');
+  // 保留换行与缩进，Markdown 才能正确渲染；过长时在面板里截断，完整内容在编辑弹窗中
+  const role = (bot.instructions || '').trim();
+  const roleLong = role.length > 400 || role.split('\n').length > 12;
 
   // 选中即保存：头像是单字段小改动，不必进设定弹窗
   const pickAvatar = async (em: string) => {
@@ -415,7 +433,6 @@ export function BotDetailDrawer({
   const sandboxId = machineInfo?.machine?.sandbox_id;
   // 编号优先用实际的 sandbox_id，没创建时退回 machine_id
   const vmId = sandboxId || machineInfo?.machine_id || '';
-  const runnerLabel = `持久云电脑${vmId ? ` · ${vmId}` : ''}`;
 
   // 状态：绿=在线，黄=休眠/启动中/等待连接，红=已终止，灰=未创建/未启用。
   const connected = cloud.connectionStatus === 'connected';
@@ -424,22 +441,22 @@ export function BotDetailDrawer({
   );
   const machineStatus = machineInfo?.machine?.status;
   let runState: 'on' | 'wait' | 'off' | 'none' = 'none';
-  let machineHint = '';
+  let machineState = zh ? '状态未知' : 'Status unknown';
   if (!machineInfo) {
-    machineHint = '持久云电脑：状态未知';
+    // 保持默认：状态未知
   } else if (!machineStatus) {
-    machineHint = machineInfo?.pool_enabled ? '持久云电脑：按需创建' : '持久云电脑：未启用';
+    machineState = machineInfo?.pool_enabled ? (zh ? '按需创建' : 'Created on demand') : (zh ? '未启用' : 'Not enabled');
   } else if (machineStatus === 'ready') {
     runState = cloudRunnerOnline ? 'on' : 'wait';
-    machineHint = cloudRunnerOnline ? '持久云电脑：运行中' : '持久云电脑：已启动，等待连接';
+    machineState = cloudRunnerOnline ? (zh ? '运行中' : 'Running') : (zh ? '已启动，等待连接' : 'Started, waiting to connect');
   } else if (machineStatus === 'stopped') {
-    runState = 'wait'; machineHint = '持久云电脑：已休眠';
+    runState = 'wait'; machineState = zh ? '已休眠' : 'Asleep';
   } else if (machineStatus === 'provisioning') {
-    runState = 'wait'; machineHint = '持久云电脑：启动中';
+    runState = 'wait'; machineState = zh ? '启动中' : 'Starting';
   } else {
-    runState = 'off'; machineHint = '持久云电脑：已终止';
+    runState = 'off'; machineState = zh ? '已终止' : 'Terminated';
   }
-  const machineDot = { on: 'bg-success', wait: 'bg-warning', off: 'bg-destructive', none: 'bg-muted-foreground/50' }[runState];
+  const machineDot ={ on: 'bg-success', wait: 'bg-warning', off: 'bg-destructive', none: 'bg-muted-foreground/50' }[runState];
 
   const handleDeleteBot = async (force: boolean) => {
     setDismissal(null);
@@ -451,36 +468,6 @@ export function BotDetailDrawer({
       const msg = err instanceof Error ? err.message : String(err);
       if (!force && (msg.includes('force=true') || msg.includes('currently working'))) setDismissal('force');
       else setErrMsg(msg);
-    }
-  };
-
-  const handleSaveFact = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!factKey.trim() || !factVal.trim()) return;
-    setMemBusy(true);
-    setErrMsg(null);
-    try {
-      await controller.callCloudRpc('user.facts.set', {
-        key: factKey.trim(),
-        value: factVal.trim(),
-      });
-      setFactKey('');
-      setFactVal('');
-      await loadMemoriesAndFacts();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setMemBusy(false);
-    }
-  };
-
-  const handleDeleteFact = async (key: string) => {
-    setErrMsg(null);
-    try {
-      await controller.callCloudRpc('user.facts.set', { key, value: '' });
-      await loadMemoriesAndFacts();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -518,7 +505,6 @@ export function BotDetailDrawer({
   const openToolPerms = async (connId: string) => {
     const request = ++toolRequest.current;
     setToolPermsFor(connId);
-    setOpenToolDescs(new Set());
     setPermTools(undefined);
     setGrantBusy(true);
     setErrMsg(null);
@@ -543,13 +529,6 @@ export function BotDetailDrawer({
     }
   };
 
-  const toggleToolDesc = (name: string) =>
-    setOpenToolDescs((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(name)) next.add(name);
-      return next;
-    });
-
   return (
     <>
     <aside
@@ -557,58 +536,135 @@ export function BotDetailDrawer({
       data-testid="bot-detail-drawer"
       className="flex h-full w-full min-w-0 shrink-0 flex-col border-l border-border bg-card text-card-foreground"
     >
-      {/* 标题栏 */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-        <h2 className="m-0 text-lg font-semibold">{zh ? '同事详情' : 'Teammate details'}</h2>
-        <div className="flex items-center gap-0.5">
-          <Button type="button" variant="ghost" size="icon-sm" onClick={() => void handleShare()} aria-label={zh ? '分享这位同事' : 'Share this teammate'} title={zh ? '分享（让同事整理成可分享的岗位模板）' : 'Share (the teammate prepares a shareable role template)'}>
-            <Share2 />
-          </Button>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={zh ? '关闭同事详情' : 'Close teammate details'} title={zh ? '关闭' : 'Close'}>
-            <X />
-          </Button>
-        </div>
+      {/* 顶栏只放操作，标题留给读屏；身份信息居中，是整个面板唯一的视觉重点（对齐 DS-bot 详情面板） */}
+      <header className="flex h-12 shrink-0 items-center justify-end gap-0.5 px-3">
+        <h2 className="sr-only">{zh ? '同事详情' : 'Teammate details'}</h2>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={() => void handleShare()} aria-label={zh ? '分享这位同事' : 'Share this teammate'} title={zh ? '分享（让同事整理成可分享的岗位模板）' : 'Share (the teammate prepares a shareable role template)'}>
+          <Share2 />
+        </Button>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={zh ? '关闭同事详情' : 'Close teammate details'} title={zh ? '关闭' : 'Close'}>
+          <X />
+        </Button>
       </header>
 
-      <div className="flex items-center gap-2 px-4 pt-2 pb-3">
+      <div className="flex flex-col items-center px-4 pb-4">
         <Popover open={avatarOpen} onOpenChange={setAvatarOpen}>
           <PopoverTrigger
             render={<button type="button" />}
             aria-label={zh ? '更换头像' : 'Change avatar'}
             title={zh ? '更换头像' : 'Change avatar'}
-            className="flex size-12 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex size-[72px] shrink-0 items-center justify-center rounded-full outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:scale-100"
           >
-            <BotAvatar bot={bot} size={44} />
+            <BotAvatar bot={bot} size={64} />
           </PopoverTrigger>
           <PopoverContent className="w-64 p-2">
             <BotAvatarPicker compact value={seaAvatar(bot)} onChange={(animal) => void pickAvatar(animal)} />
           </PopoverContent>
         </Popover>
-        <div className="min-w-0 flex-1">
-          <Input
-            aria-label={zh ? '同事名称' : 'Teammate name'}
-            title={zh ? '点击编辑同事名称' : 'Edit teammate name'}
-            value={heroName}
-            onChange={(e) => setHeroName(e.target.value)}
-            onBlur={commitHeroName}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
-              if (e.key === 'Escape') {
-                setHeroName(bot.name);
-                e.currentTarget.blur();
-              }
-            }}
-            className="h-8 min-w-0 border-transparent bg-transparent px-1 text-base font-semibold hover:bg-muted focus-visible:bg-background md:text-base dark:bg-transparent"
-          />
-          <div className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
-            {bot.is_primary && <Crown className="size-3 shrink-0 text-warning-subtle-foreground" aria-label={zh ? '首席同事' : 'Lead teammate'} />}
-            <span className="max-w-1/2 shrink-0 truncate">{botRoleLabel(bot, zh)}</span>
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-2xs" title={`${runnerLabel} · ${machineHint}`}>
-              <i className={cn('size-1.5 shrink-0 rounded-full', machineDot)} aria-hidden />
-              <span className="truncate">{machineHint.replace('持久云电脑：', '云电脑 · ')}</span>
-            </span>
+        <Input
+          aria-label={zh ? '同事名称' : 'Teammate name'}
+          title={zh ? '点击编辑同事名称' : 'Edit teammate name'}
+          value={heroName}
+          onChange={(e) => setHeroName(e.target.value)}
+          onBlur={commitHeroName}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+            if (e.key === 'Escape') {
+              setHeroName(bot.name);
+              e.currentTarget.blur();
+            }
+          }}
+          className="mt-2 h-8 w-full min-w-0 border-transparent bg-transparent px-1.5 text-center text-[17px] font-medium hover:bg-muted focus-visible:bg-background md:text-[17px] dark:bg-transparent"
+        />
+        {bot.is_primary && (
+          <div className="mt-1 flex max-w-full items-center justify-center gap-1.5 text-xs text-muted-foreground">
+            <Crown className="size-3 shrink-0 text-warning-subtle-foreground" aria-label={zh ? '首席同事' : 'Lead teammate'} />
+            <span className="truncate">{botRoleLabel(bot, zh)}</span>
           </div>
-        </div>
+        )}
+        {usageSummary && (
+          // 一行小字，对齐 DS-bot 侧边栏的「轮数 · 速度 · 缓存」写法；点开在屏幕中央看明细并设每日上限
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setUsageOpen(true);
+                void showBudget();
+              }}
+              aria-label={zh ? '用量与预算详情' : 'Usage and budget details'}
+              className={cn(
+                'mt-1 max-w-full cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-0.5 text-center text-[13px] leading-5 tabular-nums outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                usageSummary.budget_exceeded ? 'text-destructive' : 'text-muted-foreground',
+              )}
+            >
+              {[
+                zh ? `今日 ${usageSummary.today_turns} 轮` : `${usageSummary.today_turns} turns today`,
+                `${formatTokens(usageSummary.today_total_tokens)} token`,
+                zh ? `近 7 日 ${formatTokens(usageSummary.total_tokens_7d)} token` : `7d ${formatTokens(usageSummary.total_tokens_7d)} token`,
+                usageSummary.budget_exceeded
+                  ? (zh ? '已达上限' : 'Limit reached')
+                  : usageSummary.daily_token_limit > 0
+                    ? (zh ? `额度 ${Math.round((usageSummary.today_total_tokens / usageSummary.daily_token_limit) * 100)}%` : `Limit ${Math.round((usageSummary.today_total_tokens / usageSummary.daily_token_limit) * 100)}%`)
+                    : null,
+              ].filter(Boolean).join(' · ')}
+            </button>
+            <Dialog open={usageOpen} onOpenChange={setUsageOpen}>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader className="pr-8">
+                  <DialogTitle>{zh ? '用量与预算' : 'Usage and budget'}</DialogTitle>
+                  <DialogDescription className="sr-only">
+                    {zh ? `${bot.name} 的 token 用量和每日上限` : `Token usage and daily limit for ${bot.name}`}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13px] text-muted-foreground">{zh ? `今日 · ${usageSummary.today_turns} 轮` : `Today · ${usageSummary.today_turns} turns`}</div>
+                  <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                    {usageSummary.today_total_tokens.toLocaleString()}
+                    <span className="ml-1 text-[13px] font-normal text-muted-foreground">token</span>
+                  </div>
+                  <div className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">
+                    {zh ? '入' : 'in'} {usageSummary.today_input_tokens.toLocaleString()} · {zh ? '出' : 'out'} {usageSummary.today_output_tokens.toLocaleString()}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] text-muted-foreground">{zh ? '近 7 日' : 'Last 7 days'}</div>
+                  <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                    {usageSummary.total_tokens_7d.toLocaleString()}
+                    <span className="ml-1 text-[13px] font-normal text-muted-foreground">token</span>
+                  </div>
+                  <div className="mt-0.5 text-[13px] text-muted-foreground">
+                    {usageSummary.daily_token_limit
+                      ? (zh ? `上限 ${usageSummary.daily_token_limit.toLocaleString()}/日` : `Limit ${usageSummary.daily_token_limit.toLocaleString()}/day`)
+                      : (zh ? '当前不限单日额度' : 'No daily limit')}
+                  </div>
+                </div>
+              </div>
+              <form onSubmit={(e) => void saveDailyLimit(e)} className="space-y-2">
+                <label htmlFor="bd-daily-limit" className="block text-[13px] text-muted-foreground">
+                  {zh ? '每日 Token 上限，填 0 表示不限额。' : 'Daily token limit. Enter 0 for no limit.'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="bd-daily-limit"
+                    type="number"
+                    min={0}
+                    step={10000}
+                    value={dailyLimitInput}
+                    onChange={(e) => setDailyLimitInput(e.target.value)}
+                    className="h-9 flex-1 text-sm tabular-nums"
+                  />
+                  <Button type="submit" variant="secondary" disabled={budgetBusy}>
+                    {zh ? '保存上限' : 'Save limit'}
+                  </Button>
+                </div>
+              </form>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </>
+        )}
       </div>
 
       <Tabs
@@ -616,9 +672,9 @@ export function BotDetailDrawer({
         onValueChange={(value) => selectSection(value as BotDetailTab)}
         className="min-h-0 flex-1 gap-0"
       >
-        <TabsList variant="line" aria-label={zh ? '同事详情' : 'Teammate details'} className="w-full shrink-0 border-b border-border px-2">
+        <TabsList aria-label={zh ? '同事详情' : 'Teammate details'} className="mx-3 h-auto w-auto shrink-0 justify-center gap-0.5 bg-transparent p-0">
           {botDetailPages.map(({ label, english, sections: [id] }) => (
-            <TabsTrigger key={id} value={id} className="px-0.5 text-sm after:bg-primary">
+            <TabsTrigger key={id} value={id} className="h-7 flex-none rounded-full px-2.5 text-[13px] data-active:bg-muted data-active:shadow-none dark:data-active:border-transparent dark:data-active:bg-muted">
               {zh ? label : english}
             </TabsTrigger>
           ))}
@@ -639,98 +695,67 @@ export function BotDetailDrawer({
           </div>
         )}
 
-        <TabsContent ref={panelRef} key={page} value={page} className="min-h-0 overflow-y-auto text-xs">
+        <TabsContent ref={panelRef} key={page} value={page} className="mt-3 flex min-h-0 flex-col gap-3 overflow-y-auto px-3 pb-4 text-[13px] leading-5">
           {page === 'settings' && (
             <>
               <DetailSection id="settings" label={zh ? '岗位设定' : 'Role settings'} {...sectionProps}>
-                <div className="space-y-4">
-                  <section className="space-y-2" aria-label={zh ? '岗位职责' : 'Role responsibilities'}>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="m-0 text-sm font-medium">{zh ? '岗位职责' : 'Role responsibilities'}</h3>
-                      <Button type="button" size="xs" variant="ghost" onClick={openSettings}>
-                        <SlidersHorizontal data-icon="inline-start" />
-                        {zh ? '编辑设定' : 'Edit settings'}
-                      </Button>
+                {/* 行与行之间只用细线分隔，不再套卡片 */}
+                <div className="space-y-3 [&>*+*]:border-t [&>*+*]:border-border/60 [&>*+*]:pt-3">
+                  <section aria-label={zh ? '岗位职责' : 'Role responsibilities'}>
+                    {/* 整块内容就是编辑入口；选中文字或点链接不会误开弹窗 */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      title={zh ? '点击编辑岗位设定' : 'Edit role settings'}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('a') || window.getSelection()?.toString()) return;
+                        openSettings();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          openSettings();
+                        }
+                      }}
+                      className={cn(
+                        '-mx-2 cursor-text rounded-lg px-2 py-1.5 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring',
+                        roleLong && 'max-h-52 overflow-hidden [mask-image:linear-gradient(to_bottom,black_78%,transparent)]',
+                      )}
+                    >
+                      {role ? (
+                        <MarkdownContent content={role} className="text-[13px]" />
+                      ) : (
+                        <p className="m-0 text-muted-foreground">
+                          {zh ? '还没有填写岗位职责。点击这里，告诉它负责什么、怎么做事。' : 'No role described yet. Click to say what this teammate owns and how it works.'}
+                        </p>
+                      )}
                     </div>
-                    <p className={cn('m-0 line-clamp-4 text-xs leading-relaxed', brief ? 'text-foreground' : 'text-muted-foreground')}>
-                      {brief || (zh ? '还没有填写岗位职责。点「编辑设定」告诉它负责什么、怎么做事。' : 'Choose Edit settings to describe this role.')}
-                    </p>
                   </section>
-
-                  <details className="space-y-3 border-y border-border/60 py-2">
-                    <summary className="cursor-pointer text-foreground">{zh ? '工具范围与必审规则' : 'Tools and approval rules'}</summary>
-                    <FieldGroup className="gap-3">
-                      <Field>
-                        <FieldLabel htmlFor="bd-tools">{zh ? '工具白名单' : 'Allowed tools'}</FieldLabel>
-                        <Input
-                          id="bd-tools"
-                          value={toolsText}
-                          onChange={(e) => setToolsText(e.target.value)}
-                          onBlur={commitTools}
-                          onKeyDown={blurOnEnter}
-                          placeholder="Read, Glob, Grep, Bash, WebSearch"
-                          autoComplete="off"
-                          spellCheck={false}
-                          className="font-mono text-xs"
-                        />
-                        <FieldDescription className="text-xs">{zh ? '逗号分隔，留空允许全部标准工具。' : 'Separate with commas. Leave empty to allow all standard tools.'}</FieldDescription>
-                      </Field>
-                      <Field>
-                        <FieldLabel htmlFor="bd-require">{zh ? '高危必审规则' : 'Mandatory approval rules'}</FieldLabel>
-                        <textarea
-                          id="bd-require"
-                          value={requireRulesText}
-                          onChange={(e) => setRequireRulesText(e.target.value)}
-                          onBlur={commitRules}
-                          rows={3}
-                          placeholder="每行一条必审规则"
-                          spellCheck={false}
-                          className={cn(CONTROL, 'py-2 font-mono text-xs')}
-                        />
-                        <FieldDescription className="text-xs">{zh ? '每行一条正则表达式，匹配的操作会进入「待我处理」。点击别处自动保存。' : 'One regular expression per line. Matching actions require approval. Changes save on blur.'}</FieldDescription>
-                      </Field>
-                    </FieldGroup>
-                  </details>
-
-                  <Field orientation="horizontal" className="gap-2">
-                    <input
-                      id="bd-primary"
-                      type="checkbox"
-                      checked={bot.is_primary}
-                      onChange={(e) => void patchBot({ is_primary: e.target.checked }, e.target.checked ? '已设为首席总助' : '已取消首席总助')}
-                    />
-                    <FieldLabel htmlFor="bd-primary" className="font-normal">
-                      {zh ? '设为首席总助，负责协调其他同事' : 'Assign as lead to coordinate other teammates'}
-                    </FieldLabel>
-                  </Field>
-
-                  <div className="flex items-center justify-between gap-2">
-                    {canDelete ? (
-                      <Button type="button" size="sm" variant="destructive-subtle" onClick={() => setDismissal('ask')}>
-                        <Trash2 data-icon="inline-start" />
-                        {zh ? '解散同事' : 'Dismiss teammate'}
-                      </Button>
-                    ) : (
-                      <span className="text-2xs text-muted-foreground">{zh ? '至少保留一位同事' : 'Keep at least one teammate'}</span>
-                    )}
-                  </div>
                 </div>
               </DetailSection>
+              {/* 与岗位设定同级的分区：和「用量与预算」一样用原生 details，不占用 sectionProps 的单开逻辑 */}
+              <details className={cn('group', SECTION_CARD)}>
+                <summary className={cn('list-none [&::-webkit-details-marker]:hidden', SECTION_HEAD)}>
+                  {zh ? '工具范围与必审规则' : 'Tools and approval rules'}
+                  <ChevronRight className="size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none group-open:rotate-90" />
+                </summary>
+                <div className="border-t border-border/60 px-4 pb-4">
+                  <BotToolScopeSection bot={bot} onUpdate={patchBot} />
+                </div>
+              </details>
               <DetailSection id="routines" label={zh ? '巡检与提醒' : 'Routines and reminders'} {...sectionProps}>
-                <div className="space-y-5">
+                <div className="space-y-4">
                   {/* 例行工作与定时任务（bot_schedules） */}
-                  <section className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h3 className="m-0 text-sm font-medium text-foreground">
-                        {zh ? '例行与定时任务' : 'Scheduled routines'} ({schedules.length})
-                      </h3>
-                    </div>
+                  <section className="space-y-1">
+                    <h3 className="m-0 text-xs font-medium text-muted-foreground">
+                      {zh ? '例行与定时任务' : 'Scheduled routines'} <span className="font-normal tabular-nums">{schedules.length}</span>
+                    </h3>
                     {schedules.length === 0 ? (
-                      <p className="text-muted-foreground">
+                      <p className="m-0 py-1 text-muted-foreground">
                         {zh ? '暂未配置定时任务。' : 'No scheduled routines yet.'}
                       </p>
                     ) : (
-                      <div className="space-y-1.5">
+                      <div className="divide-y divide-border/60">
                         {schedules.map((sc) => {
                           const scheduleDesc = sc.cron_expr
                             ? `Cron · ${sc.cron_expr}`
@@ -741,16 +766,17 @@ export function BotDetailDrawer({
                           return (
                             <div
                               key={sc.schedule_id}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2"
+                              className="flex items-center justify-between gap-2 py-2"
                             >
                               <div className="min-w-0">
                                 <div className="truncate font-medium text-foreground">{sc.name}</div>
-                                <div className="truncate text-2xs text-muted-foreground">
+                                <div className="truncate text-xs text-muted-foreground">
                                   {scheduleDesc}
                                   {sc.enabled && sc.next_run_ms > 0 ? ` · ${new Date(sc.next_run_ms).toLocaleString()}` : ''}
                                 </div>
                               </div>
-                              <span className={sc.enabled ? 'shrink-0 text-2xs text-link' : 'shrink-0 text-2xs text-muted-foreground'}>
+                              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                                <i className={cn('size-1.5 rounded-full', sc.enabled ? 'bg-success' : 'bg-muted-foreground/50')} aria-hidden />
                                 {sc.enabled ? (zh ? '已启用' : 'Active') : doneOnce ? (zh ? '已完成' : 'Completed') : (zh ? '已停用' : 'Inactive')}
                               </span>
                             </div>
@@ -761,28 +787,26 @@ export function BotDetailDrawer({
                   </section>
 
                   {/* 员工给自己设的提醒（收件箱里未到期的 reminder） */}
-                  <section className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h3 className="m-0 text-sm font-medium text-foreground">
-                        {zh ? '待触发的提醒' : 'Upcoming reminders'} ({reminders.length})
-                      </h3>
-                    </div>
+                  <section className="space-y-1">
+                    <h3 className="m-0 text-xs font-medium text-muted-foreground">
+                      {zh ? '待触发的提醒' : 'Upcoming reminders'} <span className="font-normal tabular-nums">{reminders.length}</span>
+                    </h3>
                     {reminders.length === 0 ? (
-                      <p className="text-muted-foreground">
+                      <p className="m-0 py-1 text-muted-foreground">
                         {zh ? '当前没有待触发的提醒。' : 'No upcoming reminders.'}
                       </p>
                     ) : (
-                      <div className="space-y-1.5">
+                      <div className="divide-y divide-border/60">
                         {reminders.map((r) => (
                           <div
                             key={r.inbox_id}
-                            className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2"
+                            className="flex items-center justify-between gap-2 py-2"
                           >
                             <div className="min-w-0">
                               <div className="font-medium text-foreground">
                                 {r.promise_to === 'user' ? (zh ? '答应你的提醒' : 'Reminder for you') : (zh ? '自我提醒' : 'Personal reminder')}
                               </div>
-                              <div className="truncate text-2xs text-muted-foreground">
+                              <div className="truncate text-xs text-muted-foreground">
                                 {r.note || (zh ? '无备注' : 'No note')} · {new Date(r.deliver_at_ms).toLocaleString()}
                               </div>
                             </div>
@@ -804,7 +828,7 @@ export function BotDetailDrawer({
                     )}
                   </section>
 
-                  <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                  <div className="flex flex-wrap gap-2 border-t border-border/60 pt-3">
                     <Button type="button" size="sm" variant="outline" onClick={() => onOpenRoutines?.()}>
                       <CalendarClock />
                       {zh ? '管理例行工作' : 'Manage routines'}
@@ -827,95 +851,33 @@ export function BotDetailDrawer({
                   </div>
                 </div>
               </DetailSection>
-              <details className="space-y-2 border-b border-border/60 px-4 py-3" onToggle={(e) => {
-                if (e.currentTarget.open) void showBudget();
-              }}>
-                <summary className="cursor-pointer text-sm font-medium">{zh ? '用量与预算' : 'Usage and budget'}</summary>
-              {/* G3: Per-Bot Token Usage & Daily Circuit Breaker */}
-              <section className="space-y-2.5 border-t border-border pt-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="m-0 text-sm font-medium text-foreground">
-                    用量与每日预算
-                  </h3>
-                  {usageSummary?.budget_exceeded && (
-                    <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-2xs font-medium text-destructive">
-                      已达上限
-                    </span>
-                  )}
+              {/* 同事级操作，不属于岗位设定：与上方分区同款卡片，固定在面板最下方 */}
+              <div className={cn(SECTION_CARD, 'mt-auto divide-y divide-border/60')}>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">{zh ? '首席总助' : 'Lead teammate'}</div>
+                    <div className="text-xs text-muted-foreground">{zh ? '负责协调其他同事' : 'Coordinates the other teammates'}</div>
+                  </div>
+                  <SwitchControl
+                    checked={bot.is_primary}
+                    slot="bot-primary-switch"
+                    label={zh ? '设为首席总助' : 'Assign as lead teammate'}
+                    onToggle={() => void patchBot({ is_primary: !bot.is_primary }, !bot.is_primary ? '已设为首席总助' : '已取消首席总助')}
+                  />
                 </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="min-w-0 py-1">
-                    <div className="text-2xs text-muted-foreground">今日累计消耗 ({usageSummary?.today_turns ?? 0} 轮)</div>
-                    <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-                      {(usageSummary?.today_total_tokens ?? 0).toLocaleString()} tok
-                    </div>
-                    <div className="mt-0.5 font-mono text-2xs text-muted-foreground">
-                      入 {(usageSummary?.today_input_tokens ?? 0).toLocaleString()} · 出{' '}
-                      {(usageSummary?.today_output_tokens ?? 0).toLocaleString()}
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">{zh ? '解散同事' : 'Dismiss teammate'}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {canDelete ? (zh ? '解散后会删除专属会话记录' : 'Dismissing also deletes the conversation') : (zh ? '至少保留一位同事' : 'Keep at least one teammate')}
                     </div>
                   </div>
-                  <div className="min-w-0 py-1">
-                    <div className="text-2xs text-muted-foreground">近 7 日累计消耗</div>
-                    <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-                      {(usageSummary?.total_tokens_7d ?? 0).toLocaleString()} tok
-                    </div>
-                    <div className="mt-0.5 text-2xs text-muted-foreground">
-                      {usageSummary?.daily_token_limit
-                        ? `上限 ${usageSummary.daily_token_limit.toLocaleString()}/日`
-                        : '当前不限单日额度'}
-                    </div>
-                  </div>
+                  <Button type="button" size="sm" variant="destructive-subtle" disabled={!canDelete} onClick={() => setDismissal('ask')}>
+                    <Trash2 data-icon="inline-start" />
+                    {zh ? '解散' : 'Dismiss'}
+                  </Button>
                 </div>
-
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setBudgetBusy(true);
-                    setErrMsg(null);
-                    try {
-                      const limitVal = Math.max(0, Number.parseInt(dailyLimitInput, 10) || 0);
-                      const updated = await controller.callCloudRpc<BotUsageSummary>(
-                        'bot.usage.set_limit',
-                        {
-                          bot_id: bot.bot_id,
-                          daily_token_limit: limitVal,
-                        },
-                      );
-                      setUsageSummary(updated);
-                      setStatusMsg(
-                        limitVal > 0
-                          ? `已设置每日用量上限：${limitVal.toLocaleString()} tokens`
-                          : '已解除单日 Token 预算上限',
-                      );
-                    } catch (err) {
-                      setErrMsg(err instanceof Error ? err.message : String(err));
-                    } finally {
-                      setBudgetBusy(false);
-                    }
-                  }}
-                  className="space-y-2"
-                >
-                  <label className="block text-2xs text-muted-foreground">
-                    每日 Token 上限，填 0 表示不限额。
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      aria-label="每日 Token 上限"
-                      type="number"
-                      min={0}
-                      step={10000}
-                      value={dailyLimitInput}
-                      onChange={(e) => setDailyLimitInput(e.target.value)}
-                      className="flex-1 font-mono"
-                    />
-                    <Button type="submit" size="sm" variant="secondary" disabled={budgetBusy}>
-                      保存上限
-                    </Button>
-                  </div>
-                </form>
-              </section>
-              </details>
+              </div>
             </>
           )}
           {page === 'integrations' && (
@@ -923,16 +885,16 @@ export function BotDetailDrawer({
               <DetailSection id="integrations" label={zh ? '同事授权' : 'App permissions'} {...sectionProps}>
                 <div className="space-y-4">
                   <section className="space-y-2">
+                    {/* 折叠区标题已是「同事授权」，这里只放计数与入口，不再重复标题 */}
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="m-0 text-sm font-medium text-foreground">
-                        {zh ? '已授权的应用' : 'Authorized apps'}
-                        {grantStatus === 'ready' && ` (${grants.filter((g) => g.enabled).length}/${grants.length})`}
-                      </h3>
-                      <Button type="button" variant="link" size="xs" className="text-sm text-link" onClick={() => onOpenApps?.()}>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {grantStatus === 'ready' ? (zh ? `已授权 ${grants.filter((g) => g.enabled).length}/${grants.length}` : `${grants.filter((g) => g.enabled).length}/${grants.length} granted`) : ''}
+                      </span>
+                      <Button type="button" variant="link" size="xs" className="h-auto p-0 text-xs text-link" onClick={() => onOpenApps?.()}>
                         {zh ? '管理应用连接' : 'Manage connections'}
                       </Button>
                     </div>
-                    <p className="rounded-lg bg-primary/10 px-3 py-2.5 text-sm leading-relaxed">
+                    <p className="m-0 text-xs leading-relaxed text-muted-foreground">
                       {zh ? `这里只修改 ${bot.name} 的应用权限，不影响其他同事或你的账号连接。`
                         : `Only ${bot.name}’s permissions change. Other teammates and account connections stay the same.`}
                     </p>
@@ -949,7 +911,7 @@ export function BotDetailDrawer({
                           : `Connect an account before granting ${bot.name} access.`}
                       </p>
                     ) : (
-                      <div className="space-y-2">
+                      <div>
                         {grants.map((g) => {
                           const c = g.connection;
                           const ok = c.status === 'ok';
@@ -958,12 +920,16 @@ export function BotDetailDrawer({
                             <div
                               key={c.connection_id}
                               data-slot="bot-app-row"
-                              className="flex items-center gap-2.5 border-b border-border/60 py-2 last:border-0"
+                              className="flex items-center gap-2.5 border-b border-border/60 py-2.5 last:border-0"
                             >
                               <AppMark name={c.name} slug={c.slug} />
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-base font-medium text-foreground">{c.name}</div>
-                                {!ok && (
+                                <div className="truncate font-medium text-foreground">{c.name}</div>
+                                {ok ? (
+                                  <div className={cn('text-xs', g.enabled ? 'text-success' : 'text-muted-foreground')}>
+                                    {g.enabled ? (zh ? '已授权' : 'Granted') : (zh ? '未授权' : 'Not granted')}
+                                  </div>
+                                ) : (
                                   <div className="truncate text-xs text-destructive">{connectionIssue(c, zh)}</div>
                                 )}
                               </div>
@@ -993,7 +959,6 @@ export function BotDetailDrawer({
                       </div>
                     )}
                   </section>
-                  <EmployeeAuthorizations key={bot.bot_id} controller={controller} botId={bot.bot_id} grants={grants} />
                   {isFeishuConcierge(bot) && (
                     <FeishuConciergeSection controller={controller} onStatus={setStatusMsg} onError={setErrMsg} />
                   )}
@@ -1003,95 +968,52 @@ export function BotDetailDrawer({
                 </div>
               </DetailSection>
               <DetailSection id="skills" label={zh ? '技能' : 'Skills'} {...sectionProps}>
-                <BotDetailSkillsSection
+                <p className="m-0 text-[13px] leading-5 text-muted-foreground">
+                  {zh ? '技能由你的所有同事共享，统一在“团队”里管理。' : 'Skills are shared by all teammates and managed in Team.'}{' '}
+                  <Button type="button" variant="link" size="xs" className="h-auto p-0 text-[13px] text-link" onClick={() => onOpenTeam?.('skills')}>
+                    {zh ? '打开团队' : 'Open Team'}
+                  </Button>
+                </p>
+              </DetailSection>
+              <DetailSection id="memory" label={zh ? '记忆' : 'Memory'} {...sectionProps}>
+                <BotMemoryScopeSection
                   bot={bot}
+                  scope="bot"
                   controller={controller}
                   onStatus={setStatusMsg}
                   onError={setErrMsg}
                 />
               </DetailSection>
-              <DetailSection id="memory" label={zh ? '记忆' : 'Memory'} {...sectionProps}>
-                <div className="space-y-5">
-                  <BotMemoryScopeSection
-                    bot={bot}
-                    controller={controller}
-                    onStatus={setStatusMsg}
-                    onError={setErrMsg}
-                  />
-
-                  {/* Shared User Facts */}
-                  <section className="space-y-2 border-t border-border pt-4">
-                    <div className="flex items-center justify-between">
-                      <h3 className="m-0 text-sm font-medium text-foreground">
-                        跨同事共享画像 ({facts.length})
-                      </h3>
-                      <span className="text-2xs text-muted-foreground">所有 AI 同事共享</span>
-                    </div>
-                    <form onSubmit={handleSaveFact} className="grid grid-cols-[1fr_1.3fr_auto] gap-1.5">
-                      <Input
-                        aria-label="画像键"
-                        value={factKey}
-                        onChange={(e) => setFactKey(e.target.value)}
-                        placeholder="键（如 timezone）"
-                        autoComplete="off"
-                        spellCheck={false}
-                        className="font-mono"
-                      />
-                      <Input
-                        aria-label="画像值"
-                        value={factVal}
-                        onChange={(e) => setFactVal(e.target.value)}
-                        placeholder="值（如 Asia/Shanghai）"
-                        autoComplete="off"
-                      />
-                      <Button type="submit" variant="secondary" disabled={memBusy}>
-                        保存
-                      </Button>
-                    </form>
-
-                    <div className="space-y-1">
-                      {facts.map((f) => (
-                        <div
-                          key={f.key}
-                          className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5"
-                        >
-                          <div className="min-w-0 truncate">
-                            <span className="font-mono font-semibold text-foreground">{f.key}</span>
-                            <span className="mx-1.5 text-muted-foreground">=</span>
-                            <span className="text-muted-foreground">{f.value}</span>
-                          </div>
-                          <Button type="button" variant="ghost" size="icon-xs" aria-label={`删除 ${f.key}`} title="删除" onClick={() => setConfirmRemoval({
-                            title: zh ? '删除共享信息？' : 'Remove shared information?',
-                            description: zh ? `所有同事都将失去「${f.key}」这条共享信息。` : `All teammates will lose access to “${f.key}”.`,
-                            action: () => handleDeleteFact(f.key),
-                          })}>
-                            <Trash2 />
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                </div>
-              </DetailSection>
             </>
           )}
           {page === 'deliverables' && (
-            <div className="space-y-4 px-4 py-3">
-              <section className="space-y-2" aria-label="云电脑">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="m-0 text-sm font-medium">云电脑</h3>
-                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title={runnerLabel}>
-                    <i className={cn('size-1.5 rounded-full', machineDot)} aria-hidden />
-                    {machineHint.replace(/^[^：]+：/, '')}
-                  </span>
-                </div>
-                {vmId && <p className="m-0 truncate font-mono text-2xs text-muted-foreground" title={vmId}>{vmId}</p>}
-                <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col gap-4">
+              <section aria-label={zh ? '云电脑' : 'Cloud computer'} className="flex flex-col gap-2">
+                {/* 整行就是「打开云桌面」；状态点叠在图标角上：绿 = 运行中，黄 = 休眠 / 启动中，红 = 已终止，灰 = 未创建 */}
+                <div className="flex items-center overflow-hidden rounded-xl border border-border/60 bg-card">
+                  <button
+                    type="button"
+                    disabled={!onOpenTakeover || !connected}
+                    onClick={onOpenTakeover}
+                    title={zh ? '打开云桌面' : 'Open desktop'}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
+                  >
+                    <span className="relative grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-4">
+                      <Monitor />
+                      <i className={cn('absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-card', machineDot)} aria-hidden />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base leading-5 font-semibold text-foreground">{zh ? '云电脑' : 'Cloud computer'}</span>
+                      <span className="block truncate text-sm text-muted-foreground">
+                        {machineState}{vmId && <span className="font-mono"> · {vmId}</span>}
+                      </span>
+                    </span>
+                  </button>
                   {machineStatus === 'stopped' && onWakeMachine && (
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
+                      className="mr-3 shrink-0"
                       disabled={wakeBusy || !connected}
                       onClick={async () => {
                         setWakeBusy(true);
@@ -1105,135 +1027,154 @@ export function BotDetailDrawer({
                         }
                       }}
                     >
-                      {wakeBusy ? '唤醒中…' : '唤醒'}
-                    </Button>
-                  )}
-                  {onOpenTakeover && (
-                    <Button type="button" variant="outline" size="sm" onClick={onOpenTakeover} disabled={!connected}>
-                      <Monitor data-icon="inline-start" />
-                      打开云桌面
-                    </Button>
-                  )}
-                  {onOpenFiles && (
-                    <Button type="button" variant="outline" size="sm" onClick={onOpenFiles} disabled={!connected}>
-                      <FolderOpen data-icon="inline-start" />
-                      浏览文件
+                      {wakeBusy ? (zh ? '唤醒中…' : 'Waking…') : (zh ? '唤醒' : 'Wake up')}
                     </Button>
                   )}
                 </div>
-              </section>
-
-              <section className="space-y-2 border-t border-border pt-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="m-0 text-sm font-medium text-foreground">
-                    交付物 ({deliverables.length})
-                  </h3>
-                </div>
-                {deliverables.length === 0 ? (
-                  <p className="leading-relaxed text-muted-foreground">
-                    {bot.name} 提交的文件和链接会显示在这里。
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {deliverables.map((d) => {
-                      return (
-                        <div
-                          key={d.deliverable_id}
-                          className="space-y-1 border-b border-border/60 py-2 last:border-0"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                              <DeliverableIcon item={d} size={14} />
-                              <span className="truncate">{d.name}</span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              <DeliverableActions item={d} controller={controller} />
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={`移除 ${d.name}`}
-                                title="移除记录"
-                                onClick={() => setConfirmRemoval({
-                                  title: zh ? '移除交付记录？' : 'Remove this delivery record?',
-                                  description: zh ? `将从交付物列表中移除「${d.name || d.target_ref}」。` : `Remove “${d.name || d.target_ref}” from deliverables.`,
-                                  action: async () => {
-                                    await controller.callCloudRpc('bot.deliverables.delete', {
-                                      bot_id: bot.bot_id, deliverable_id: d.deliverable_id,
-                                    });
-                                    await loadDeliverables();
-                                  },
-                                })}
-                              >
-                                <Trash2 />
-                              </Button>
-                            </div>
-                          </div>
-                          <div className="truncate font-mono text-2xs text-muted-foreground">
-                            {d.target_ref}
-                          </div>
-                          {d.note && <p className="m-0 text-2xs text-foreground/85">{d.note}</p>}
-                        </div>
-                      );
-                    })}
-                  </div>
+                {onOpenFiles && (
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    onClick={() => onOpenFiles()}
+                    title={zh ? '浏览文件' : 'Browse files'}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-border/60 bg-card px-4 py-3 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-card"
+                  >
+                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-4"><FolderOpen /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base leading-5 font-semibold text-foreground">{zh ? '浏览文件' : 'Browse files'}</span>
+                      <span className="block truncate text-sm text-muted-foreground">{zh ? '查看云工作区里的文件' : 'See the files in the cloud workspace'}</span>
+                    </span>
+                  </button>
                 )}
+                {/* 上传参考文件到这位同事的云工作区；整行点击即选择文件 */}
+                <button
+                  type="button"
+                  disabled={uploadBusy || !connected}
+                  onClick={() => uploadRef.current?.click()}
+                  title={zh ? '上传文件到云工作区' : 'Upload to the workspace'}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-border/60 bg-card px-4 py-3 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-card"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-4">
+                    {uploadBusy ? <LoaderCircle className="motion-safe:animate-spin" /> : <Upload />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-base leading-5 font-semibold text-foreground">
+                      {uploadBusy ? (zh ? '上传中…' : 'Uploading…') : (zh ? '上传文件到云工作区' : 'Upload to the workspace')}
+                    </span>
+                    <span className="block truncate text-sm text-muted-foreground">
+                      {zh ? '自动写入' : 'Saved to'} <span className="font-mono">/workspace/uploads/</span>{zh ? '，单个文件不超过 10 MB' : ', up to 10 MB per file'}
+                    </span>
+                  </span>
+                </button>
+                  <input
+                ref={uploadRef}
+                type="file"
+                disabled={uploadBusy}
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  if (f.size > 10 * 1024 * 1024) {
+                    setErrMsg(zh ? '文件不能超过 10 MB' : 'File must be 10 MB or smaller');
+                    return;
+                  }
+                  setUploadBusy(true);
+                  setErrMsg(null);
+                  try {
+                    const buf = await f.arrayBuffer();
+                    let binary = '';
+                    const bytes = new Uint8Array(buf);
+                    for (let i = 0; i < bytes.length; i += 1) {
+                      binary += String.fromCharCode(bytes[i]);
+                    }
+                    const b64 = window.btoa(binary);
+                    const res = await controller.callCloudRpc<{ path: string }>(
+                      'workspace.upload_file',
+                      {
+                        bot_id: bot.bot_id,
+                        file_name: f.name,
+                        content_base64: b64,
+                      },
+                    );
+                    setStatusMsg(`${zh ? '已上传至' : 'Uploaded to'} /workspace/${res.path}`);
+                  } catch (err) {
+                    setErrMsg(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setUploadBusy(false);
+                  }
+                }}
+                    />
               </section>
 
-              {/* Upload reference files to the employee workspace. */}
-              <section className="grid grid-cols-1 gap-3 border-t border-border pt-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-foreground">上传文件到云工作区</div>
-                    <div className="text-xs text-muted-foreground">
-                      自动写入 <span className="font-mono">/workspace/uploads/</span>（上限 10 MB）
-                    </div>
+              <section className="flex flex-col gap-1">
+                <h3 className="m-0 text-base font-semibold text-foreground">
+                  {zh ? '交付物' : 'Deliverables'} <span className="font-normal tabular-nums text-muted-foreground">{deliverables.length}</span>
+                </h3>
+                {deliverables.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+                    <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground [&>svg]:size-5"><FolderOpen /></span>
+                    <h4 className="m-0 text-lg font-semibold">{zh ? '还没有交付物' : 'No deliverables yet'}</h4>
+                    <p className="m-0 max-w-xs text-base leading-5 text-muted-foreground">
+                      {zh ? `${bot.name} 提交的文件和链接会显示在这里，可以直接预览、下载或打开。` : `Files and links ${bot.name} delivers show up here. Preview, download or open them directly.`}
+                    </p>
                   </div>
-                  <Button variant="outline" size="sm" disabled={uploadBusy} onClick={() => uploadRef.current?.click()}>
-                    <Upload data-icon="inline-start" />
-                    {uploadBusy ? '上传中…' : '选择文件'}
-                  </Button>
-                  <input
-                      ref={uploadRef}
-                      type="file"
-                      disabled={uploadBusy}
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!f) return;
-                        if (f.size > 10 * 1024 * 1024) {
-                          setErrMsg('文件不能超过 10 MB');
-                          return;
-                        }
-                        setUploadBusy(true);
-                        setErrMsg(null);
-                        try {
-                          const buf = await f.arrayBuffer();
-                          let binary = '';
-                          const bytes = new Uint8Array(buf);
-                          for (let i = 0; i < bytes.length; i += 1) {
-                            binary += String.fromCharCode(bytes[i]);
-                          }
-                          const b64 = window.btoa(binary);
-                          const res = await controller.callCloudRpc<{ path: string }>(
-                            'workspace.upload_file',
-                            {
-                              bot_id: bot.bot_id,
-                              file_name: f.name,
-                              content_base64: b64,
-                            },
-                          );
-                          setStatusMsg(`已上传至 /workspace/${res.path}`);
-                        } catch (err) {
-                          setErrMsg(err instanceof Error ? err.message : String(err));
-                        } finally {
-                          setUploadBusy(false);
-                        }
-                      }}
-                    />
-                </div>
-
+                ) : (
+                  <ul className="m-0 flex list-none flex-col p-0">
+                    {deliverables.map((d) => (
+                      <li key={d.deliverable_id} className="group flex min-h-[3.25rem] items-center gap-3 border-b border-border/60 py-2 last:border-b-0">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+                          <DeliverableIcon item={d} size={16} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="min-w-0 truncate text-base font-medium text-foreground" title={d.name}>{d.name}</span>
+                            <span className="ml-auto shrink-0 text-sm text-muted-foreground tabular-nums">{ago(d.updated_at_ms, zh)}</span>
+                          </div>
+                          {/* 文件不再显示路径；链接只显示域名 */}
+                          {d.kind !== 'file' && (
+                            <div className="truncate text-sm text-muted-foreground" title={d.target_ref}>{deliverableHost(d.target_ref)}</div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {d.kind === 'file' && onOpenFiles && (
+                            <button
+                              type="button"
+                              className={deliverableAction}
+                              disabled={!connected}
+                              title={zh ? '在云电脑的文件夹中显示' : 'Show in the cloud computer’s folder'}
+                              aria-label={`${zh ? '在云电脑的文件夹中显示' : 'Show in the cloud computer’s folder'} ${d.name}`}
+                              onClick={() => onOpenFiles(d.target_ref)}
+                            >
+                              <FolderSearch size={15} />
+                            </button>
+                          )}
+                          <DeliverableActions item={d} controller={controller} />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="text-muted-foreground opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-destructive [@media(hover:none)]:opacity-100"
+                            aria-label={`${zh ? '移除' : 'Remove'} ${d.name}`}
+                            title={zh ? '移除记录' : 'Remove record'}
+                            onClick={() => setConfirmRemoval({
+                              title: zh ? '移除交付记录？' : 'Remove this delivery record?',
+                              description: zh ? `将从交付物列表中移除「${d.name || d.target_ref}」。` : `Remove “${d.name || d.target_ref}” from deliverables.`,
+                              action: async () => {
+                                await controller.callCloudRpc('bot.deliverables.delete', {
+                                  bot_id: bot.bot_id, deliverable_id: d.deliverable_id,
+                                });
+                                await loadDeliverables();
+                              },
+                            })}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </section>
 
             </div>
@@ -1276,159 +1217,81 @@ export function BotDetailDrawer({
       // 始终取最新的授权：每次改权限后 loadGrants 会刷新 grants，弹窗不保留副本
       const permGrant = toolPermsFor ? grants.find((g) => g.connection.connection_id === toolPermsFor) : undefined;
       return (
-        <Dialog open={!!permGrant?.enabled} onOpenChange={(o) => { if (!o) setToolPermsFor(null); }}>
-          {/* flex 列 + 固定最大高度：标题固定，只有列表滚动；工具很多时也不会撑出弹窗 */}
-          <DialogContent
-            data-slot="tool-perm-dialog"
-            className="flex max-h-[min(86dvh,44rem)] flex-col gap-3 overflow-hidden sm:max-w-2xl"
-          >
-            <DialogHeader className="shrink-0 pr-8">
-              <DialogTitle className="text-base">{permGrant?.connection.name} 的工具权限</DialogTitle>
-              {/* 弹窗标题只用于无障碍描述，不显示说明文字 */}
-              <DialogDescription className="sr-only">
-                设置 {bot.name} 调用每个工具时是直接执行、先询问，还是禁止。
-              </DialogDescription>
-            </DialogHeader>
-            {errMsg && (
-              <Alert variant="destructive" className="shrink-0">
-                <AlertDescription className="[overflow-wrap:anywhere]">{errMsg}</AlertDescription>
-              </Alert>
-            )}
-            {permTools && permTools.length > 0 && (
-              // 汇总：和列表里的颜色一一对应，先看总体再逐个调
-              <div data-slot="tool-perm-summary" className="flex shrink-0 items-center gap-4 text-sm">
-                {TOOL_MODES.map(({ mode, label, bar, text }) => {
-                  const n = permTools.filter(
-                    (t) => effectiveToolMode(t, permGrant) === mode,
-                  ).length;
-                  return (
-                    <span key={mode} className="inline-flex items-center gap-1.5 text-muted-foreground">
-                      <i className={cn('size-2 rounded-full', bar)} aria-hidden />
-                      {label}
-                      <b className={cn('font-semibold tabular-nums', n > 0 ? text : 'text-muted-foreground')}>{n}</b>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-            <div
-              data-slot="tool-perm-list"
-              className="-mx-1 min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain px-1"
-            >
-              {!permTools ? (
-                grantBusy ? <p className="m-0 py-8 text-center text-sm text-muted-foreground">{zh ? '正在读取工具清单…' : 'Loading tools…'}</p>
-                  : <Button variant="outline" size="sm" onClick={() => toolPermsFor && void openToolPerms(toolPermsFor)}>{zh ? '重试' : 'Retry'}</Button>
-              ) : permTools.length === 0 ? (
-                <p className="m-0 rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-                  这个应用没有提供可调用的工具。
-                </p>
-              ) : (
-                permTools.map((t) => {
-                  const current = effectiveToolMode(t, permGrant);
-                  const currentMeta = TOOL_MODES.find((m) => m.mode === current)!;
-                  const descOpen = openToolDescs.has(t.name);
-                  const descId = `tool-desc-${toolPermsFor}-${t.name}`;
-                  return (
-                    <div
-                      key={t.name}
-                      data-slot="tool-perm-row"
-                      data-mode={current}
-                      className="relative overflow-hidden rounded-xl border border-border bg-background"
-                    >
-                      {/* 左侧状态条：不靠读文字也能扫出哪些放行、哪些要问、哪些禁止 */}
-                      <i className={cn('absolute inset-y-0 left-0 w-1', currentMeta.bar)} aria-hidden />
-                      <div className="flex items-center gap-3 py-2 pr-3 pl-4">
-                        {/* 整块信息区是按钮：点一下展开 / 收起完整描述 */}
-                        <button
-                          type="button"
-                          data-slot="tool-perm-info"
-                          aria-expanded={descOpen}
-                          aria-controls={descId}
-                          onClick={() => toggleToolDesc(t.name)}
-                          className="-my-1 -ml-1 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <ChevronRight
-                            aria-hidden
-                            className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', descOpen && 'rotate-90')}
-                          />
-                          <span className="min-w-0 truncate font-mono text-sm font-medium text-foreground">{t.name}</span>
-                          <span className={cn('shrink-0 rounded px-1.5 text-xs', t.read_only ? 'text-muted-foreground' : 'bg-warning/10 text-warning')}>
-                            {t.read_only ? (zh ? '标注只读' : 'Marked read-only') : (zh ? '可能修改数据' : 'May write data')}
-                          </span>
-                        </button>
-                        <div role="radiogroup" aria-label={`${t.name} 的权限`} className="flex shrink-0 rounded-lg bg-muted p-0.5">
-                          {TOOL_MODES.map(({ mode, label, on }) => (
-                            <button
-                              key={mode}
-                              type="button"
-                              disabled={grantBusy || grantStatus !== 'ready'}
-                              role="radio"
-                              aria-checked={current === mode}
-                              data-mode={mode}
-                              onClick={() => permGrant && void saveGrant(permGrant, permGrant.enabled, withToolMode(permGrant, t.name, mode))}
-                              className={cn(
-                                'cursor-pointer rounded-md border-0 px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-                                current === mode ? on : 'bg-transparent text-muted-foreground hover:text-foreground',
-                              )}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      {descOpen && (
-                        <div
-                          id={descId}
-                          data-slot="tool-perm-desc"
-                          className="border-t border-border/60 py-2 pr-4 pl-[2.375rem] text-sm leading-relaxed break-words whitespace-pre-wrap text-secondary-foreground"
-                        >
-                          {t.description?.trim() || <span className="text-muted-foreground">这个工具没有提供描述。</span>}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </DialogContent>
-        </Dialog>
+        <ToolPermDialog
+          open={!!permGrant?.enabled}
+          onClose={() => setToolPermsFor(null)}
+          zh={zh}
+          title={zh ? `${permGrant?.connection.name ?? ''} 的工具权限` : `${permGrant?.connection.name ?? ''} tool permissions`}
+          description={zh ? `设置 ${bot.name} 调用每个工具时是直接执行、先询问，还是禁止。` : `Choose whether ${bot.name} runs each tool, asks first, or is blocked.`}
+          error={errMsg}
+          tools={permTools}
+          loading={grantBusy}
+          onRetry={() => toolPermsFor && void openToolPerms(toolPermsFor)}
+          modeOf={(t) => effectiveToolMode(t, permGrant)}
+          disabled={grantBusy || grantStatus !== 'ready'}
+          onMode={(t, mode) => permGrant && void saveGrant(permGrant, permGrant.enabled, withToolMode(permGrant, t.name, mode))}
+        />
       );
     })()}
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-      <DialogContent className="max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
+      <DialogContent className="max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-[clamp(36rem,60vw,80rem)]">
         <DialogHeader className="pr-8">
-          <DialogTitle>{zh ? '编辑设定' : 'Edit settings'}</DialogTitle>
-          <DialogDescription>告诉 {bot.name} 负责什么、怎么做事、产出什么。保存后立即生效。</DialogDescription>
+          <DialogTitle>{roleEditing ? (zh ? '编辑设定' : 'Edit settings') : (zh ? '岗位设定' : 'Role settings')}</DialogTitle>
+          <DialogDescription className={roleEditing ? undefined : 'sr-only'}>
+            {roleEditing ? `告诉 ${bot.name} 负责什么、怎么做事、产出什么。支持 Markdown，保存后立即生效。` : `${bot.name} 的岗位职责`}
+          </DialogDescription>
         </DialogHeader>
-        <form id="bot-settings-form" onSubmit={handleSaveSettings} className="min-h-0 space-y-3 overflow-y-auto pr-1 pb-1">
+        {/* 预览与编辑共用同一个固定高度的内容框，切换时弹窗不变形；内容过长在框内滚动 */}
+        <form id="bot-settings-form" onSubmit={handleSaveSettings} className="flex h-[62vh] min-h-0 flex-col gap-3">
           {errMsg && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="shrink-0">
               <AlertDescription className="[overflow-wrap:anywhere]">{errMsg}</AlertDescription>
             </Alert>
           )}
-          <Field>
-            <FieldLabel htmlFor="bd-instructions" className="sr-only">
-              岗位职责说明
-            </FieldLabel>
-            <textarea
-              id="bd-instructions"
-              autoFocus
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              rows={12}
-              placeholder="负责什么、怎么做事、产出什么"
-              className={cn(CONTROL, 'py-2 leading-relaxed')}
-            />
-            <FieldDescription className="text-xs">{instructions.trim().length} 字</FieldDescription>
-          </Field>
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+            {roleEditing ? (
+              <>
+                <FieldLabel htmlFor="bd-instructions" className="sr-only">
+                  岗位职责说明
+                </FieldLabel>
+                {/* 字号与预览一致（13px），不用等宽字体 */}
+                <textarea
+                  id="bd-instructions"
+                  autoFocus
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  placeholder="负责什么、怎么做事、产出什么"
+                  className={cn(CONTROL, 'min-h-0 flex-1 resize-none py-2 text-[13px] leading-5')}
+                />
+              </>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                <MarkdownContent content={instructions} className="text-[13px]" />
+              </div>
+            )}
+            <p className="m-0 shrink-0 text-xs text-muted-foreground">{instructions.trim().length} 字</p>
+          </div>
         </form>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => setSettingsOpen(false)}>
-            {zh ? '取消' : 'Cancel'}
-          </Button>
-          <Button type="submit" form="bot-settings-form" disabled={saving || instructions === (bot.instructions || '')}>
-            {saving ? '保存中…' : '保存'}
-          </Button>
+          {roleEditing ? (
+            <>
+              <Button key="cancel" type="button" variant="outline" disabled={saving} onClick={cancelRoleEdit}>
+                {zh ? '取消' : 'Cancel'}
+              </Button>
+              <Button key="save" type="submit" form="bot-settings-form" disabled={saving || instructions === (bot.instructions || '')}>
+                {saving ? '保存中…' : '保存'}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button key="close" type="button" variant="outline" onClick={() => setSettingsOpen(false)}>
+                {zh ? '关闭' : 'Close'}
+              </Button>
+              <Button key="edit" type="button" onClick={() => setRoleEditing(true)}>
+                {zh ? '编辑' : 'Edit'}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canDownload, DOWNLOAD_LIMIT, parseSheet, PREVIEW_LIMIT, previewDeliverable } from './deliverablePreview.ts';
+import { canDownload, deliverableHost, DOWNLOAD_LIMIT, parseSheet, PREVIEW_LIMIT, previewDeliverable } from './deliverablePreview.ts';
 import type { DeliverableContentInfo } from '../botClient.ts';
 
 const file = (text: string, contentType = 'text/plain; charset=utf-8'): DeliverableContentInfo => ({
@@ -79,4 +79,11 @@ test('malformed or empty sheets show raw text, oversized sheets retain a source 
   const wide = parseSheet('a,'.repeat(40) + 'end', ',');
   assert.equal(wide?.rows[0].length, 40);
   assert.equal(wide?.truncated, true);
+});
+
+test('link deliverables show only the host; non-URLs are returned unchanged', () => {
+  assert.equal(deliverableHost('https://github.com/acme/vbot/pull/12'), 'github.com');
+  assert.equal(deliverableHost('http://localhost:8788/x?y=1'), 'localhost:8788');
+  assert.equal(deliverableHost('acme/vbot#12'), 'acme/vbot#12');
+  assert.equal(deliverableHost('/workspace/report.md'), '/workspace/report.md');
 });

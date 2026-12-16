@@ -1,23 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Archive,
-  ChevronDown,
-  ChevronRight,
-  History,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Sparkles,
-  Trash2,
-  Users,
-} from 'lucide-react';
+import { Archive, Brain, ChevronDown, ChevronRight, History, Pencil, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
+import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotMemory, BotSummary, MemoryJournalEntry } from '../botClient.ts';
+import { ago } from './relativeTime.ts';
 
 interface BotMemoryScopeSectionProps {
-  bot: BotSummary;
+  /** 个人记忆需要 bot；团队记忆只按账号区分，可不传。 */
+  bot?: BotSummary;
+  /** 'bot' = 该同事的个人记忆（同事详情），'team' = 全员共享记忆（团队弹窗）。 */
+  scope: 'bot' | 'team';
   controller: CloudBotBridgeController;
   onStatus: (msg: string | null) => void;
   onError: (err: string | null) => void;
@@ -27,20 +21,31 @@ function utf8Bytes(str: string): number {
   return new TextEncoder().encode(str).length;
 }
 
-const OP_LABELS: Record<string, string> = {
-  add: '新增',
-  replace: '改写',
-  remove: '删除',
-  undo: '撤销',
+/** 'user' → 你；'bot:小白' → 小白；其他原样显示。 */
+function who(actor: string | undefined, zh: boolean): string {
+  if (!actor || actor === 'user') return zh ? '你' : 'You';
+  return actor.startsWith('bot:') ? actor.slice(4) : actor;
+}
+
+const OP_STYLE: Record<string, string> = {
+  add: 'bg-success/10 text-success',
+  replace: 'bg-primary/10 text-link',
+  remove: 'bg-destructive/10 text-destructive',
+  undo: 'bg-warning/10 text-warning',
 };
+
+const rowAction = 'inline-flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 [&>svg]:size-3.5';
+// 操作按钮平时淡出，悬停或键盘聚焦时出现；触屏设备常显
+const rowActions = 'flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100';
 
 export function BotMemoryScopeSection({
   bot,
+  scope,
   controller,
   onStatus,
   onError,
 }: BotMemoryScopeSectionProps) {
-  const [scope, setScope] = useState<'bot' | 'team'>('bot');
+  const zh = useI18n().language.startsWith('zh');
   const [memories, setMemories] = useState<BotMemory[]>([]);
   const [archivedCount, setArchivedCount] = useState(0);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -66,7 +71,7 @@ export function BotMemoryScopeSection({
         archived?: BotMemory[];
         quota?: { max_items: number; max_bytes: number };
       }>('bot.memories.list', {
-        bot_id: bot.bot_id,
+        bot_id: bot?.bot_id,
         scope,
         include_archived: archivedOpen,
       });
@@ -82,7 +87,7 @@ export function BotMemoryScopeSection({
         const jRes = await controller.callCloudRpc<{ journal?: MemoryJournalEntry[] }>(
           'bot.memories.journal',
           {
-            bot_id: bot.bot_id,
+            bot_id: bot?.bot_id,
             scope,
             limit: 40,
           },
@@ -92,7 +97,7 @@ export function BotMemoryScopeSection({
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     }
-  }, [archivedOpen, bot.bot_id, controller, journalOpen, onError, scope]);
+  }, [archivedOpen, bot?.bot_id, controller, journalOpen, onError, scope]);
 
   useEffect(() => {
     void loadScopeData();
@@ -119,7 +124,7 @@ export function BotMemoryScopeSection({
         demoted?: number;
         duplicate?: boolean;
       }>('bot.memories.save', {
-        bot_id: bot.bot_id,
+        bot_id: bot?.bot_id,
         scope,
         content: newContent.trim(),
       });
@@ -148,7 +153,7 @@ export function BotMemoryScopeSection({
     onStatus(null);
     try {
       const res = await controller.callCloudRpc<{ demoted?: number }>('bot.memories.replace', {
-        bot_id: bot.bot_id,
+        bot_id: bot?.bot_id,
         scope,
         memory_id: memoryId,
         content: editingText.trim(),
@@ -174,7 +179,7 @@ export function BotMemoryScopeSection({
     onStatus(null);
     try {
       await controller.callCloudRpc('bot.memories.delete', {
-        bot_id: bot.bot_id,
+        bot_id: bot?.bot_id,
         scope,
         memory_id: memoryId,
       });
@@ -208,7 +213,7 @@ export function BotMemoryScopeSection({
     onStatus(null);
     try {
       const res = await controller.callCloudRpc<{ applied?: number }>('bot.memories.tidy', {
-        bot_id: bot.bot_id,
+        bot_id: bot?.bot_id,
       });
       const n = res?.applied ?? 0;
       onStatus(
@@ -224,303 +229,207 @@ export function BotMemoryScopeSection({
     }
   };
 
-  return (
-    <section className="space-y-3">
-      {/* Scope Switcher: Personal (`bot`) vs Team (`team`) */}
-      <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5 text-2xs">
-        <button
-          type="button"
-          onClick={() => {
-            setScope('bot');
-            setEditingId(null);
-          }}
-          className={cn(
-            'rounded-md py-1.5 font-medium transition-colors',
-            scope === 'bot'
-              ? 'bg-background text-foreground shadow-2xs'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          个人记忆 ({scope === 'bot' ? `${memories.length}/${quota.max_items}` : '专属'})
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setScope('team');
-            setEditingId(null);
-          }}
-          className={cn(
-            'inline-flex items-center justify-center gap-1 rounded-md py-1.5 font-medium transition-colors',
-            scope === 'team'
-              ? 'bg-background text-foreground shadow-2xs'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <Users className="size-3" />
-          <span>团队共享 ({scope === 'team' ? `${memories.length}/${quota.max_items}` : '全员可读'})</span>
-        </button>
-      </div>
+  const isTeam = scope === 'team';
+  const usedBytes = memories.reduce((sum, m) => sum + utf8Bytes(m.content), 0);
+  const fill = Math.min(1, Math.max(memories.length / quota.max_items, usedBytes / quota.max_bytes));
+  const caption = isTeam
+    ? (zh ? '所有同事都能读到；同事自己只有首席总助可以写入。' : 'Every teammate can read this; only the chief assistant can write to it.')
+    : (zh ? `仅 ${bot?.name ?? ''} 可见；超出上限的旧记忆会自动归档。` : `Only ${bot?.name ?? ''} sees this; older entries are archived automatically.`);
 
-      {/* Scope Caption + Auto-Tidy & Journal Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <span className="text-2xs text-muted-foreground">
-          {scope === 'bot'
-            ? `仅 ${bot.name} 可见（上限 ${quota.max_items} 条 / ${quota.max_bytes}B，超量自动归档）`
-            : `你的所有 Bot 均可读；Bot 侧仅首席总助可写（上限 ${quota.max_items} 条 / ${quota.max_bytes}B）`}
-        </span>
-        <div className="flex items-center gap-1">
-          {scope === 'bot' && (
-            <button
-              type="button"
-              disabled={tidyBusy}
-              onClick={() => void handleManualTidy()}
-              className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
-              title="立即扫描最近新增对话，自动提炼、合并或清理长期记忆（私聊空闲 45 秒也会自动执行）"
-            >
-              <Sparkles className="size-2.5" />
-              <span>{tidyBusy ? '整理中…' : '立即整理'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setJournalOpen((v) => !v)}
-            className={cn(
-              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors',
-              journalOpen
-                ? 'border-primary bg-primary/15 text-primary'
-                : 'border-border bg-background text-muted-foreground hover:text-foreground',
-            )}
+  return (
+    <section className="flex flex-col gap-4 text-base">
+      {/* 用量：条数和字节哪个更接近上限，就按哪个画进度 */}
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="font-medium tabular-nums">
+            {zh ? `${memories.length} / ${quota.max_items} 条` : `${memories.length} / ${quota.max_items} entries`}
+            <span className="font-normal text-muted-foreground"> {zh ? `· ${usedBytes} / ${quota.max_bytes} 字节` : `· ${usedBytes} / ${quota.max_bytes} bytes`}</span>
+          </div>
+          <div
+            role="progressbar" aria-label={zh ? '记忆用量' : 'Memory usage'}
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fill * 100)}
+            className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted"
           >
-            <History className="size-2.5" />
-            <span>流水/撤销</span>
-          </button>
+            <div className={cn('h-full rounded-full transition-[width]', fill >= 0.85 ? 'bg-warning' : 'bg-link')} style={{ width: `${fill * 100}%` }} />
+          </div>
+          <p className="mt-1.5 mb-0 text-sm text-muted-foreground">{caption}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {!isTeam && (
+            <Button type="button" size="sm" variant="outline" disabled={tidyBusy} onClick={() => void handleManualTidy()}
+              title={zh ? '立即扫描最近新增对话，自动提炼、合并或清理长期记忆（私聊空闲 45 秒也会自动执行）' : 'Scan recent chats now and tidy up long-term memory (also runs automatically after 45 s of idle)'}>
+              <Sparkles data-icon="inline-start" />
+              {tidyBusy ? (zh ? '整理中…' : 'Tidying…') : (zh ? '立即整理' : 'Tidy now')}
+            </Button>
+          )}
+          <Button type="button" size="sm" variant={journalOpen ? 'secondary' : 'outline'} aria-pressed={journalOpen} onClick={() => setJournalOpen((v) => !v)}>
+            <History data-icon="inline-start" />
+            {zh ? '流水/撤销' : 'History'}
+          </Button>
         </div>
       </div>
 
-      {/* Add Memory Form */}
-      <form onSubmit={(e) => void handleSaveNew(e)} className="space-y-1.5">
+      {/* 写入：输入框和计数、按钮放进同一个框里，像聊天输入框 */}
+      <form onSubmit={(e) => void handleSaveNew(e)}
+        className="rounded-xl border border-border bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
         <textarea
           value={newContent}
           onChange={(e) => setNewContent(e.target.value)}
           rows={2}
-          placeholder={
-            scope === 'team'
-              ? '记录全团队统一的仓库约定、汇报口径或技术栈规范（严禁填写密码或 API 密钥）…'
-              : '记录该岗位的长期经验、排障线索或个人偏好（单条 ≤ 500 字节，严禁填写密钥）…'
-          }
-          className="w-full rounded-lg border border-border bg-background p-2 text-xs text-foreground"
+          aria-label={zh ? '写入记忆' : 'Add a memory'}
+          placeholder={isTeam
+            ? (zh ? '写下全团队统一的仓库约定、汇报口径或技术栈规范（不要填密码或密钥）…' : 'Repo conventions, reporting style, stack rules for the whole team (no passwords or keys)…')
+            : (zh ? '写下该岗位的长期经验、排障线索或个人偏好（单条 ≤ 500 字节，不要填密钥）…' : 'Long-term lessons, debugging hints or preferences for this role (≤ 500 bytes, no keys)…')}
+          className="block w-full resize-none rounded-t-xl border-0 bg-transparent px-3 pt-2.5 pb-1 text-base leading-5 text-foreground outline-none placeholder:text-muted-foreground"
         />
-        <div className="flex items-center justify-between">
-          <span
-            className={cn(
-              'font-mono text-2xs',
-              newBytes > 500 ? 'text-destructive' : 'text-muted-foreground',
-            )}
-          >
-            {newBytes} / 500 bytes
+        <div className="flex items-center justify-between gap-2 px-3 pb-2">
+          <span className={cn('text-sm tabular-nums', newBytes > 500 ? 'text-destructive' : 'text-muted-foreground')}>
+            {newBytes} / 500 {zh ? '字节' : 'bytes'}
           </span>
-          <Button
-            type="submit"
-            size="sm"
-            variant="secondary"
-            disabled={busy || !newContent.trim() || newBytes > 500}
-          >
-            <Plus className="mr-1 size-3" />
-            写入{scope === 'team' ? '团队记忆' : '个人记忆'}
+          <Button type="submit" size="sm" disabled={busy || !newContent.trim() || newBytes > 500}>
+            {isTeam ? (zh ? '写入团队记忆' : 'Save to team memory') : (zh ? '写入记忆' : 'Save memory')}
           </Button>
         </div>
       </form>
 
-      {/* Active (`hot`) Memories List */}
-      <div className="space-y-1.5">
-        {memories.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border p-3 text-center text-muted-foreground">
-            {scope === 'team'
-              ? '暂无团队共享记忆。写入后同一账号下所有 AI 同事每轮都会共享此背景。'
-              : '暂无常驻个人记忆。私聊结束后 45 秒会自动整理提炼，同事也可调用 memory_save 自主记录。'}
+      {/* 常驻记忆：无外框，只用细线分隔；操作按钮悬停时才出现 */}
+      {memories.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+          <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground [&>svg]:size-5"><Brain /></span>
+          <h3 className="m-0 text-lg font-semibold">
+            {isTeam ? (zh ? '还没有团队记忆' : 'No team memory yet') : (zh ? `${bot?.name ?? ''} 还没有记忆` : `${bot?.name ?? 'This teammate'} has no memories yet`)}
+          </h3>
+          <p className="m-0 max-w-sm text-base leading-5 text-muted-foreground">
+            {isTeam
+              ? (zh ? '写下全员通用的约定，每位同事每轮对话都会读到。' : 'Write conventions that apply to everyone; every teammate reads them each turn.')
+              : (zh ? '私聊结束 45 秒后会自动整理提炼，同事也会在对话里自己记下。你也可以在上方直接写入。' : 'Chats are tidied automatically 45 s after they end, and the teammate saves things itself. You can also write one above.')}
           </p>
-        ) : (
-          memories.map((m) => (
-            <div
-              key={m.memory_id}
-              className="space-y-1.5 rounded-lg border border-border bg-background p-2.5"
-            >
+        </div>
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {memories.map((m) => (
+            <li key={m.memory_id} className="group border-b border-border/60 py-2.5 last:border-b-0">
               {editingId === m.memory_id ? (
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-2">
                   <textarea
                     value={editingText}
                     onChange={(e) => setEditingText(e.target.value)}
-                    rows={2}
-                    className="w-full rounded-md border border-border bg-background p-1.5 text-xs"
+                    rows={3}
+                    aria-label={zh ? '改写记忆' : 'Edit memory'}
+                    className="w-full rounded-lg border border-border bg-background p-2 text-base leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   />
-                  <div className="flex justify-end gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setEditingId(null);
-                        setEditingText('');
-                      }}
-                    >
-                      取消
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busy || !editingText.trim() || utf8Bytes(editingText) > 500}
-                      onClick={() => void handleSaveEdit(m.memory_id)}
-                    >
-                      保存改写
-                    </Button>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={cn('text-sm tabular-nums', utf8Bytes(editingText) > 500 ? 'text-destructive' : 'text-muted-foreground')}>
+                      {utf8Bytes(editingText)} / 500 {zh ? '字节' : 'bytes'}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <Button type="button" size="sm" variant="ghost" onClick={() => { setEditingId(null); setEditingText(''); }}>
+                        {zh ? '取消' : 'Cancel'}
+                      </Button>
+                      <Button type="button" size="sm" disabled={busy || !editingText.trim() || utf8Bytes(editingText) > 500}
+                        onClick={() => void handleSaveEdit(m.memory_id)}>
+                        {zh ? '保存改写' : 'Save changes'}
+                      </Button>
+                    </div>
                   </div>
                 </div>
               ) : (
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="m-0 whitespace-pre-wrap leading-relaxed text-foreground">
-                      {m.content}
-                    </p>
-                    <div className="font-mono text-2xs text-muted-foreground">
-                      {m.memory_id}
-                      {m.actor ? ` · ${m.actor}` : ''}
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 leading-5 break-words whitespace-pre-wrap text-foreground">{m.content}</p>
+                    <div className="mt-0.5 text-sm text-muted-foreground tabular-nums">
+                      {ago(m.updated_at_ms ?? m.created_at_ms, zh)} · {who(m.actor, zh)}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(m.memory_id);
-                        setEditingText(m.content);
-                      }}
-                      className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      title="改写该条记忆"
-                    >
-                      <Pencil className="size-3" />
+                  <div className={rowActions}>
+                    <button type="button" className={rowAction} title={zh ? '改写' : 'Edit'} aria-label={zh ? '改写这条记忆' : 'Edit this memory'}
+                      onClick={() => { setEditingId(m.memory_id); setEditingText(m.content); }}>
+                      <Pencil />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(m.memory_id)}
-                      className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
-                      title="删除该条记忆"
-                    >
-                      <Trash2 className="size-3" />
+                    <button type="button" className={cn(rowAction, 'hover:text-destructive')} disabled={busy}
+                      title={zh ? '删除（可在流水里撤销）' : 'Delete (undo from History)'} aria-label={zh ? '删除这条记忆' : 'Delete this memory'}
+                      onClick={() => void handleDelete(m.memory_id)}>
+                      <Trash2 />
                     </button>
                   </div>
                 </div>
               )}
-            </div>
-          ))
-        )}
-      </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-      {/* Archived (`cold`) Expandable Panel (`VBOT-1`) */}
+      {/* 已归档：默认折叠，不占常驻配额 */}
       {archivedCount > 0 && (
-        <div className="rounded-lg border border-border bg-muted/20">
+        <div className="border-t border-border/60 pt-1">
           <button
             type="button"
+            aria-expanded={archivedOpen}
             onClick={() => setArchivedOpen((v) => !v)}
-            className="flex w-full items-center justify-between px-3 py-2 text-left text-2xs font-medium text-foreground"
+            className="flex w-full cursor-pointer items-center justify-between rounded-md border-0 bg-transparent py-2 text-left text-base text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <Archive className="size-3.5 text-amber-500" />
-              <span>已归档旧记忆（{archivedCount} 条 · 未占常驻配额，Bot 可用 memory_recall 检索）</span>
-            </span>
-            {archivedOpen ? (
-              <ChevronDown className="size-3.5 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="size-3.5 text-muted-foreground" />
-            )}
+            <span className="inline-flex items-center gap-2"><Archive className="size-3.5" />{zh ? `已归档 ${archivedCount} 条` : `${archivedCount} archived`}</span>
+            {archivedOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </button>
           {archivedOpen && (
-            <div className="space-y-1.5 border-t border-border p-2.5">
-              {archivedItems.map((m) => (
-                <div
-                  key={m.memory_id}
-                  className="flex items-start justify-between gap-2 rounded-md border border-border bg-background p-2"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="m-0 whitespace-pre-wrap leading-relaxed text-foreground">
-                      {m.content}
-                    </p>
-                    <div className="font-mono text-2xs text-muted-foreground">
-                      {m.memory_id} · 已归档
+            <>
+              <p className="m-0 pb-1 text-sm text-muted-foreground">
+                {zh ? '不占常驻配额；同事需要时会用 memory_recall 检索。' : 'Not counted toward the limit; teammates look them up with memory_recall when needed.'}
+              </p>
+              <ul className="m-0 flex list-none flex-col p-0">
+                {archivedItems.map((m) => (
+                  <li key={m.memory_id} className="group flex items-start gap-3 border-b border-border/60 py-2.5 last:border-b-0">
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 leading-5 break-words whitespace-pre-wrap text-muted-foreground">{m.content}</p>
+                      <div className="mt-0.5 text-sm text-muted-foreground tabular-nums">{ago(m.updated_at_ms ?? m.created_at_ms, zh)} · {who(m.actor, zh)}</div>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(m.memory_id)}
-                    className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
-                    title="彻底删除该条归档记忆"
-                  >
-                    <Trash2 className="size-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
+                    <div className={rowActions}>
+                      <button type="button" className={cn(rowAction, 'hover:text-destructive')} disabled={busy}
+                        title={zh ? '彻底删除' : 'Delete permanently'} aria-label={zh ? '彻底删除这条归档记忆' : 'Delete this archived memory permanently'}
+                        onClick={() => void handleDelete(m.memory_id)}>
+                        <Trash2 />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </div>
       )}
 
-      {/* Undoable Change Journal Panel (`VBOT-2`) */}
+      {/* 变更流水：谁、什么时候、改了什么；新增 / 改写 / 删除都能一键撤销 */}
       {journalOpen && (
-        <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-2xs font-semibold text-foreground">
-              最近记忆变更流水（{journal.length} 条）
-            </span>
-            <span className="text-2xs text-muted-foreground">新增 / 改写 / 删除均可一键撤销</span>
+        <div className="overflow-hidden rounded-xl border border-border/60">
+          <div className="flex items-baseline justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 py-2">
+            <span className="font-medium">{zh ? `最近变更 ${journal.length} 条` : `${journal.length} recent changes`}</span>
+            <span className="text-sm text-muted-foreground">{zh ? '新增、改写、删除都能撤销' : 'Adds, edits and deletes can be undone'}</span>
           </div>
           {journal.length === 0 ? (
-            <p className="m-0 py-2 text-center text-2xs text-muted-foreground">暂无变更记录</p>
+            <p className="m-0 p-4 text-center text-muted-foreground">{zh ? '还没有变更记录。' : 'No changes yet.'}</p>
           ) : (
-            <div className="max-h-56 space-y-1.5 overflow-y-auto">
+            <ul className="m-0 max-h-72 list-none divide-y divide-border/60 overflow-y-auto p-0">
               {journal.map((j) => (
-                <div
-                  key={j.journal_id}
-                  className="space-y-1 rounded-lg border border-border bg-background p-2 text-2xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={cn(
-                          'rounded px-1.5 py-0.2 font-medium',
-                          j.op === 'add' && 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
-                          j.op === 'replace' && 'bg-primary/15 text-primary',
-                          j.op === 'remove' && 'bg-destructive/15 text-destructive',
-                          j.op === 'undo' && 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
-                        )}
-                      >
-                        {OP_LABELS[j.op] || j.op}
-                      </span>
-                      <span className="font-mono text-muted-foreground">{j.actor || 'user'}</span>
-                      <span className="text-muted-foreground">
-                        {new Date(j.created_at_ms).toLocaleTimeString()}
-                      </span>
-                    </div>
+                <li key={j.journal_id} className="flex flex-col gap-1 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className={cn('shrink-0 rounded-sm px-1.5 text-sm font-medium', OP_STYLE[j.op])}>
+                      {({ add: zh ? '新增' : 'Added', replace: zh ? '改写' : 'Edited', remove: zh ? '删除' : 'Deleted', undo: zh ? '撤销' : 'Undone' } as Record<string, string>)[j.op] ?? j.op}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground tabular-nums">{who(j.actor, zh)} · {ago(j.created_at_ms, zh)}</span>
                     {j.op !== 'undo' && !j.undone ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleUndo(j.journal_id)}
-                        className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
-                      >
-                        <RotateCcw className="size-2.5" />
-                        <span>撤销</span>
-                      </button>
-                    ) : j.op !== 'undo' && j.undone ? (
-                      <span className="text-muted-foreground">已撤销</span>
+                      <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void handleUndo(j.journal_id)}>
+                        <RotateCcw data-icon="inline-start" />
+                        {zh ? '撤销' : 'Undo'}
+                      </Button>
+                    ) : j.op !== 'undo' ? (
+                      <span className="shrink-0 text-sm text-muted-foreground">{zh ? '已撤销' : 'Undone'}</span>
                     ) : null}
                   </div>
-                  {j.before?.content && (
-                    <div className="line-through text-muted-foreground">旧：{j.before.content}</div>
-                  )}
-                  {j.after?.content && (
-                    <div className="text-foreground">新：{j.after.content}</div>
-                  )}
-                </div>
+                  {j.before?.content && <div className="text-sm leading-5 break-words text-muted-foreground line-through">{j.before.content}</div>}
+                  {j.after?.content && <div className="leading-5 break-words text-foreground">{j.after.content}</div>}
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       )}

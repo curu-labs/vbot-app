@@ -31,6 +31,7 @@ import {
   type AdminPageSection,
 } from './components/AdminConsolePage.tsx';
 import { WorkBrief, useReturnWindow } from './components/WorkBrief';
+import { TeamModal, type TeamTab } from './components/TeamModal.tsx';
 import { RoutinesModal, type RoutineSeed } from './components/RoutinesModal';
 import { DeliverableFile } from './components/DeliverableFile';
 import { isOutgoing } from './chat/actionReview';
@@ -115,6 +116,11 @@ function App() {
       }
     }
   }, []);
+  const [teamTab, setTeamTab] = useState<TeamTab | null>(null);
+  const navigateTeam = useCallback((tab: TeamTab) => {
+    dismissCompact();
+    setTeamTab(tab);
+  }, [dismissCompact]);
   const [botDetailOpen, setBotDetailOpen] = useState(false);
   const [botDetailTab, setBotDetailTab] = useState<BotDetailTab>('settings');
   const [appsOpen, setAppsOpen] = useState(false);
@@ -209,6 +215,7 @@ function App() {
     setBriefOpen(false);
     setRoutines(null);
     setAppsOpen(false);
+    setTeamTab(null);
     setJump(undefined);
   }, [scope]);
   useEffect(() => {
@@ -489,6 +496,7 @@ function App() {
               setPlatformSettingsTab('byok');
               setPlatformSettingsOpen(true);
             }}
+            onOpenTeam={() => navigateTeam('memory')}
             onOpenUsageSummary={() => {
               setPlatformSettingsTab('usage');
               setPlatformSettingsOpen(true);
@@ -659,12 +667,16 @@ function App() {
                 controller={controller}
                 machineInfo={machineInfo}
                 onOpenTakeover={openTakeover}
-                onOpenFiles={() => selectInspectorTab('files')}
+                onOpenFiles={(path) => {
+                  if (path) setViewer({ mode: 'file', path });
+                  selectInspectorTab('files');
+                }}
                 onWakeMachine={wakeMachine}
                 appsRev={appsRev}
                 onGrantsChanged={bumpAppsRev}
                 onOpenRoutines={openRoutines}
                 onOpenApps={() => setAppsOpen(true)}
+                onOpenTeam={navigateTeam}
                 canDelete={bots.length > 1}
                 onClose={() => setBotDetailOpen(false)}
                 onUpdateBot={updateBot}
@@ -760,6 +772,18 @@ function App() {
             setPlatformSettingsTab('account');
             setPlatformSettingsOpen(true);
           }}
+        />
+
+        <TeamModal
+          open={teamTab !== null}
+          tab={teamTab ?? 'memory'}
+          onSelectTab={setTeamTab}
+          onClose={() => setTeamTab(null)}
+          controller={controller}
+          bots={bots}
+          connected={cloudConnected}
+          onOpenApps={() => setAppsOpen(true)}
+          appsRev={appsRev}
         />
 
         <AppsModal

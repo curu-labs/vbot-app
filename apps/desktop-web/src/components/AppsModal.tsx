@@ -17,7 +17,8 @@ import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel } from './botIdentity.ts';
 import { ConfirmAction } from './ConfirmAction';
 import { CustomMcpDialog } from './CustomMcpDialog.tsx';
-import { connectionAccess, connectionIssue, connectionPayload, grantConfirmation, grantPayload, type GrantsByBot } from './appPermissions.ts';
+import { connectionAccess, connectionIssue, connectionPayload, effectiveToolMode, grantConfirmation, grantPayload, type GrantsByBot } from './appPermissions.ts';
+import { ToolPermDialog } from './ToolPermRow.tsx';
 
 interface AppsModalProps {
   open: boolean;
@@ -222,6 +223,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [grants, setGrants] = useState<GrantsByBot>({});
   const [tools, setTools] = useState<RemoteMcpToolItem[]>();
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [customOpen, setCustomOpen] = useState(false);
   const [confirm, setConfirm] = useState<Action | null>(null);
@@ -287,6 +289,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
     setStatus('');
     setError('');
     setTools(undefined);
+    setToolsOpen(false);
   };
 
   const reload = () => {
@@ -451,18 +454,23 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
         </div>
       </section>
       {!view.choose && connection.kind === 'mcp_http' && connection.status !== 'expired' && (
-        <section className="space-y-2">
-          <Button variant="link" className="px-0" size="sm" disabled={busy} onClick={() => void loadTools(connection.connection_id)}>
-            {tools ? (zh ? `刷新工具清单（${tools.length}）` : `Refresh tools (${tools.length})`) : (zh ? '查看工具清单' : 'View tools')}
+        <section>
+          <Button variant="link" className="px-0" size="sm" disabled={busy} onClick={() => { setToolsOpen(true); void loadTools(connection.connection_id); }}>
+            {zh ? '查看工具权限' : 'View tool permissions'}{tools ? ` (${tools.length})` : ''}
           </Button>
-          {tools?.map((t) => (
-            <div key={t.name} className="flex items-center justify-between gap-2 text-xs">
-              <span className="truncate font-mono">{t.name}</span>
-              <span className={cn('shrink-0', t.read_only ? 'text-muted-foreground' : 'text-warning')}>
-                {t.read_only ? (zh ? '标注只读' : 'Marked read-only') : (zh ? '可能修改数据' : 'May write data')}
-              </span>
-            </div>
-          ))}
+          <ToolPermDialog
+            open={toolsOpen}
+            onClose={() => setToolsOpen(false)}
+            zh={zh}
+            title={zh ? `${connection.name} 的工具权限` : `${connection.name} tool permissions`}
+            description={zh ? '这个应用的全部工具及其默认权限。' : 'All tools of this app and their default permissions.'}
+            hint={zh ? '这里显示默认权限；每位同事的权限在同事详情的“工具权限”里单独设置。' : 'Default permissions are shown here. Set each teammate’s permissions in their tool permissions.'}
+            error={error}
+            tools={tools}
+            loading={busy}
+            onRetry={() => void loadTools(connection.connection_id)}
+            modeOf={(t) => effectiveToolMode(t)}
+          />
         </section>
       )}
 
