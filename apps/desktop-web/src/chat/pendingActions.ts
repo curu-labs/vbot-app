@@ -38,6 +38,6 @@ export async function submitPendingAction(
 }
 
 export function pendingActionError(error: unknown): string {
-  if (error instanceof RpcError) return error.message.replace(/^\[-?\d+\]\s*/, '');
+  if (error instanceof RpcError) return error.message.replace(/^\[[^\]]+\]\s*/, '');
   return error instanceof Error ? error.message : I18n.isZh() ? '提交失败，请重试。' : 'Submission failed. Please try again.';
 }

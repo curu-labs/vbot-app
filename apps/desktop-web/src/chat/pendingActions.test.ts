@@ -24,7 +24,7 @@ const question: PendingActionView = {
 };
 
 test('a failed conflict check must never imply that the pending item was resolved', async () => {
-  const offline = new RpcError('approval.respond', -32009, '电脑已离线');
+  const offline = new RpcError('approval.respond', 'conflict', '电脑已离线', 409);
   const reject = async () => { throw offline; };
   await assert.rejects(submitPendingAction('a', reject, reject), offline);
   await assert.rejects(submitPendingAction('a', reject, async () => ({ items: [approval] })), offline);
@@ -112,10 +112,9 @@ let offline = false;
 const calls: string[] = [];
 bridge.callCloudRpc = async <T>(method: string, params?: Record<string, unknown>) => {
   if (method === 'session.history') return { pending_actions: items, messages: [], session: { session_id: 's' } } as T;
-  if (method === 'session.subscribe') return {} as T;
   if (method === 'pending.list') return { items } as T;
   calls.push(method);
-  if (offline) throw new BridgeRpcError(method, -32009, '电脑已离线');
+  if (offline) throw new BridgeRpcError(method, 'conflict', '电脑已离线', 409);
   return { ok: true, action_id: params?.action_id } as T;
 };
 

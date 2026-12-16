@@ -50,7 +50,7 @@ const accountErrors = new Map([
 function noticeText(value: Notice, zh: boolean) {
   if (Array.isArray(value)) return value[zh ? 0 : 1];
   if (zh) return value;
-  const prefix = value.match(/^\[-?\d+\]\s*/)?.[0] ?? '';
+  const prefix = value.match(/^\[[^\]]+\]\s*/)?.[0] ?? '';
   const message = value.slice(prefix.length);
   return prefix + (accountErrors.get(message) ?? message
     .replace(/^模型列表探测失败 \(HTTP (\d+)\)/, 'Could not fetch models (HTTP $1)')

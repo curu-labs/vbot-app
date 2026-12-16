@@ -161,9 +161,9 @@ export function AdminConsolePage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: loginUser.trim(), password: loginPass }),
       });
-      const body = (await resp.json().catch(() => ({}))) as { token?: string; error?: string };
+      const body = (await resp.json().catch(() => ({}))) as { token?: string; error?: string; message?: string };
       if (!resp.ok || !body.token) {
-        throw new Error(body.error || (zh ? '用户名或密码错误' : 'Invalid username or password'));
+        throw new Error(body.message || body.error || (zh ? '用户名或密码错误' : 'Invalid username or password'));
       }
       controller.updateConfig({ authToken: body.token });
       controller.connect();

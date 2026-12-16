@@ -916,6 +916,7 @@ export function AdminConsoleSection({
                           await controller.callCloudRpc('admin.machines.control', {
                             org_id: u.org_id,
                             user_id: u.user_id,
+                            machine_id: u.machine_id,
                             action: act,
                           });
                           return act === 'stop'

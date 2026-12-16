@@ -1,5 +1,5 @@
 /**
- * VBot client API, contract C2 v2.0.2.
+ * VBot client API, contract C2 v3.0.0 (HTTP REST + SSE).
  *
  * The single source is `vbot-controld/api/` (README.md + golden_vectors.json);
  * these are its TypeScript wire shapes. `c2.test.ts` checks the shapes below
@@ -7,22 +7,20 @@
  * keep each shape and its interface in step.
  */
 
-export const C2_VERSION = '2.0.2';
+export const C2_VERSION = '3.0.0';
 
-// ── Errors (C2 §1.2) ─────────────────────────────────────────────────────────
+// ── Errors (C2 v3: `{ code, message, request_id }` with an HTTP status) ─────────────────────────────────────────────────────────
 
 export const C2ErrorCode = {
-  ParseError: -32700,
-  InvalidRequest: -32600,
-  MethodNotFound: -32601,
-  InvalidParams: -32602,
-  InternalError: -32603,
-  Unauthorized: -32001,
-  Forbidden: -32003,
-  NotFound: -32004,
-  Conflict: -32009,
-  QuotaExceeded: -32029,
+  InvalidArgument: 'invalid_argument',
+  Unauthorized: 'unauthorized',
+  Forbidden: 'forbidden',
+  NotFound: 'not_found',
+  Conflict: 'conflict',
+  QuotaExceeded: 'quota_exceeded',
+  InternalError: 'internal_error',
 } as const;
+export type C2ErrorCodeValue = (typeof C2ErrorCode)[keyof typeof C2ErrorCode];
 
 // ── RPC shapes (C2 §2, §3) ───────────────────────────────────────────────────
 
@@ -557,9 +555,10 @@ const backgroundTaskView: Shape<BackgroundTaskView> = {
 };
 
 export const C2_SHAPES = {
-  rpc: {
+  // Request shapes omit the parameters that travel in the URL path.
+  rest: {
     'turn.submit': {
-      params: { session_id: 'req', prompt: 'req', attachments: ['opt', attachmentInput], client_message_id: 'opt' } satisfies Shape<TurnSubmitParams>,
+      params: { prompt: 'req', attachments: ['opt', attachmentInput], client_message_id: 'opt' } satisfies Shape<Omit<TurnSubmitParams, 'session_id'>>,
       result: { inbox_id: 'req', message_id: 'req', queued: 'req' } satisfies Shape<TurnSubmitResult>,
     },
     'session.history': {
@@ -597,17 +596,17 @@ export const C2_SHAPES = {
       } satisfies Shape<SessionStreamResult>,
     },
     'device.set_grant': {
-      params: { runner_id: 'req', grant: 'req', name: 'opt' } satisfies Shape<DeviceSetGrantParams>,
+      params: { grant: 'req', name: 'opt' } satisfies Shape<Omit<DeviceSetGrantParams, 'runner_id'>>,
       result: { device: ['req', deviceView] } satisfies Shape<DeviceSetGrantResult>,
     },
     'approval.respond': {
-      params: { action_id: 'req', decision: 'req', modified_arguments: 'opt', feedback: 'opt', remember_scope: 'opt' } satisfies Shape<ApprovalRespondParams>,
+      params: { decision: 'req', modified_arguments: 'opt', feedback: 'opt', remember_scope: 'opt' } satisfies Shape<Omit<ApprovalRespondParams, 'action_id'>>,
     },
     'question.respond': {
-      params: { action_id: 'req', answers: 'req', feedback: 'opt' } satisfies Shape<QuestionRespondParams>,
+      params: { answers: 'req', feedback: 'opt' } satisfies Shape<Omit<QuestionRespondParams, 'action_id'>>,
     },
     'takeover.release': {
-      params: { bot_id: 'req', conn_id: 'req', note: 'opt' } satisfies Shape<TakeoverReleaseParams>,
+      params: { conn_id: 'req', note: 'opt' } satisfies Shape<Omit<TakeoverReleaseParams, 'bot_id'>>,
     },
     'takeover.acquire': {
       result: {

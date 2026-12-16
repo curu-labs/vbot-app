@@ -1,8 +1,8 @@
 /**
- * VBot cloud session transport over WebSocket JSON-RPC 2.0
+ * VBot cloud session transport over HTTP REST + SSE
  *
- * Connects `@vbot/ui` to `vbot-controld` (`/ws/client`, client contract C2
- * v2.0.2 — `vbot-controld/api/`) and translates its JSON-RPC into the webview
+ * Connects `@vbot/ui` to `vbot-controld` (`/api/v1/...`, client contract C2
+ * v3.0.0 — `vbot-controld/api/`) and translates its REST/SSE into the webview
  * HostToWebviewMessage / RuntimeEvent protocol the UI consumes.
  *
  * Each digital employee (bot) has exactly one resident session. The main chat
@@ -27,7 +27,6 @@ import {
 import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/shared/rpc';
 import I18n from '@vbot/ui/i18n';
 import {
-  C2ErrorCode,
   isStreamDetailKind,
   type ActionRespondResult,
   type ApprovalRespondParams,
@@ -62,7 +61,8 @@ import { uploadChatFiles } from './chat/attachments.ts';
 import { readCloudFile, visibleWorkspacePath } from './transport/cloudFiles.ts';
 import { canRememberAction, missingRequiredAnswer, pendingActionError, submitPendingAction, type PendingCard } from './chat/pendingActions.ts';
 import { mergeTasks } from './chat/work.ts';
-import { buildClientWsUrl, clientWsProtocols, cloudRpcTimeoutMs, RpcError } from './transport/socket.ts';
+import { cloudRpcTimeoutMs, restCall, RpcError } from './transport/socket.ts';
+import { streamSessionEvents } from './transport/sse.ts';
 import {
   OpenDrafts,
   SessionInbox,
@@ -112,25 +112,6 @@ export interface CloudRunnerSummary {
 
 /** The resident session of a bot (C2 `SessionView`). */
 export type CloudSessionSummary = SessionView;
-
-interface JsonRpcResponse {
-  jsonrpc: '2.0';
-  id?: string | number;
-  method?: string;
-  params?: unknown;
-  result?: unknown;
-  error?: { code: number; message: string };
-}
-
-export interface SocketLike {
-  readonly readyState: number;
-  onopen: ((ev: unknown) => void) | null;
-  onmessage: ((ev: { data: unknown }) => void) | null;
-  onclose: ((ev: unknown) => void) | null;
-  onerror: ((ev: unknown) => void) | null;
-  send(data: string): void;
-  close(): void;
-}
 
 /** The persistent cloud computer as `machine.status` reports it (`machine`). */
 export interface CloudSandboxSummary {
@@ -203,8 +184,6 @@ export type SessionEventListener = (event: SessionEventFrame<string, Record<stri
 
 export interface CloudBotBridgeOptions {
   initialConfig?: Partial<CloudBotConfig>;
-  /** Opens the client socket; `protocols` carry the C2 subprotocol and the JWT. */
-  createSocket?: (wsUrl: string, protocols: string[]) => SocketLike;
   emitToUi?: (wireMessage: unknown) => void;
   fetchImpl?: typeof fetch;
   autoConnect?: boolean;
@@ -214,7 +193,6 @@ export interface CloudBotBridgeOptions {
 }
 
 const STORAGE_KEY = 'vcoder.cloudBot.config.v1';
-const WS_OPEN = 1;
 /**
  * The platform gateway's models as of agent-core v0.3. The server's `llm.models`
  * replaces these on connect; they only cover a server that does not answer it.
@@ -377,7 +355,13 @@ export class CloudBotBridgeController {
   }
 
   private config: CloudBotConfig;
-  private socket: SocketLike | null = null;
+  /** Aborts the requests of the current connection generation. */
+  private connectionAbort: AbortController | null = null;
+  /** The one live SSE stream (of the active session). */
+  private sseAbort: AbortController | null = null;
+  private sseSessionId: string | null = null;
+  private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private sseReconnectAttempts = 0;
   private connectionStatus: ConnectionStatus = 'disconnected';
   private lastError: string | null = null;
   private sessions: CloudSessionSummary[] = [];
@@ -399,16 +383,6 @@ export class CloudBotBridgeController {
   };
   private cachedSnapshot: CloudBotSnapshot | null = null;
 
-  private rpcSeq = 0;
-  private pendingRpc = new Map<
-    string,
-    {
-      method: string;
-      resolve: (val: unknown) => void;
-      reject: (err: Error) => void;
-      timer: ReturnType<typeof setTimeout>;
-    }
-  >();
   private subscribedSeqBySession = new Map<string, number>();
   private subscribedSessions = new Set<string>();
   private gappedSessions = new Set<string>();
@@ -440,7 +414,6 @@ export class CloudBotBridgeController {
   private listeners = new Set<() => void>();
   private sessionEventListeners = new Set<SessionEventListener>();
 
-  private readonly createSocket: (wsUrl: string, protocols: string[]) => SocketLike;
   private readonly emitToUi: (wireMessage: unknown) => void;
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly persistConfig: boolean;
@@ -448,9 +421,6 @@ export class CloudBotBridgeController {
   constructor(options: CloudBotBridgeOptions = {}) {
     this.config = resolveInitialCloudBotConfig(options.initialConfig);
     this.persistConfig = options.persistConfig !== false;
-    this.createSocket =
-      options.createSocket ??
-      ((wsUrl: string, protocols: string[]) => new WebSocket(wsUrl, protocols) as unknown as SocketLike);
     this.emitToUi =
       options.emitToUi ??
       ((wireMessage: unknown) => {
@@ -552,16 +522,7 @@ export class CloudBotBridgeController {
     this.connectionGeneration += 1;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
-    const previous = this.socket;
-    this.socket = null;
-    if (previous) {
-      previous.onopen = null;
-      previous.onclose = null;
-      previous.onerror = null;
-      previous.onmessage = null;
-      try { previous.close(); } catch { /* already closed */ }
-    }
-    this.rejectAllPendingRpc(new Error('Cloud connection changed'));
+    this.abortConnection();
     this.clearConnectionState();
     this.auth = {
       ssoEnabled: false, devLoginEnabled: false, localLoginEnabled: null, providerName: 'Enterprise SSO',
@@ -629,22 +590,7 @@ export class CloudBotBridgeController {
         sandboxPoolReady: Boolean(data.sandbox_pool_ready),
       };
       if (this.auth.authRequired && !this.config.authToken.trim()) {
-        if (this.reconnectTimer) {
-          clearTimeout(this.reconnectTimer);
-          this.reconnectTimer = null;
-        }
-        if (this.socket) {
-          const prev = this.socket;
-          this.socket = null;
-          prev.onclose = null;
-          prev.onerror = null;
-          prev.onmessage = null;
-          try {
-            prev.close();
-          } catch {
-            // ignore
-          }
-        }
+        this.abortConnection();
         this.connectionStatus = 'disconnected';
         this.lastError = loginPrompt(this.auth);
       }
@@ -701,34 +647,24 @@ export class CloudBotBridgeController {
     this.sendHostMessage({ type: 'historySessions', data: [] });
   }
 
-  async refreshIdentity(): Promise<void> {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return;
-    const generation = this.connectionGeneration;
-    try {
-      const who = await this.callCloudRpc<{
-        org_id?: string;
-        user_id?: string;
-        name?: string;
-        email?: string;
-        sandbox_pool_ready?: boolean;
-      }>('auth.whoami', {});
-      if (generation !== this.connectionGeneration || this.disposed) return;
-      this.auth = {
-        ...this.auth,
-        orgId: who.org_id ?? null,
-        userId: who.user_id ?? null,
-        displayName: who.name ?? null,
-        email: who.email ?? null,
-        sandboxPoolReady: Boolean(who.sandbox_pool_ready ?? this.auth.sandboxPoolReady),
-      };
-      this.notifyListeners();
-    } catch {
-      // transient; the next connect retries
-    }
+  /** Cancels the connection's requests, its SSE stream and every pending retry. */
+  private abortConnection(): void {
+    this.connectionAbort?.abort();
+    this.connectionAbort = null;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.stopSessionStream();
   }
 
+  private http(): typeof fetch {
+    if (!this.fetchImpl) throw new Error('fetch is unavailable');
+    return this.fetchImpl;
+  }
+
+  /** Connecting is stateless over REST: `GET /api/v1/auth/me` proves the server and the token. */
   connect(): void {
     if (this.disposed) return;
+    this.abortConnection();
     if (!this.config.serverUrl.trim()) {
       this.connectionStatus = 'disconnected';
       this.notifyListeners();
@@ -740,42 +676,33 @@ export class CloudBotBridgeController {
       this.notifyListeners();
       return;
     }
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.socket) {
-      const prev = this.socket;
-      this.socket = null;
-      prev.onclose = null;
-      prev.onerror = null;
-      prev.onmessage = null;
-      try {
-        prev.close();
-      } catch {
-        // ignore
-      }
-    }
 
+    const abort = new AbortController();
+    this.connectionAbort = abort;
     this.connectionStatus = this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
     this.notifyListeners();
+    void this.probeConnection(this.connectionGeneration, abort.signal);
+  }
 
-    // The JWT travels in Sec-WebSocket-Protocol, never in the URL (C2 §1.1).
-    const wsUrl = buildClientWsUrl(this.config.serverUrl);
-    let ws: SocketLike;
+  private async probeConnection(generation: number, signal: AbortSignal): Promise<void> {
+    const stale = () => signal.aborted || generation !== this.connectionGeneration || this.disposed;
     try {
-      ws = this.createSocket(wsUrl, clientWsProtocols(this.config.authToken));
-    } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
-      this.scheduleReconnect();
-      return;
-    }
-
-    this.socket = ws;
-    let opened = false;
-    ws.onopen = () => {
-      if (this.socket !== ws) return;
-      opened = true;
+      const who = await restCall<{
+        org_id?: string;
+        user_id?: string;
+        name?: string;
+        email?: string;
+        sandbox_pool_ready?: boolean;
+      }>(this.http(), buildServerHttpOrigin(this.config.serverUrl), this.config.authToken, 'auth.whoami', {}, cloudRpcTimeoutMs('auth.whoami', {}), signal);
+      if (stale()) return;
+      this.auth = {
+        ...this.auth,
+        orgId: who.org_id ?? null,
+        userId: who.user_id ?? null,
+        displayName: who.name ?? null,
+        email: who.email ?? null,
+        sandboxPoolReady: Boolean(who.sandbox_pool_ready ?? this.auth.sandboxPoolReady),
+      };
       this.connectionStatus = 'connected';
       this.lastError = null;
       this.reconnectAttempts = 0;
@@ -783,81 +710,35 @@ export class CloudBotBridgeController {
       this.notifyListeners();
 
       void this.syncUserLLMConfig();
-      void this.refreshIdentity();
       void this.refreshSessions();
       if (this.activeSessionId) {
         // Reopen through history: events missed while disconnected may include
         // transient message deltas that no replay brings back.
         void this.openSession(this.activeSessionId).catch(() => undefined);
       }
-    };
-
-    ws.onmessage = (ev) => {
-      if (this.socket !== ws || typeof ev.data !== 'string') return;
-      this.handleInboundWsFrame(ev.data);
-    };
-
-    ws.onerror = () => {
-      if (this.socket !== ws) return;
-      this.lastError = (I18n.isZh() ? `无法连接到云端控制面 (${this.config.serverUrl})` : `Can't connect to the cloud control plane (${this.config.serverUrl})`);
-      this.notifyListeners();
-    };
-
-    ws.onclose = () => {
-      if (this.socket !== ws) return;
-      this.socket = null;
-      for (const sid of this.subscribedSeqBySession.keys()) {
-        this.gappedSessions.add(sid);
-      }
-      this.rejectAllPendingRpc(new Error('WebSocket connection closed'));
-      if (opened || !this.config.authToken.trim()) {
-        this.scheduleReconnect();
-        return;
-      }
-      // 浏览器 WebSocket 拿不到握手的 401：用 HTTP RPC 探测令牌是否被拒，被拒就别再无限重试。
-      const generation = this.connectionGeneration;
-      void this.probeTokenRejected().then((rejected) => {
-        if (generation !== this.connectionGeneration || this.disposed || this.socket) return;
-        if (!rejected) {
-          this.scheduleReconnect();
-          return;
-        }
-        this.connectionStatus = 'disconnected';
-        this.lastError = I18n.isZh() ? '登录已失效，请重新登录。' : 'Your session has expired. Please sign in again.';
-        this.notifyListeners();
-      });
-    };
+    } catch (err) {
+      if (stale()) return;
+      if (err instanceof RpcError && err.isUnauthorized) return this.handleUnauthorized();
+      this.lastError = err instanceof RpcError
+        ? err.message
+        : (I18n.isZh() ? `无法连接到云端控制面 (${this.config.serverUrl})` : `Can't connect to the cloud control plane (${this.config.serverUrl})`);
+      this.scheduleReconnect();
+    }
   }
 
-  /** `POST /rpc auth.whoami` with the token as a Bearer header: true when the server rejects it. */
-  private async probeTokenRejected(): Promise<boolean> {
-    if (!this.fetchImpl) return false;
-    try {
-      const res = await this.fetchImpl(`${buildServerHttpOrigin(this.config.serverUrl)}/rpc`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.config.authToken.trim()}`,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 'auth_probe', method: 'auth.whoami', params: {} }),
-      });
-      if (res.status === 401) return true;
-      const body = (await res.json().catch(() => null)) as JsonRpcResponse | null;
-      return body?.error?.code === C2ErrorCode.Unauthorized;
-    } catch {
-      return false;
-    }
+  /** The server rejected the token: stop everything instead of retrying into a 401 storm. */
+  private handleUnauthorized(): void {
+    this.abortConnection();
+    this.connectionStatus = 'disconnected';
+    this.lastError = this.config.authToken.trim()
+      ? (I18n.isZh() ? '登录已失效，请重新登录。' : 'Your session has expired. Please sign in again.')
+      : loginPrompt(this.auth);
+    this.notifyListeners();
   }
 
   dispose(): void {
     this.disposed = true;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.rejectAllPendingRpc(new Error('Bridge disposed'));
-    if (this.socket) {
-      this.socket.onclose = null;
-      this.socket.close();
-      this.socket = null;
-    }
+    this.abortConnection();
   }
 
   private scheduleReconnect(): void {
@@ -872,91 +753,123 @@ export class CloudBotBridgeController {
     }, delay);
   }
 
-  private rejectAllPendingRpc(err: Error): void {
-    for (const [, entry] of this.pendingRpc) {
-      clearTimeout(entry.timer);
-      entry.reject(err);
-    }
-    this.pendingRpc.clear();
-  }
-
   /**
-   * Calls a C2 method. A JSON-RPC error rejects with `RpcError`, keeping its
-   * code (e.g. -32009 conflict, -32029 quota) for callers to branch on.
+   * Calls a C2 method over REST. A non-2xx answer rejects with `RpcError`, keeping its
+   * code and HTTP status (e.g. `conflict`/409, `quota_exceeded`/429) for callers to branch on.
    */
   async callCloudRpc<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
     timeoutMs = cloudRpcTimeoutMs(method, params),
   ): Promise<T> {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) {
+    if (this.connectionStatus !== 'connected') {
       throw new Error(I18n.isZh() ? '尚未连接到云端控制面' : 'Not connected to the cloud control plane.');
     }
     const generation = this.connectionGeneration;
-    this.rpcSeq += 1;
-    const id = `c_${this.rpcSeq}`;
-    const payload = JSON.stringify({
-      jsonrpc: '2.0',
-      id,
-      method,
-      params,
-    });
-
-    const result = await new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingRpc.delete(id);
-        reject(new Error(`RPC ${method} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      this.pendingRpc.set(id, {
-        method,
-        resolve: (v) => resolve(v as T),
-        reject,
-        timer,
-      });
-      this.socket!.send(payload);
-    });
-    if (generation !== this.connectionGeneration) throw new Error('Cloud connection changed');
-    return result;
+    try {
+      const result = await restCall<T>(
+        this.http(), buildServerHttpOrigin(this.config.serverUrl), this.config.authToken,
+        method, params, timeoutMs, this.connectionAbort?.signal,
+      );
+      if (generation !== this.connectionGeneration) throw new Error('Cloud connection changed');
+      return result;
+    } catch (err) {
+      if (err instanceof RpcError && err.isUnauthorized && generation === this.connectionGeneration) this.handleUnauthorized();
+      throw err;
+    }
   }
 
-  private handleInboundWsFrame(raw: string): void {
-    let frame: JsonRpcResponse;
-    try {
-      frame = JSON.parse(raw) as JsonRpcResponse;
-    } catch {
-      return;
-    }
+  // ── Session event stream (SSE) ─────────────────────────────────────────────
+  // One stream at a time, for the active session: HTTP/1.1 allows ~6 connections per origin.
 
-    if (frame.id !== undefined && frame.method === undefined) {
-      const key = String(frame.id);
-      const pending = this.pendingRpc.get(key);
-      if (!pending) return;
-      clearTimeout(pending.timer);
-      this.pendingRpc.delete(key);
-      if (frame.error) {
-        pending.reject(new RpcError(pending.method, frame.error.code, frame.error.message));
-      } else {
-        pending.resolve(frame.result);
-      }
-      return;
-    }
+  private startSessionStream(sessionId: string): void {
+    if (!sessionId || this.disposed || this.connectionStatus !== 'connected') return;
+    if (this.sseAbort && this.sseSessionId === sessionId) return;
+    this.stopSessionStream();
+    const abort = new AbortController();
+    this.sseAbort = abort;
+    this.sseSessionId = sessionId;
+    const generation = this.connectionGeneration;
+    void streamSessionEvents({
+      fetchImpl: this.http(),
+      baseUrl: buildServerHttpOrigin(this.config.serverUrl),
+      authToken: this.config.authToken,
+      sessionId,
+      afterSeq: this.subscribedSeqBySession.get(sessionId) ?? 0,
+      signal: abort.signal,
+      onOpen: () => {
+        if (this.sseAbort !== abort) return;
+        this.subscribedSessions.add(sessionId);
+        this.sseReconnectAttempts = 0;
+      },
+      onEvent: (evt) => {
+        if (this.sseAbort === abort) this.handleSessionEvent(evt);
+      },
+    }).then(
+      () => this.onSessionStreamEnded(abort, sessionId, generation),
+      (err: unknown) => this.onSessionStreamEnded(abort, sessionId, generation, err),
+    );
+  }
 
-    if (frame.method === 'session.event' && frame.params) {
-      const evt = frame.params as SessionEventFrame;
-      const pendingBuf = this.pendingHistoryBuffers.get(evt.session_id);
-      if (pendingBuf) {
-        pendingBuf.events.push(evt);
+  /** Stops the stream on purpose; its session may have missed events, so it is gapped. */
+  private stopSessionStream(): void {
+    if (this.sseReconnectTimer) clearTimeout(this.sseReconnectTimer);
+    this.sseReconnectTimer = null;
+    const sessionId = this.sseSessionId;
+    this.sseAbort?.abort();
+    this.sseAbort = null;
+    this.sseSessionId = null;
+    if (sessionId) {
+      this.subscribedSessions.delete(sessionId);
+      this.gappedSessions.add(sessionId);
+    }
+  }
+
+  private onSessionStreamEnded(abort: AbortController, sessionId: string, generation: number, err?: unknown): void {
+    if (this.sseAbort !== abort) return; // replaced or stopped on purpose
+    this.sseAbort = null;
+    this.sseSessionId = null;
+    this.subscribedSessions.delete(sessionId);
+    this.gappedSessions.add(sessionId);
+    if (generation !== this.connectionGeneration || this.disposed) return;
+    if (err instanceof RpcError) {
+      if (err.isUnauthorized) return this.handleUnauthorized();
+      // A client error (missing session, forbidden) will not heal by retrying.
+      if (err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+        this.lastError = err.message;
+        this.notifyListeners();
         return;
       }
-      const prevSeq = this.subscribedSeqBySession.get(evt.session_id) ?? 0;
-      // Transient kinds (message_delta, activity) may come without a seq of their own.
-      if (typeof evt.seq === 'number' && evt.seq > 0) {
-        // Replay may include the last acknowledged event; never apply it twice.
-        if (evt.seq <= prevSeq) return;
-        this.subscribedSeqBySession.set(evt.session_id, evt.seq);
-      }
-      this.translateSessionEvent(evt);
     }
+    this.scheduleSessionStreamReconnect(sessionId);
+  }
+
+  /** Reopens through `history` first: the gap may hold transient deltas no replay brings back. */
+  private scheduleSessionStreamReconnect(sessionId: string): void {
+    if (this.disposed || this.sseReconnectTimer) return;
+    const delay = Math.min(5_000, 400 * Math.pow(2, this.sseReconnectAttempts));
+    this.sseReconnectAttempts += 1;
+    this.sseReconnectTimer = setTimeout(() => {
+      this.sseReconnectTimer = null;
+      if (this.disposed || this.connectionStatus !== 'connected' || this.activeSessionId !== sessionId) return;
+      this.openSession(sessionId).catch(() => this.scheduleSessionStreamReconnect(sessionId));
+    }, delay);
+  }
+
+  private handleSessionEvent(evt: SessionEventFrame): void {
+    const pendingBuf = this.pendingHistoryBuffers.get(evt.session_id);
+    if (pendingBuf) {
+      pendingBuf.events.push(evt);
+      return;
+    }
+    const prevSeq = this.subscribedSeqBySession.get(evt.session_id) ?? 0;
+    // Transient kinds (message_delta, activity) may come without a seq of their own.
+    if (typeof evt.seq === 'number' && evt.seq > 0) {
+      // Replay may include the last acknowledged event; never apply it twice.
+      if (evt.seq <= prevSeq) return;
+      this.subscribedSeqBySession.set(evt.session_id, evt.seq);
+    }
+    this.translateSessionEvent(evt);
   }
 
   private sendHostMessage(msg: HostToWebviewMessage): void {
@@ -969,7 +882,7 @@ export class CloudBotBridgeController {
   }
 
   async refreshSessions(): Promise<CloudSessionSummary[]> {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return this.sessions;
+    if (this.connectionStatus !== 'connected') return this.sessions;
     const generation = this.connectionGeneration;
     try {
       const res = await this.callCloudRpc<{ sessions?: SessionView[] }>('session.list', { limit: 100 });
@@ -1003,28 +916,15 @@ export class CloudBotBridgeController {
     this.sendHostMessage({ type: 'historySessions', data: histSessions });
   }
 
-  private async ensureSubscribed(sessionId: string): Promise<void> {
-    if (!sessionId || this.subscribedSessions.has(sessionId)) return;
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return;
-    const generation = this.connectionGeneration;
-    const afterSeq = this.subscribedSeqBySession.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
-    const subRes = await this.callCloudRpc<{ last_seq?: number }>('session.subscribe', {
-      session_id: sessionId,
-      after_seq: afterSeq,
-    });
-    if (generation !== this.connectionGeneration || this.disposed) return;
-    this.subscribedSessions.add(sessionId);
-    if (typeof subRes?.last_seq === 'number') {
-      this.subscribedSeqBySession.set(
-        sessionId,
-        Math.max(this.subscribedSeqBySession.get(sessionId) ?? 0, subRes.last_seq),
-      );
-    }
+  /** Only the active session streams; a pending reconnect reopens it through `history`. */
+  private ensureSubscribed(sessionId: string): void {
+    if (sessionId === this.activeSessionId && !this.sseReconnectTimer) this.startSessionStream(sessionId);
   }
 
   resetActiveSession(): void {
     this.sessionSelectionGeneration += 1;
     this.activeSessionId = null;
+    this.stopSessionStream();
     this.notifyListeners();
     this.sendHostMessage({ type: 'currentSession', data: { sessionId: null } });
   }
@@ -1295,21 +1195,7 @@ export class CloudBotBridgeController {
       }
       drainBufferedEvents();
 
-      if (!this.subscribedSessions.has(sessionId)) {
-        const afterSeq = this.subscribedSeqBySession.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
-        const subRes = await this.callCloudRpc<{ last_seq?: number }>('session.subscribe', {
-          session_id: sessionId,
-          after_seq: afterSeq,
-        });
-        if (selectionGeneration !== this.sessionSelectionGeneration) return;
-        this.subscribedSessions.add(sessionId);
-        if (typeof subRes?.last_seq === 'number') {
-          this.subscribedSeqBySession.set(
-            sessionId,
-            Math.max(this.subscribedSeqBySession.get(sessionId) ?? 0, subRes.last_seq),
-          );
-        }
-      }
+      if (selectionGeneration === this.sessionSelectionGeneration) this.startSessionStream(sessionId);
     } catch (error) {
       drainBufferedEvents();
       // A rejected history load from the previous workspace must not clear the
@@ -1374,7 +1260,7 @@ export class CloudBotBridgeController {
       }
     }
 
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return;
+    if (this.connectionStatus !== 'connected') return;
     const generation = this.connectionGeneration;
     await this.syncPlatformModels(generation);
     try {
@@ -1566,7 +1452,7 @@ export class CloudBotBridgeController {
     inbox.submit(localId, prompt, queued);
     if (queued) this.emitQueueSnapshot(sessionId);
     try {
-      await this.ensureSubscribed(sessionId);
+      this.ensureSubscribed(sessionId);
       const res = await this.callCloudRpc<TurnSubmitResult>('turn.submit', {
         session_id: sessionId,
         prompt,
