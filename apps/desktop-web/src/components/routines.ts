@@ -111,6 +111,7 @@ export function existingRoutine(seed: RoutineSeed, schedules: BotSchedule[]) {
   });
 }
 
+/** 组装保存例行工作的请求体（SaveScheduleInput）；员工 id 走路径参数，取 draft.botId。 */
 export function routinePayload(draft: RoutineDraft, zh: boolean, now = Date.now()) {
   if (!draft.botId || !draft.name.trim() || !draft.task.trim()) {
     throw new Error(zh ? '请选择同事并填写名称和工作内容。' : 'Choose a teammate and enter a name and instructions.');
@@ -120,7 +121,6 @@ export function routinePayload(draft: RoutineDraft, zh: boolean, now = Date.now(
   }
   const input = {
     ...(draft.id && { schedule_id: draft.id }),
-    bot_id: draft.botId,
     name: draft.name.trim(),
     prompt: [draft.task.trim(), deliveryNote(draft, zh)].filter(Boolean).join('\n\n'),
     enabled: draft.enabled,
@@ -155,7 +155,8 @@ export function routinePayload(draft: RoutineDraft, zh: boolean, now = Date.now(
 }
 
 // A state change must not re-encode custom configuration, prompt text or locale.
+// 员工 id 走路径参数（item.bot_id），请求体不再携带。
 export function togglePayload(item: BotSchedule) {
-  const { schedule_id, bot_id, name, prompt, enabled, cron_expr, interval_minutes, once_at_ms } = item;
-  return { schedule_id, bot_id, name, prompt, enabled: !enabled, cron_expr, interval_minutes, once_at_ms };
+  const { schedule_id, name, prompt, enabled, cron_expr, interval_minutes, once_at_ms } = item;
+  return { schedule_id, name, prompt, enabled: !enabled, cron_expr, interval_minutes, once_at_ms };
 }

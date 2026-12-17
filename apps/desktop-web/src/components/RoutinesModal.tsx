@@ -4,7 +4,10 @@ import { Button } from '@vbot/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@vbot/ui/components/dialog';
 import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
-import type { BotReminder, BotSchedule, BotSummary } from '../botClient.ts';
+import type { BotSummary } from '../botClient.ts';
+import { botsApi, sessionApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import { BotAvatar } from './BotAvatar.tsx';
 import { ConfirmAction } from './ConfirmAction';
@@ -14,6 +17,9 @@ import {
 } from './routines.ts';
 
 export type { RoutineSeed } from './routines.ts';
+
+type BotSchedule = components['schemas']['Schedule'];
+type BotReminder = components['schemas']['ReminderView'];
 
 interface RoutinesModalProps {
   open: boolean;
@@ -170,16 +176,15 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
     let current = true;
     setResults({});
     for (const id of JSON.parse(roster) as string[]) {
-      void controller.callCloudRpc<{ schedules: BotSchedule[]; reminders?: BotReminder[] }>('bot.schedules.list', { bot_id: id })
+      void botsApi.listBotSchedules(controller.api, id)
         .then((res) => {
           if (!current) return;
-          if (!Array.isArray(res?.schedules)) throw new Error('Missing schedule list');
           if (seed.current?.botId === id) {
             const existing = existingRoutine(seed.current, res.schedules);
             if (existing) setDraft(editRoutine(existing));
             seed.current = undefined;
           }
-          const reminders = Array.isArray(res.reminders) ? res.reminders : [];
+          const reminders = res.reminders ?? [];
           setResults((prev) => ({ ...prev, [id]: { schedules: res.schedules, reminders } }));
         })
         .catch(() => {
@@ -222,36 +227,35 @@ function RoutinesDialog({ onClose, controller, bots, initial, onJumpToBot }: Omi
       setStatus(message);
       setRevision((n) => n + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
   };
 
   const save = async (value: RoutineDraft | BotSchedule) => {
-    const payload = 'schedule_id' in value ? togglePayload(value) : routinePayload(value, zh);
-    const result = await controller.callCloudRpc<BotSchedule>('bot.schedules.save', payload);
-    if (!result?.schedule_id) throw new Error(zh ? '尚未收到保存结果，请先刷新例行工作。' : 'Save not confirmed. Refresh your routines before retrying.');
+    // 员工 id 走路径参数：已有任务取 bot_id，新建 / 编辑的草稿取 botId。
+    const [botId, body] = 'schedule_id' in value
+      ? [value.bot_id, togglePayload(value)]
+      : [value.botId, routinePayload(value, zh)];
+    const result = await botsApi.saveBotSchedule(controller.api, botId, body);
+    if (!result.schedule_id) throw new Error(zh ? '尚未收到保存结果，请先刷新例行工作。' : 'Save not confirmed. Refresh your routines before retrying.');
     return [result.name, result.enabled ? (next(result) || (zh ? '已保存' : 'Saved')) : (zh ? '已暂停' : 'Paused')].join(' · ');
   };
 
   const doAction = (action: Action) => mutate(async () => {
     if (action.kind === 'cancel_reminder') {
-      await controller.callCloudRpc('queue.remove', {
-        session_id: action.bot.session_id,
-        inbox_id: action.reminder.inbox_id,
-      });
+      await sessionApi.removeQueuedMessage(controller.api, action.bot.session_id, action.reminder.inbox_id);
       return zh ? '已取消提醒' : 'Reminder cancelled';
     }
     const { item, kind } = action;
-    const params = { bot_id: item.bot_id, schedule_id: item.schedule_id };
     if (kind === 'delete') {
-      const result = await controller.callCloudRpc<{ deleted: boolean }>('bot.schedules.delete', params);
-      if (!result?.deleted) throw new Error(zh ? '删除结果未确认，请刷新例行工作。' : 'Deletion unconfirmed. Refresh routines.');
+      const result = await botsApi.deleteBotSchedule(controller.api, item.bot_id, item.schedule_id);
+      if (!result.deleted) throw new Error(zh ? '删除结果未确认，请刷新例行工作。' : 'Deletion unconfirmed. Refresh routines.');
       return zh ? '已删除例行工作' : 'Routine deleted';
     }
-    const result = await controller.callCloudRpc<{ queued: boolean }>('bot.schedules.run_now', params);
-    if (!result?.queued) throw new Error(zh ? '尚未确认是否已加入队列。' : 'Queueing has not been confirmed.');
+    const result = await botsApi.runBotScheduleNow(controller.api, item.bot_id, item.schedule_id);
+    if (!result.queued) throw new Error(zh ? '尚未确认是否已加入队列。' : 'Queueing has not been confirmed.');
     return zh ? '已加入同事的工作队列，请在对话中查看进展。' : 'Queued. Check progress in the conversation.';
   });
 

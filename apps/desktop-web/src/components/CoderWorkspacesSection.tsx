@@ -6,6 +6,11 @@ import { cn } from '@vbot/ui/lib/utils';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
+import { coderApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
+
+type Schemas = components['schemas'];
 
 interface CoderWorkspacesSectionProps {
   bot: BotSummary;
@@ -18,61 +23,21 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
   const zh = useI18n().language.startsWith('zh');
   const botId = bot.bot_id;
   const [busy, setBusy] = useState(false);
-  const [coderWorkspaces, setCoderWorkspaces] = useState<
-    Array<{
-      id: string;
-      name: string;
-      owner_name: string;
-      status: string;
-      runner_online: boolean;
-      coder_web_ide_url?: string;
-    }>
-  >([]);
-  const [cloudTasks, setCloudTasks] = useState<
-    Array<{
-      task_id: string;
-      title: string;
-      workspace_name: string;
-      branch_name: string;
-      status: string;
-      coder_web_ide_url?: string;
-      vscode_remote_uri?: string;
-      pr_url?: string;
-    }>
-  >([]);
+  const [coderWorkspaces, setCoderWorkspaces] = useState<Schemas['CoderWorkspaceSummary'][]>([]);
+  const [cloudTasks, setCloudTasks] = useState<Schemas['CloudTask'][]>([]);
   const [pairingCmd, setPairingCmd] = useState<string | null>(null);
 
   const loadCoderState = useCallback(async () => {
     if (!botId) return;
     try {
-      const wsRes = await controller.callCloudRpc<{
-        workspaces: Array<{
-          id: string;
-          name: string;
-          owner_name: string;
-          status: string;
-          runner_online: boolean;
-          coder_web_ide_url?: string;
-        }>;
-      }>('coder.workspaces.list', { bot_id: botId });
-      setCoderWorkspaces(Array.isArray(wsRes?.workspaces) ? wsRes.workspaces : []);
+      const wsRes = await coderApi.listCoderWorkspaces(controller.api, { bot_id: botId });
+      setCoderWorkspaces(wsRes.workspaces);
     } catch {
       setCoderWorkspaces([]);
     }
     try {
-      const tkRes = await controller.callCloudRpc<{
-        tasks: Array<{
-          task_id: string;
-          title: string;
-          workspace_name: string;
-          branch_name: string;
-          status: string;
-          coder_web_ide_url?: string;
-          vscode_remote_uri?: string;
-          pr_url?: string;
-        }>;
-      }>('vcoder.tasks.list', {});
-      setCloudTasks(Array.isArray(tkRes?.tasks) ? tkRes.tasks : []);
+      const tkRes = await coderApi.listVCoderTasks(controller.api);
+      setCloudTasks(tkRes.tasks);
     } catch {
       setCloudTasks([]);
     }
@@ -140,25 +105,22 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                       setBusy(true);
                       onError(null);
                       try {
-                        const res = await controller.callCloudRpc<{
-                          woke_from_sleep: boolean;
-                          pairing_command?: string;
-                        }>('coder.workspaces.wake', {
+                        // 服务端把路径里的 {id} 当作工作区名称（与 owner 组合定位），不是 ws.id。
+                        const res = await coderApi.wakeCoderWorkspace(controller.api, ws.name, {
                           bot_id: botId,
                           workspace_owner: ws.owner_name,
-                          workspace_name: ws.name,
                         });
-                        if (res?.pairing_command) {
+                        if (res.pairing_command) {
                           setPairingCmd(res.pairing_command);
                         }
                         onStatus(
-                          res?.woke_from_sleep
+                          res.woke_from_sleep
                             ? (zh ? `已唤醒 Coder 工作区 ${ws.name}` : `Coder workspace ${ws.name} woken up`)
                             : (zh ? `Coder 工作区 ${ws.name} 已处于运行态` : `Coder workspace ${ws.name} is already running`),
                         );
                         await loadCoderState();
                       } catch (e) {
-                        onError(e instanceof Error ? e.message : String(e));
+                        onError(errorMessageForUi(e));
                       } finally {
                         setBusy(false);
                       }

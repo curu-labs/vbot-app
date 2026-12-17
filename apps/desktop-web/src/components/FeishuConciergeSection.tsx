@@ -8,7 +8,18 @@ import { SwitchControl } from '@vbot/ui/components/SwitchControl';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { FeishuScanStatusInfo, FeishuStatusInfo } from '../botClient.ts';
+import { integrationsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
+
+type FeishuConfig = components['schemas']['FeishuConfig'];
+type FeishuScanStatus = components['schemas']['FeishuQRScanStatus'];
+
+/**
+ * 扫码状态接口路径里的 flowID。服务端每个用户同时只有一个扫码流程、实际忽略该参数，
+ * 而发起接口的响应里也不返回流程 ID，因此用固定占位值。
+ */
+export const FEISHU_SCAN_FLOW_ID = 'current';
 
 const PUSH_DELAY_PRESETS = [
   { sec: 30, zh: '30 秒', en: '30s' },
@@ -35,8 +46,8 @@ function formatPushDelay(sec: number, zh: boolean): string {
 
 export interface FeishuPushPolicyControlsProps {
   controller: CloudBotBridgeController;
-  info?: FeishuStatusInfo | null;
-  onUpdated?: (next: FeishuStatusInfo) => void;
+  info?: FeishuConfig | null;
+  onUpdated?: (next: FeishuConfig) => void;
   onStatus?: (msg: string | null) => void;
   onError?: (msg: string | null) => void;
   standalone?: boolean;
@@ -52,7 +63,7 @@ export function FeishuPushPolicyControls({
   standalone = false,
 }: FeishuPushPolicyControlsProps) {
   const zh = useI18n().language.startsWith('zh');
-  const [localInfo, setLocalInfo] = useState<FeishuStatusInfo | null>(externalInfo ?? null);
+  const [localInfo, setLocalInfo] = useState<FeishuConfig | null>(externalInfo ?? null);
   const info = externalInfo !== undefined ? externalInfo : localInfo;
   const pushEnabled = info?.push_enabled ?? true;
   const pushDelaySec = info?.push_delay_sec ?? 180;
@@ -66,8 +77,8 @@ export function FeishuPushPolicyControls({
   useEffect(() => {
     if (externalInfo !== undefined) return;
     let cancelled = false;
-    void controller
-      .callCloudRpc<FeishuStatusInfo>('channel.feishu.status', {})
+    void integrationsApi
+      .getFeishuChannelStatus(controller.api)
       .then((st) => {
         if (!cancelled) setLocalInfo(st);
       })
@@ -82,7 +93,7 @@ export function FeishuPushPolicyControls({
     setBusy(true);
     onError?.(null);
     try {
-      const saved = await controller.callCloudRpc<FeishuStatusInfo>('channel.feishu.push_policy', patch);
+      const saved = await integrationsApi.setFeishuPushPolicy(controller.api, patch);
       if (externalInfo === undefined) setLocalInfo(saved);
       onUpdated?.(saved);
       if (patch.push_enabled === false) {
@@ -101,7 +112,7 @@ export function FeishuPushPolicyControls({
         );
       }
     } catch (e) {
-      onError?.(e instanceof Error ? e.message : String(e));
+      onError?.(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -239,25 +250,23 @@ interface FeishuConciergeSectionProps {
   onError: (msg: string | null) => void;
 }
 
-const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 export function FeishuConciergeSection({ controller, onStatus, onError }: FeishuConciergeSectionProps) {
   const zh = useI18n().language.startsWith('zh');
-  const [info, setInfo] = useState<FeishuStatusInfo | null>(null);
+  const [info, setInfo] = useState<FeishuConfig | null>(null);
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
   const [bindInstruction, setBindInstruction] = useState<string | null>(null);
-  const [scan, setScan] = useState<FeishuScanStatusInfo | null>(null);
+  const [scan, setScan] = useState<FeishuScanStatus | null>(null);
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const st = await controller.callCloudRpc<FeishuStatusInfo>('channel.feishu.status', {});
+      const st = await integrationsApi.getFeishuChannelStatus(controller.api);
       setInfo(st);
-      if (st?.app_id) setAppId(st.app_id);
+      if (st.app_id) setAppId(st.app_id);
     } catch (e) {
-      onError(errMessage(e));
+      onError(errorMessageForUi(e));
     }
   }, [controller, onError]);
 
@@ -269,8 +278,8 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
   useEffect(() => {
     if (scan?.status !== 'pending') return;
     const t = setInterval(() => {
-      void controller
-        .callCloudRpc<FeishuScanStatusInfo>('channel.feishu.scan.status', {})
+      void integrationsApi
+        .getFeishuScanStatus(controller.api, FEISHU_SCAN_FLOW_ID)
         .then(async (st) => {
           setScan(st);
           if (st.status === 'connected') {
@@ -289,7 +298,7 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
     try {
       await task();
     } catch (e) {
-      onError(errMessage(e));
+      onError(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -297,14 +306,14 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
 
   const startScan = () =>
     run(async () => {
-      setScan(await controller.callCloudRpc<FeishuScanStatusInfo>('channel.feishu.scan.start', {}));
+      setScan(await integrationsApi.startFeishuScan(controller.api));
     });
 
   const saveManual = (e: React.FormEvent) => {
     e.preventDefault();
     if (!appId.trim()) return;
     void run(async () => {
-      const saved = await controller.callCloudRpc<FeishuStatusInfo>('channel.feishu.configure', {
+      const saved = await integrationsApi.configureFeishuChannel(controller.api, {
         app_id: appId.trim(),
         ...(appSecret.trim() ? { app_secret: appSecret.trim() } : {}),
       });
@@ -317,14 +326,14 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
 
   const genBindCode = () =>
     run(async () => {
-      const res = await controller.callCloudRpc<{ instruction: string }>('channel.feishu.bind_code', {});
+      const res = await integrationsApi.generateFeishuBindCode(controller.api);
       setBindInstruction(res.instruction);
     });
 
   const toggleAway = () =>
     run(async () => {
       const next = !info?.away;
-      await controller.callCloudRpc('channel.feishu.set_away', { away: next });
+      await integrationsApi.setFeishuAwayMode(controller.api, next);
       onStatus(next
         ? (zh ? '已开启外出模式：审批与进展会推送到飞书，回到桌面发消息后自动关闭' : 'Away mode on: approvals and progress will be pushed to Feishu. It turns off automatically when you send a message from the desktop.')
         : (zh ? '已关闭外出模式' : 'Away mode off'));

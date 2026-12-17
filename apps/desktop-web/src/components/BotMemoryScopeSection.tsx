@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Archive, Brain, ChevronDown, ChevronRight, History, Pencil, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { BotMemory, BotSummary, MemoryJournalEntry } from '../botClient.ts';
+import type { BotSummary } from '../botClient.ts';
+import { memoryApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { BotMemory, components } from '../api/types.ts';
 import { ago } from './relativeTime.ts';
 
 interface BotMemoryScopeSectionProps {
@@ -16,6 +19,8 @@ interface BotMemoryScopeSectionProps {
   onStatus: (msg: string | null) => void;
   onError: (err: string | null) => void;
 }
+
+type MemoryJournalEntry = components['schemas']['MemoryJournal'];
 
 function utf8Bytes(str: string): number {
   return new TextEncoder().encode(str).length;
@@ -63,18 +68,33 @@ export function BotMemoryScopeSection({
   const [busy, setBusy] = useState(false);
   const [tidyBusy, setTidyBusy] = useState(false);
 
+  const botId = bot?.bot_id;
+  // 个人记忆和团队记忆是两套接口：按 scope 选择对应端点；个人记忆缺少 bot 时不发请求。
+  const memoryOps = useMemo(() => {
+    const api = controller.api;
+    if (scope === 'team') {
+      return {
+        list: (includeArchived: boolean) => memoryApi.listTeamMemories(api, { include_archived: includeArchived }),
+        journal: () => memoryApi.listTeamMemoryJournal(api),
+        create: (content: string) => memoryApi.createTeamMemory(api, content),
+        replace: (memoryId: string, content: string) => memoryApi.replaceTeamMemory(api, memoryId, content),
+        remove: (memoryId: string) => memoryApi.deleteTeamMemory(api, memoryId),
+      };
+    }
+    if (!botId) return null;
+    return {
+      list: (includeArchived: boolean) => memoryApi.listBotMemories(api, botId, { include_archived: includeArchived }),
+      journal: () => memoryApi.listBotMemoryJournal(api, botId),
+      create: (content: string) => memoryApi.createBotMemory(api, botId, content),
+      replace: (memoryId: string, content: string) => memoryApi.replaceBotMemory(api, botId, memoryId, content),
+      remove: (memoryId: string) => memoryApi.deleteBotMemory(api, botId, memoryId),
+    };
+  }, [botId, controller, scope]);
+
   const loadScopeData = useCallback(async () => {
+    if (!memoryOps) return;
     try {
-      const res = await controller.callCloudRpc<{
-        memories?: BotMemory[];
-        archived_count?: number;
-        archived?: BotMemory[];
-        quota?: { max_items: number; max_bytes: number };
-      }>('bot.memories.list', {
-        bot_id: bot?.bot_id,
-        scope,
-        include_archived: archivedOpen,
-      });
+      const res = await memoryOps.list(archivedOpen);
       setMemories(Array.isArray(res?.memories) ? res.memories : []);
       setArchivedCount(res?.archived_count ?? 0);
       if (archivedOpen) {
@@ -84,20 +104,13 @@ export function BotMemoryScopeSection({
         setQuota(res.quota);
       }
       if (journalOpen) {
-        const jRes = await controller.callCloudRpc<{ journal?: MemoryJournalEntry[] }>(
-          'bot.memories.journal',
-          {
-            bot_id: bot?.bot_id,
-            scope,
-            limit: 40,
-          },
-        );
-        setJournal(Array.isArray(jRes?.journal) ? jRes.journal : []);
+        const jRes = await memoryOps.journal();
+        setJournal(jRes.journal ?? []);
       }
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      onError(errorMessageForUi(e));
     }
-  }, [archivedOpen, bot?.bot_id, controller, journalOpen, onError, scope]);
+  }, [archivedOpen, journalOpen, memoryOps, onError]);
 
   useEffect(() => {
     void loadScopeData();
@@ -115,19 +128,12 @@ export function BotMemoryScopeSection({
 
   const handleSaveNew = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newContent.trim()) return;
+    if (!newContent.trim() || !memoryOps) return;
     setBusy(true);
     onError(null);
     onStatus(null);
     try {
-      const res = await controller.callCloudRpc<{
-        demoted?: number;
-        duplicate?: boolean;
-      }>('bot.memories.save', {
-        bot_id: bot?.bot_id,
-        scope,
-        content: newContent.trim(),
-      });
+      const res = await memoryOps.create(newContent.trim());
       setNewContent('');
       if (res?.duplicate) {
         onStatus(zh ? '已有相同内容，未重复记录' : 'Identical memory already exists; not saved again');
@@ -144,24 +150,19 @@ export function BotMemoryScopeSection({
       }
       await loadScopeData();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleSaveEdit = async (memoryId: string) => {
-    if (!editingText.trim()) return;
+    if (!editingText.trim() || !memoryOps) return;
     setBusy(true);
     onError(null);
     onStatus(null);
     try {
-      const res = await controller.callCloudRpc<{ demoted?: number }>('bot.memories.replace', {
-        bot_id: bot?.bot_id,
-        scope,
-        memory_id: memoryId,
-        content: editingText.trim(),
-      });
+      const res = await memoryOps.replace(memoryId, editingText.trim());
       setEditingId(null);
       setEditingText('');
       if ((res?.demoted ?? 0) > 0) {
@@ -173,26 +174,23 @@ export function BotMemoryScopeSection({
       }
       await loadScopeData();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleDelete = async (memoryId: string) => {
+    if (!memoryOps) return;
     setBusy(true);
     onError(null);
     onStatus(null);
     try {
-      await controller.callCloudRpc('bot.memories.delete', {
-        bot_id: bot?.bot_id,
-        scope,
-        memory_id: memoryId,
-      });
+      await memoryOps.remove(memoryId);
       onStatus(zh ? '已删除记忆（可在变更流水中一键撤销）' : 'Memory deleted (you can undo it from the change log)');
       await loadScopeData();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -203,24 +201,24 @@ export function BotMemoryScopeSection({
     onError(null);
     onStatus(null);
     try {
-      await controller.callCloudRpc('bot.memories.undo', { journal_id: journalId });
+      await memoryApi.undoMemoryJournal(controller.api, journalId);
       onStatus(zh ? '已撤销该次记忆变更，恢复原有内容' : 'Memory change undone; original content restored');
       await loadScopeData();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleManualTidy = async () => {
+    // 整理只支持个人记忆，团队记忆下按钮不渲染
+    if (!botId) return;
     setTidyBusy(true);
     onError(null);
     onStatus(null);
     try {
-      const res = await controller.callCloudRpc<{ applied?: number }>('bot.memories.tidy', {
-        bot_id: bot?.bot_id,
-      });
+      const res = await memoryApi.tidyBotMemories(controller.api, botId);
       const n = res?.applied ?? 0;
       onStatus(
         n > 0
@@ -231,7 +229,7 @@ export function BotMemoryScopeSection({
       );
       await loadScopeData();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(errorMessageForUi(err));
     } finally {
       setTidyBusy(false);
     }

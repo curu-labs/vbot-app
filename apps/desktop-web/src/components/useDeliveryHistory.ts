@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useStore } from '@vbot/ui/store/useStore';
 import type { BotSummary, PendingInboxItem } from '../botClient';
 import type { CloudBotBridgeController } from '../cloudBotBridge';
-import type { ApprovalDecision, SessionStreamResult } from '../transport/c2';
+import { sessionApi } from '../api/domains/index.ts';
+import type { ApprovalDecision } from '../transport/c2';
 import { deliveryFromAction, deliveryLedger, type Delivery } from '../chat/deliveryHistory';
 import { isOutgoing } from '../chat/actionReview';
 
@@ -34,7 +35,7 @@ export function useDeliveryHistory(controller: CloudBotBridgeController, scope: 
     const read = async (retry: boolean) => {
       setBusy(true);
       try {
-        const data = await controller.callCloudRpc<SessionStreamResult>('session.stream', { session_id: session, limit: 100 });
+        const data = await sessionApi.getSessionStream(controller.api, session, { limit: 100 });
         if (!live) return;
         // Retain only matching delivery metadata, never the raw working stream.
         const rows = deliveryLedger(data.entries ?? [], decisions, []);

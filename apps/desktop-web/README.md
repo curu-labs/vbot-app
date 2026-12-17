@@ -15,4 +15,25 @@ Tauri 2 桌面端纯前端工作台（React 19 + TypeScript + Vite + Tailwind CS
 - **Vite 与 Tailwind CSS v4 必配规则**：
   - `src/index.css` 显式声明 `@source "../../../packages/ui/src";` 确保 Tailwind v4 扫描共享组件类名；
   - `vite.config.ts` 固定配置 `resolve.dedupe: ['react', 'react-dom', 'zustand']` 防止跨路径联调产生多实例。
-- 员工会话和工作区接口遵循 [vbot-controld C2 契约](https://github.com/curu-labs/vbot-controld/tree/main/api)。
+- 员工会话和工作区接口遵循 [vbot-controld C2 v3 契约](https://github.com/curu-labs/vbot-controld/tree/main/api)。
+
+## 云端接口层（`src/api/`）
+
+客户端与云端控制面之间是 REST（`/api/v1`）加当前会话的 SSE 事件流，不再使用 WebSocket / JSON-RPC。
+
+| 路径 | 作用 |
+| :--- | :--- |
+| `generated/` | 由 `pnpm gen:api` 从 `openapi.yaml` 生成的类型与契约版本号，禁止手改 |
+| `client.ts` | 接口客户端（基于 `openapi-fetch`）：自动带令牌、超时、自动重试，收到 401 通知连接层 |
+| `policies.ts` | 按接口配置超时与是否重试（冷启动 240 秒、上传 35 秒、发消息可安全重试等） |
+| `errors.ts` | 统一错误 `ApiError`（`isConflict` / `isQuotaExceeded` / `isUnsupported` 等），界面文案用 `errorMessageForUi` |
+| `version.ts` | 连接时与服务端协商契约版本，大版本不兼容时提示升级 |
+| `sse/sessionStream.ts` | 当前会话的事件流：断线退避重连、`Last-Event-ID` 续传、心跳超时检测、重连前补拉历史 |
+| `domains/` | 按业务划分的接口函数（`sessionApi`、`botsApi`、`memoryApi`、`skillsApi`、`accountApi`、`integrationsApi`、`coderApi`、`adminApi`、`llmApi`），一个函数对应一个请求 |
+| `testing.ts` | 测试用假服务端 `createFakeApi`，复用真实客户端并记录请求 |
+
+使用约定：
+
+- 组件通过 `controller.api` 拿到客户端，调用 `domains/` 中的函数，例如 `await botsApi.listBots(controller.api)`；不要在组件里直接拼接口路径。
+- 只有当前打开的会话保持 SSE 事件流；其他同事的状态靠每 5 秒轮询 `GET /api/v1/bots` 刷新。
+- 契约里暂时没有的功能（如管理后台的系统设置、操作记录、审计日志等）由 `domains/unsupported.ts` 统一返回“暂不支持”，界面据 `isUnsupported` 显示提示。

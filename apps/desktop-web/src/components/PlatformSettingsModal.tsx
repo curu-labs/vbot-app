@@ -9,16 +9,16 @@ import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type {
-  AdminOverviewInfo,
-  BotSummary,
-  CursorStatusInfo,
-  UserLLMConfigInfo,
-} from '../botClient.ts';
+import type { BotSummary } from '../botClient.ts';
+import { accountApi, adminApi, integrationsApi, llmApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { AdminConsoleSection } from './AdminConsoleSection.tsx';
 import { FeishuPushPolicyControls } from './FeishuConciergeSection.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
+
+type Schemas = components['schemas'];
 
 export type PlatformSettingsTab = 'appearance' | 'byok' | 'devices' | 'account' | 'usage' | 'admin';
 
@@ -91,7 +91,7 @@ export function PlatformSettingsModal({
   const [msg, setMsg] = useState<Notice | null>(null);
   const [err, setErr] = useState<Notice | null>(null);
 
-  const [adminData, setAdminData] = useState<AdminOverviewInfo | null>(null);
+  const [adminData, setAdminData] = useState<Schemas['AdminOverviewResponse'] | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
   // Account (Local Password & Cursor Sign-In) state
@@ -102,17 +102,14 @@ export function PlatformSettingsModal({
   } | null>(null);
   const [oldPass, setOldPass] = useState('');
   const [newPass, setNewPass] = useState('');
-  const [cursorStatus, setCursorStatus] = useState<CursorStatusInfo>({
+  const [cursorStatus, setCursorStatus] = useState<Schemas['CursorStatus']>({
     signed_in: false,
     waiting: false,
   });
 
   const refreshCursorStatus = useCallback(async () => {
     try {
-      const st = await controller.callCloudRpc<CursorStatusInfo>('cursor.status', {});
-      if (st) {
-        setCursorStatus(st);
-      }
+      setCursorStatus(await integrationsApi.getCursorStatus(controller.api));
     } catch {
       // ignore offline cursor status errors
     }
@@ -121,16 +118,13 @@ export function PlatformSettingsModal({
   const loadAll = useCallback(async () => {
     setErr(null);
     try {
-      const who = await controller.callCloudRpc<{
-        org_id?: string;
-        user_id?: string;
-        has_local_password?: boolean;
-      }>('auth.whoami', {});
-      if (who?.user_id) {
+      // 快照里的登录态不含 has_local_password，这里仍需单独查询当前用户。
+      const who = await accountApi.getAuthMe(controller.api);
+      if (who.user_id) {
         setWhoamiUser({
           org_id: who.org_id || 'local',
           user_id: who.user_id,
-          has_local_password: Boolean(who.has_local_password),
+          has_local_password: who.has_local_password,
         });
       }
     } catch {
@@ -138,52 +132,45 @@ export function PlatformSettingsModal({
     }
     void refreshCursorStatus();
     try {
-      const cfg = await controller.callCloudRpc<UserLLMConfigInfo>('user.llm.get', {});
-      if (cfg) {
-        const nextKind = cfg.provider_kind === 'openai' ? 'openai' : 'anthropic';
-        const nextBaseUrl = cfg.base_url || '';
-        const nextDefaultModel = cfg.default_model || '';
-        const nextEnabled = Boolean(cfg.enabled);
-        setProbedModels([]);
-        setProviderKind(nextKind);
-        setBaseUrl(nextBaseUrl);
-        setKeyMask(cfg.key_mask || '');
-        setDefaultModel(nextDefaultModel);
-        setContextWindow(cfg.context_window ? String(cfg.context_window) : '');
-        setEnabled(nextEnabled);
-        void controller.syncUserLLMConfig({
-          defaultModel: nextDefaultModel,
-          contextWindow: cfg.context_window,
-          enabled: nextEnabled,
-          llmReady: cfg.llm_ready ?? null,
-        });
-        if (cfg.has_api_key || cfg.key_mask) {
-          try {
-            const probed = await controller.callCloudRpc<{ models: string[] }>(
-              'user.llm.probe_models',
-              {
-                provider_kind: nextKind,
-                base_url: nextBaseUrl,
-              },
-            );
-            const list = Array.isArray(probed?.models) ? probed.models : [];
-            setProbedModels(list);
-            void controller.syncUserLLMConfig({ models: list });
-          } catch {
-            // ignore silent auto-probe failure on modal open
-          }
+      const cfg = await llmApi.getUserLLM(controller.api);
+      const nextKind = cfg.provider_kind;
+      const nextBaseUrl = cfg.base_url || '';
+      const nextDefaultModel = cfg.default_model || '';
+      const nextEnabled = cfg.enabled;
+      setProbedModels([]);
+      setProviderKind(nextKind);
+      setBaseUrl(nextBaseUrl);
+      setKeyMask(cfg.key_mask || '');
+      setDefaultModel(nextDefaultModel);
+      setContextWindow(cfg.context_window ? String(cfg.context_window) : '');
+      setEnabled(nextEnabled);
+      void controller.syncUserLLMConfig({
+        defaultModel: nextDefaultModel,
+        contextWindow: cfg.context_window,
+        enabled: nextEnabled,
+        llmReady: cfg.llm_ready,
+      });
+      if (cfg.has_api_key || cfg.key_mask) {
+        try {
+          const probed = await llmApi.probeUserLLMModels(controller.api, {
+            providerKind: nextKind,
+            baseUrl: nextBaseUrl,
+          });
+          const list = probed.models;
+          setProbedModels(list);
+          void controller.syncUserLLMConfig({ models: list });
+        } catch {
+          // ignore silent auto-probe failure on modal open
         }
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorMessageForUi(e));
     }
 
     try {
-      const ov = await controller.callCloudRpc<AdminOverviewInfo>('admin.overview', {});
-      if (ov && Array.isArray(ov.users)) {
-        setAdminData(ov);
-        setIsAdmin(true);
-      }
+      // 非管理员会被拒绝（403），按非管理员处理。
+      setAdminData(await adminApi.getAdminOverview(controller.api));
+      setIsAdmin(true);
     } catch {
       setIsAdmin(false);
     }
@@ -222,15 +209,12 @@ export function PlatformSettingsModal({
     setBusy(true);
     setErr(null);
     try {
-      await controller.callCloudRpc('auth.password.change', {
-        old: oldPass,
-        new: newPass,
-      });
+      await accountApi.changePassword(controller.api, oldPass, newPass);
       setOldPass('');
       setNewPass('');
       setMsg(['本地登录密码已更新。', 'Local password updated.']);
     } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : String(e2));
+      setErr(errorMessageForUi(e2));
     } finally {
       setBusy(false);
     }
@@ -241,13 +225,13 @@ export function PlatformSettingsModal({
     setErr(null);
     setMsg(null);
     try {
-      const res = await controller.callCloudRpc<{ url: string }>('cursor.signin', {});
-      if (res?.url) {
+      const res = await integrationsApi.signInCursor(controller.api);
+      if (res.url) {
         window.open(res.url, '_blank', 'noopener,noreferrer');
       }
       await refreshCursorStatus();
     } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : String(e2));
+      setErr(errorMessageForUi(e2));
     } finally {
       setBusy(false);
     }
@@ -258,11 +242,11 @@ export function PlatformSettingsModal({
     setErr(null);
     setMsg(null);
     try {
-      await controller.callCloudRpc('cursor.signout', {});
+      await integrationsApi.signOutCursor(controller.api);
       setCursorStatus({ signed_in: false, waiting: false });
       setMsg(['已断开 Cursor 连接。', 'Cursor disconnected.']);
     } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : String(e2));
+      setErr(errorMessageForUi(e2));
     } finally {
       setBusy(false);
     }
@@ -273,12 +257,12 @@ export function PlatformSettingsModal({
     setErr(null);
     setMsg(null);
     try {
-      const res = await controller.callCloudRpc<{ models: string[] }>('user.llm.probe_models', {
-        provider_kind: providerKind,
-        base_url: baseUrl.trim(),
-        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+      const res = await llmApi.probeUserLLMModels(controller.api, {
+        providerKind,
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim() || undefined,
       });
-      const list = Array.isArray(res?.models) ? res.models : [];
+      const list = res.models;
       // This probe may use unsaved credentials. Publish its models only after save.
       setProbedModels(list);
       if (list.length > 0 && !defaultModel.trim()) setDefaultModel(list[0]);
@@ -287,7 +271,7 @@ export function PlatformSettingsModal({
         `Connected. Found ${list.length} ${list.length === 1 ? 'model' : 'models'}.`,
       ]);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -303,7 +287,7 @@ export function PlatformSettingsModal({
         setErr(['请选择或输入个人网关的模型。', 'Choose or enter a model for your gateway.']);
         return;
       }
-      const saved = await controller.callCloudRpc<UserLLMConfigInfo>('user.llm.save', {
+      const saved = await llmApi.saveUserLLM(controller.api, {
         provider_kind: providerKind,
         base_url: baseUrl.trim(),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
@@ -318,13 +302,13 @@ export function PlatformSettingsModal({
       void controller.syncUserLLMConfig({
         defaultModel: saved.default_model || '',
         contextWindow: saved.context_window,
-        enabled: Boolean(saved.enabled),
-        llmReady: saved.llm_ready ?? null,
+        enabled: saved.enabled,
+        llmReady: saved.llm_ready,
         models: probedModels,
       });
       onClose();
     } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : String(e2));
+      setErr(errorMessageForUi(e2));
     } finally {
       setBusy(false);
     }

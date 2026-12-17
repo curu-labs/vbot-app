@@ -19,9 +19,10 @@ import { Button } from '@vbot/ui/components/button';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import { adminApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import type {
-  AdminOverviewInfo,
-  AdminUserInfo,
   BotSkillItem,
   BotSpecPackageInfo,
   BotSpecSkillDef,
@@ -29,11 +30,14 @@ import type {
   MarketTemplateItem,
 } from '../botClient.ts';
 
+type AdminOverview = components['schemas']['AdminOverviewResponse'];
+type AdminUser = components['schemas']['AdminUserSummary'];
+
 export type AdminTab = 'users' | 'apps' | 'bots' | 'skills';
 
 interface AdminConsoleSectionProps {
   controller: CloudBotBridgeController;
-  adminData: AdminOverviewInfo;
+  adminData: AdminOverview;
   busy: boolean;
   setBusy: (v: boolean) => void;
   setMsg: (msg: string | null) => void;
@@ -44,13 +48,16 @@ interface AdminConsoleSectionProps {
   controlledSection?: AdminTab;
 }
 
+/** 目录应用的服务协议，取自契约（目录不支持 coder 类型）。 */
+type CatalogAppKind = components['schemas']['SaveCatalogAppInput']['kind'];
+
 interface AppEditorDraft {
   isNew: boolean;
   app_id: string;
   slug: string;
   title: string;
   description: string;
-  kind: string;
+  kind: CatalogAppKind;
   endpoint_url: string;
   auth_type: 'none' | 'token' | 'oauth';
   headers_text: string;
@@ -151,9 +158,9 @@ export function AdminConsoleSection({
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newIsAdmin, setNewIsAdmin] = useState(false);
-  const [resetPassTarget, setResetPassTarget] = useState<AdminUserInfo | null>(null);
+  const [resetPassTarget, setResetPassTarget] = useState<AdminUser | null>(null);
   const [resetPassValue, setResetPassValue] = useState('');
-  const [deletingUser, setDeletingUser] = useState<AdminUserInfo | null>(null);
+  const [deletingUser, setDeletingUser] = useState<AdminUser | null>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
 
   // Apps state
@@ -196,7 +203,7 @@ export function AdminConsoleSection({
       await onReload();
       if (notice) setMsg(notice);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -257,7 +264,7 @@ export function AdminConsoleSection({
       slug: app.slug,
       title: app.title,
       description: app.description || '',
-      kind: app.kind || 'mcp_http',
+      kind: app.kind === 'github' || app.kind === 'gitea' ? app.kind : 'mcp_http',
       endpoint_url: app.endpoint_url || '',
       auth_type: authType,
       headers_text: JSON.stringify(app.headers ?? {}, null, 2),
@@ -293,7 +300,7 @@ export function AdminConsoleSection({
       }
     }
     await runAdminAction(async () => {
-      await controller.callCloudRpc('admin.mcp.catalog.save', {
+      await adminApi.saveAdminMcpCatalogItem(controller.api, {
         ...(appDraft.app_id ? { app_id: appDraft.app_id } : {}),
         slug: appDraft.slug.trim(),
         title: appDraft.title.trim() || appDraft.slug.trim(),
@@ -409,7 +416,7 @@ export function AdminConsoleSection({
     };
 
     await runAdminAction(async () => {
-      await controller.callCloudRpc('admin.market.save', {
+      await adminApi.saveAdminMarketTemplate(controller.api, {
         template_id: botDraft.template_id.trim(),
         tagline: botDraft.tagline.trim() || cleanName,
         enabled: botDraft.enabled,
@@ -442,10 +449,7 @@ export function AdminConsoleSection({
           raw_json: await f.text(),
         })),
       );
-      const res = await controller.callCloudRpc<{
-        imported: number;
-        results: Array<{ file: string; ok: boolean; error?: string }>;
-      }>('admin.market.import_batch', { files: payloadFiles });
+      const res = await adminApi.importAdminMarketBatch(controller.api, { files: payloadFiles });
       const failed = (res.results ?? [])
         .filter((r) => !r.ok)
         .map((r) => ({ file: r.file, error: r.error || (zh ? '导入失败' : 'Import failed') }));
@@ -456,7 +460,7 @@ export function AdminConsoleSection({
         setMsg(zh ? `批量上架完成：成功导入 ${res.imported} 个内置岗位模板` : `Batch publish complete: imported ${res.imported} built-in role templates`);
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -479,7 +483,7 @@ export function AdminConsoleSection({
     for (const f of files) {
       try {
         const parsed = normalizeUploadedSkillMarkdown(f.name, await f.text());
-        await controller.callCloudRpc('admin.skills.save', {
+        await adminApi.saveAdminSkill(controller.api, {
           ...parsed,
           enabled: true,
         });
@@ -487,7 +491,7 @@ export function AdminConsoleSection({
       } catch (e) {
         failed.push({
           file: f.name,
-          error: e instanceof Error ? e.message : String(e),
+          error: errorMessageForUi(e),
         });
       }
     }
@@ -594,7 +598,7 @@ export function AdminConsoleSection({
             disabled={busy}
             onClick={() =>
               void runAdminAction(async () => {
-                await controller.callCloudRpc('admin.hub.sync', {});
+                await adminApi.syncAdminHub(controller.api);
                 onTemplatesChanged?.();
                 return zh
                   ? '已从外部 VBot Hub 热同步最新岗位模板、公共技能与 MCP 应用目录（管理员在线定制项自动保留）'
@@ -654,7 +658,7 @@ export function AdminConsoleSection({
                   return;
                 }
                 void runAdminAction(async () => {
-                  await controller.callCloudRpc('admin.users.create', {
+                  await adminApi.createAdminUser(controller.api, {
                     username: uname,
                     password: newPassword,
                     is_admin: newIsAdmin,
@@ -722,9 +726,8 @@ export function AdminConsoleSection({
                 const target = resetPassTarget;
                 const pass = resetPassValue;
                 void runAdminAction(async () => {
-                  await controller.callCloudRpc('admin.users.update', {
+                  await adminApi.updateAdminUser(controller.api, target.user_id, {
                     org_id: target.org_id,
-                    user_id: target.user_id,
                     password: pass,
                   });
                   setResetPassTarget(null);
@@ -799,10 +802,7 @@ export function AdminConsoleSection({
                   onClick={() =>
                     void runAdminAction(async () => {
                       const target = deletingUser;
-                      await controller.callCloudRpc('admin.users.delete', {
-                        org_id: target.org_id,
-                        user_id: target.user_id,
-                      });
+                      await adminApi.deleteAdminUser(controller.api, target.user_id);
                       setDeletingUser(null);
                       setDeleteConfirmInput('');
                       return zh ? `已永久删除用户 ${target.user_id}` : `Permanently deleted user ${target.user_id}`;
@@ -825,7 +825,7 @@ export function AdminConsoleSection({
               const isSelf =
                 u.user_id === adminData.self_user_id &&
                 (!adminData.self_org_id || u.org_id === adminData.self_org_id);
-              const hasByok = Boolean(u.has_byok || u.has_byok_llm);
+              const hasByok = Boolean(u.has_byok);
               return (
                 <div
                   key={`${u.org_id}:${u.user_id}`}
@@ -878,9 +878,8 @@ export function AdminConsoleSection({
                       onChange={(e) => {
                         const nextAdmin = e.target.value === 'admin';
                         void runAdminAction(async () => {
-                          await controller.callCloudRpc('admin.users.update', {
+                          await adminApi.updateAdminUser(controller.api, u.user_id, {
                             org_id: u.org_id,
-                            user_id: u.user_id,
                             is_admin: nextAdmin,
                           });
                           return zh ? `已将 ${u.user_id} 设为${nextAdmin ? '管理员' : '普通成员'}` : `Set ${u.user_id} as ${nextAdmin ? 'admin' : 'member'}`;
@@ -909,11 +908,13 @@ export function AdminConsoleSection({
                       type="button"
                       size="sm"
                       variant="secondary"
-                      disabled={busy || (u.disabled && u.machine_status !== 'ready')}
+                      // 契约要求在路径中指定云电脑 ID（AdminUserSummary.machine_id）；用户尚无云电脑时无法控制。
+                      disabled={busy || !u.machine_id || (u.disabled && u.machine_status !== 'ready')}
+                      title={u.machine_id ? undefined : (zh ? '该用户尚未分配云电脑' : 'This user has no cloud machine yet')}
                       onClick={() =>
                         void runAdminAction(async () => {
                           const act = u.machine_status === 'ready' ? 'stop' : 'start';
-                          await controller.callCloudRpc('admin.machines.control', {
+                          await adminApi.controlAdminMachine(controller.api, u.machine_id, {
                             org_id: u.org_id,
                             user_id: u.user_id,
                             action: act,
@@ -936,9 +937,8 @@ export function AdminConsoleSection({
                         disabled={busy}
                         onClick={() =>
                           void runAdminAction(async () => {
-                            await controller.callCloudRpc('admin.users.update', {
+                            await adminApi.updateAdminUser(controller.api, u.user_id, {
                               org_id: u.org_id,
-                              user_id: u.user_id,
                               disabled: !u.disabled,
                             });
                             return u.disabled
@@ -1038,13 +1038,12 @@ export function AdminConsoleSection({
                   </label>
                   <select
                     value={appDraft.kind}
-                    onChange={(e) => setAppDraft({ ...appDraft, kind: e.target.value })}
+                    onChange={(e) => setAppDraft({ ...appDraft, kind: e.target.value as CatalogAppKind })}
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   >
                     <option value="mcp_http">Streamable HTTP MCP (mcp_http)</option>
                     <option value="github">GitHub API (github)</option>
                     <option value="gitea">Gitea API (gitea)</option>
-                    <option value="coder">K8s Coder (coder)</option>
                   </select>
                 </div>
               </div>
@@ -1345,10 +1344,7 @@ export function AdminConsoleSection({
                     disabled={busy}
                     onClick={() =>
                       void runAdminAction(async () => {
-                        await controller.callCloudRpc('admin.mcp.catalog.toggle', {
-                          app_id: app.app_id,
-                          enabled: !app.enabled,
-                        });
+                        await adminApi.toggleAdminMcpCatalogItem(controller.api, app.app_id, { enabled: !app.enabled });
                         return app.enabled
                           ? (zh ? `已下架应用「${app.title}」` : `Unlisted app "${app.title}"`)
                           : (zh ? `已上架应用「${app.title}」` : `Listed app "${app.title}"`);
@@ -1367,9 +1363,7 @@ export function AdminConsoleSection({
                       setConfirmation({
                         description: zh ? `确认删除应用目录项「${app.title}」？` : `Delete app catalog entry "${app.title}"?`,
                         remove: () => void runAdminAction(async () => {
-                          await controller.callCloudRpc('admin.mcp.catalog.delete', {
-                            app_id: app.app_id,
-                          });
+                          await adminApi.deleteAdminMcpCatalogItem(controller.api, app.app_id);
                           return zh ? `已删除应用「${app.title}」` : `Deleted app "${app.title}"`;
                         }),
                       });
@@ -1814,10 +1808,7 @@ export function AdminConsoleSection({
                       disabled={busy}
                       onClick={() =>
                         void runAdminAction(async () => {
-                          await controller.callCloudRpc('admin.market.toggle', {
-                            template_id: tpl.template_id,
-                            enabled: !tpl.enabled,
-                          });
+                          await adminApi.toggleAdminMarketTemplate(controller.api, tpl.template_id, { enabled: !tpl.enabled });
                           onTemplatesChanged?.();
                           return tpl.enabled
                             ? (zh ? `已下架岗位「${tpl.name}」` : `Unlisted role "${tpl.name}"`)
@@ -1837,9 +1828,7 @@ export function AdminConsoleSection({
                         setConfirmation({
                           description: zh ? `确认删除岗位模板「${tpl.name}」？（已创建的同事不受影响）` : `Delete role template "${tpl.name}"? (Existing teammates are not affected)`,
                           remove: () => void runAdminAction(async () => {
-                            await controller.callCloudRpc('admin.market.delete', {
-                              template_id: tpl.template_id,
-                            });
+                            await adminApi.deleteAdminMarketTemplate(controller.api, tpl.template_id);
                             onTemplatesChanged?.();
                             return zh ? `已删除岗位模板「${tpl.name}」` : `Deleted role template "${tpl.name}"`;
                           }),
@@ -2012,7 +2001,7 @@ export function AdminConsoleSection({
                   disabled={busy || !editingSkill.markdown.trim()}
                   onClick={() =>
                     void runAdminAction(async () => {
-                      await controller.callCloudRpc('admin.skills.save', {
+                      await adminApi.saveAdminSkill(controller.api, {
                         ...(editingSkill.skill ? { skill_id: editingSkill.skill.skill_id } : {}),
                         text: editingSkill.markdown,
                         enabled: editingSkill.skill ? editingSkill.skill.enabled : true,
@@ -2094,10 +2083,7 @@ export function AdminConsoleSection({
                       disabled={busy}
                       onClick={() =>
                         void runAdminAction(async () => {
-                          await controller.callCloudRpc('admin.skills.toggle', {
-                            skill_id: sk.skill_id,
-                            enabled: !sk.enabled,
-                          });
+                          await adminApi.toggleAdminSkill(controller.api, sk.skill_id, { enabled: !sk.enabled });
                           return sk.enabled
                             ? (zh ? `已下线公共技能「${sk.name}」` : `Took public skill "${sk.name}" offline`)
                             : (zh ? `已上线公共技能「${sk.name}」` : `Brought public skill "${sk.name}" online`);
@@ -2116,9 +2102,7 @@ export function AdminConsoleSection({
                         setConfirmation({
                           description: zh ? `确认删除公共技能「${sk.name}」？` : `Delete public skill "${sk.name}"?`,
                           remove: () => void runAdminAction(async () => {
-                            await controller.callCloudRpc('admin.skills.delete', {
-                              skill_id: sk.skill_id,
-                            });
+                            await adminApi.deleteAdminSkill(controller.api, sk.skill_id);
                             return zh ? `已删除公共技能「${sk.name}」` : `Deleted public skill "${sk.name}"`;
                           }),
                         });

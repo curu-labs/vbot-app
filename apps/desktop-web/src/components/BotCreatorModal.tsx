@@ -7,6 +7,8 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel, seaAnimals, suggestAvatar, type SeaAnimal } from './botIdentity.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import { botsApi, integrationsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
 import type {
   BotSharePreviewInfo,
   BotSummary,
@@ -164,7 +166,7 @@ export function BotCreatorModal({
       });
       onClose();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -339,14 +341,11 @@ export function BotCreatorModal({
                       setErr(null);
                       setBusy(true);
                       try {
-                        const prev = await controller.callCloudRpc<GrokLinkPreviewInfo>(
-                          'grok.preview',
-                          { link: grokLink.trim() },
-                        );
+                        const prev = await integrationsApi.previewGrokImport(controller.api, grokLink.trim());
                         if (!prev?.package && !prev?.need_cursor_auth) throw new Error(zh ? '未能读取岗位预览。' : 'Could not load the role preview.');
                         setGrokPreview(prev);
                       } catch (e) {
-                        setErr(e instanceof Error ? e.message : String(e));
+                        setErr(errorMessageForUi(e));
                       } finally {
                         setBusy(false);
                       }
@@ -366,10 +365,7 @@ export function BotCreatorModal({
                       setErr(null);
                       setBusy(true);
                       try {
-                        const prev = await controller.callCloudRpc<GrokLinkPreviewInfo>(
-                          'grok.preview',
-                          { link: grokLink.trim() },
-                        );
+                        const prev = await integrationsApi.previewGrokImport(controller.api, grokLink.trim());
                         if (prev?.need_cursor_auth) {
                           setGrokPreview(prev);
                           return;
@@ -379,7 +375,7 @@ export function BotCreatorModal({
                         setGrokPreview(null);
                         onClose();
                       } catch (e) {
-                        setErr(e instanceof Error ? e.message : String(e));
+                        setErr(errorMessageForUi(e));
                       } finally {
                         setBusy(false);
                       }
@@ -460,14 +456,11 @@ export function BotCreatorModal({
                         setErr(null);
                         setBusy(true);
                         try {
-                          const prev = await controller.callCloudRpc<BotSharePreviewInfo>(
-                            'bot.share.preview',
-                            { code: shareCode.trim() },
-                          );
+                          const prev = await botsApi.previewBotShare(controller.api, shareCode.trim());
                           if (!prev?.package) throw new Error(zh ? '未能读取岗位预览。' : 'Could not load the role preview.');
                           setSharePreview(prev);
                         } catch (e) {
-                          setErr(e instanceof Error ? e.message : String(e));
+                          setErr(errorMessageForUi(e));
                         } finally {
                           setBusy(false);
                         }
@@ -489,7 +482,7 @@ export function BotCreatorModal({
                         setSharePreview(null);
                         onClose();
                       } catch (e) {
-                        setErr(e instanceof Error ? e.message : String(e));
+                        setErr(errorMessageForUi(e));
                       } finally {
                         setBusy(false);
                       }
@@ -616,7 +609,7 @@ export function BotCreatorModal({
                         setSpecJson('');
                         onClose();
                       } catch (ie) {
-                        setErr(ie instanceof Error ? ie.message : String(ie));
+                        setErr(errorMessageForUi(ie));
                       } finally {
                         setBusy(false);
                       }

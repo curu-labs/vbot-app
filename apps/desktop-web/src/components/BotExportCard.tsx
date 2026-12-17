@@ -5,19 +5,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { BotSharedChatSession, BotSpecPackageInfo, BotSummary } from '../botClient.ts';
-import type { SessionStreamResult } from '../transport/c2.ts';
+import type { BotSummary } from '../botClient.ts';
+import { botsApi, sessionApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { exportDrafts, type ExportDraft } from '../chat/exportDraft.ts';
 import { BotAvatar } from './BotAvatar';
 
-interface ExportDraftInfo {
-  draft_id: string;
-  bot_id: string;
-  share_code?: string;
-  package: BotSpecPackageInfo;
-}
+type ExportDraftInfo = components['schemas']['ExportDraft'];
+type BotSharedChatSession = components['schemas']['BotSharedChatSession'];
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const errText = errorMessageForUi;
 
 /** 发布/撤销后广播，让对话里其它分享卡片重新读取状态（对应 bot-lite 的 SHARE_EVENT）。 */
 const SHARE_EVENT = 'vbot:bot-share-changed';
@@ -31,8 +29,8 @@ export function useExportDrafts(controller: CloudBotBridgeController, bot: BotSu
   useEffect(() => {
     if (!session) return;
     let alive = true;
-    controller
-      .callCloudRpc<SessionStreamResult>('session.stream', { session_id: session, limit: 100 })
+    void sessionApi
+      .getSessionStream(controller.api, session, { limit: 100 })
       .then((r) => alive && setRes({ session, drafts: exportDrafts(r.entries ?? []) }))
       .catch(() => {});
     return () => {
@@ -145,7 +143,7 @@ function ChatPicker({
 type Pick = { title: string; body: string; mono?: boolean };
 
 /** 详情弹窗：设定 / 技能 / 记忆各一行缩略，点一行看完整内容，可返回（对应 bot-lite 的 Detail）。 */
-function ExportDetail({ pkg, onClose, onDownload }: { pkg: BotSpecPackageInfo; onClose: () => void; onDownload: () => void }) {
+function ExportDetail({ pkg, onClose, onDownload }: { pkg: components['schemas']['BotSpecPackage']; onClose: () => void; onDownload: () => void }) {
   const zh = useI18n().language.startsWith('zh');
   const [pick, setPick] = useState<Pick | null>(null);
   const skills = pkg.skills ?? [];
@@ -253,10 +251,13 @@ export function BotExportCard({
     return () => window.removeEventListener(SHARE_EVENT, reload);
   }, []);
 
+  // 新接口按员工读取草稿，必须知道草稿所属员工；拿到 bot 之前保持“加载中”。
+  const ownerId = bot?.bot_id;
   useEffect(() => {
+    if (!ownerId) return;
     let alive = true;
-    controller
-      .callCloudRpc<ExportDraftInfo>('bot.export_draft.get', { draft_id: draftId })
+    void botsApi
+      .getBotExportDraft(controller.api, ownerId, draftId)
       .then((d) => {
         if (!alive) return;
         setDraft(d);
@@ -266,15 +267,15 @@ export function BotExportCard({
     return () => {
       alive = false;
     };
-  }, [controller, draftId, rev]);
+  }, [controller, ownerId, draftId, rev]);
 
   // 默认不分享聊天记录；勾上才加载（服务端已脱敏），并默认全选，由用户逐条取消
   const botId = draft?.bot_id;
   useEffect(() => {
     if (!withChats || chats || !botId) return;
     let alive = true;
-    controller
-      .callCloudRpc<{ sessions: BotSharedChatSession[] }>('bot.chats.list', { bot_id: botId })
+    void botsApi
+      .listBotChats(controller.api, botId)
       .then((r) => {
         if (!alive) return;
         const list = r.sessions ?? [];
@@ -311,10 +312,9 @@ export function BotExportCard({
     try {
       // 勾选了聊天记录就只发选中的消息 id；全部取消等于不带聊天记录（空列表 + include_chats 会被后端当作全部）
       const ids = withChats ? [...sel] : [];
-      const res = await controller.callCloudRpc<{ code: string; chat_sessions?: number; chat_messages?: number }>(
-        'bot.share.publish',
-        { bot_id: draft.bot_id, draft_id: draft.draft_id, include_chats: ids.length > 0, message_ids: ids },
-      );
+      const res = await botsApi.publishBotShare(controller.api, draft.bot_id, {
+        draft_id: draft.draft_id, include_chats: ids.length > 0, message_ids: ids,
+      });
       const updated = Boolean(code);
       setCode(res.code);
       setSharedChats(res.chat_messages ?? 0);
@@ -338,7 +338,7 @@ export function BotExportCard({
   const revoke = async () => {
     if (!window.confirm(zh ? '撤销后这个分享码立即失效，再次生成会得到新码。确定撤销？' : 'This share code stops working immediately, and sharing again generates a new code. Revoke it?')) return;
     try {
-      await controller.callCloudRpc('bot.share.revoke', { bot_id: draft.bot_id });
+      await botsApi.revokeBotShare(controller.api, draft.bot_id);
       setCode('');
       setSharedChats(0);
       window.dispatchEvent(new Event(SHARE_EVENT));

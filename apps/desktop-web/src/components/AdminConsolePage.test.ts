@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { createFakeApi } from '../api/testing.ts';
 import {
   adminPathForSection,
   adminSectionFromPath,
@@ -49,8 +50,9 @@ test('login options follow /auth/config without exposing a password form during 
     autoConnect: false,
     persistConfig: false,
     initialConfig: { serverUrl: 'https://example.invalid' },
-    fetchImpl: async (url) => {
-      assert.equal(url, 'https://example.invalid/auth/config');
+    fetchImpl: async (input) => {
+      // 接口客户端以 Request 对象调用 fetch。
+      assert.equal(input instanceof Request ? input.url : String(input), 'https://example.invalid/auth/config');
       return Response.json({ auth_required: true, provider_name: 'Example IAM', ...options });
     },
   });
@@ -82,4 +84,37 @@ test('login options follow /auth/config without exposing a password form during 
     assert.doesNotMatch(html, /<form|type="password"/);
     assert.match(html, method === 'sso_enabled' ? /Example IAM/ : /Dev SSO|Developer SSO/);
   }
+});
+
+test('admin data loader keeps supported sections when unsupported ones reject', async (t) => {
+  const vite = await createServer({
+    root: fileURLToPath(new URL('../..', import.meta.url)),
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => vite.close());
+  const { loadAdminConsoleData } = await vite.ssrLoadModule('/src/components/AdminConsolePage.tsx') as typeof import('./AdminConsolePage.tsx');
+  const user = {
+    org_id: 'o1', user_id: 'alice', bot_count: 1, session_count: 2, disabled: false, is_admin: false,
+    has_byok: false, updated_at_ms: 1, machine_id: 'sbx-1', machine_status: 'ready',
+  };
+  const fake = createFakeApi({
+    'GET /api/v1/admin/overview': () => ({
+      self_org_id: 'o1', self_user_id: 'root', users: [user], catalog_apps: [], public_skills: [], market: [],
+      hub_status: { configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 },
+    }),
+  });
+
+  const data = await loadAdminConsoleData(fake.api);
+
+  // 概览照常可用，且用户的云电脑 ID 直接来自契约字段 machine_id。
+  assert.equal(data.overview?.users[0]?.machine_id, 'sbx-1');
+  assert.equal(data.errors.overview, undefined);
+  // 契约尚无的五个数据块各自记录为 Unsupported，不影响概览。
+  for (const key of ['system', 'machines', 'settings', 'operations', 'audit'] as const) {
+    assert.equal((data.errors[key] as { isUnsupported?: boolean } | undefined)?.isUnsupported, true, key);
+  }
+  assert.equal(data.systemStatus, null);
+  assert.deepEqual(data.auditLogs, []);
+  assert.deepEqual(fake.calls.map((c) => `${c.method} ${c.path}`), ['GET /api/v1/admin/overview']);
 });

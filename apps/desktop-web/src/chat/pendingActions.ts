@@ -1,5 +1,6 @@
-import type { ActionRespondResult, PendingActionView, QuestionSpec } from '../transport/c2.ts';
-import { RpcError } from '../transport/socket.ts';
+import type { PendingActionView, QuestionSpec } from '../transport/c2.ts';
+import type { ActionRespondResult } from '../api/types.ts';
+import { ApiError } from '../api/errors.ts';
 import I18n from '@vbot/ui/i18n/index.ts';
 import { fixedApprovalKind, isOutgoing } from './actionReview.ts';
 
@@ -20,14 +21,14 @@ export function missingRequiredAnswer(item: PendingCard, answers: Record<string,
 export async function submitPendingAction(
   actionId: string,
   submit: () => Promise<ActionRespondResult>,
-  list: () => Promise<{ items: PendingActionView[] }>,
+  list: () => Promise<{ items: ReadonlyArray<{ action_id: string }> }>,
 ): Promise<'answered' | 'alreadyHandled'> {
   try {
     const result = await submit();
     if (result?.ok !== true || result.action_id !== actionId) throw new Error(I18n.isZh() ? '未收到此待办的处理结果，请重试。' : 'No result was received for this item. Please try again.');
     return 'answered';
   } catch (error) {
-    if (error instanceof RpcError && error.isConflict) {
+    if (error instanceof ApiError && error.isConflict) {
       const fresh = await list().catch(() => undefined);
       if (Array.isArray(fresh?.items) && !fresh.items.some((item) => item.action_id === actionId)) {
         return 'alreadyHandled';
@@ -38,6 +39,7 @@ export async function submitPendingAction(
 }
 
 export function pendingActionError(error: unknown): string {
-  if (error instanceof RpcError) return error.message.replace(/^\[-?\d+\]\s*/, '');
+  // 去掉旧格式遗留的“[错误码] ”前缀，只给用户看可读的说明。
+  if (error instanceof ApiError) return error.message.replace(/^\[[^\]]+\]\s*/, '');
   return error instanceof Error ? error.message : I18n.isZh() ? '提交失败，请重试。' : 'Submission failed. Please try again.';
 }

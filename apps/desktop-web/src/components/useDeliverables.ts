@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { BotDeliverable, BotSummary } from '../botClient.ts';
+import { botsApi } from '../api/domains/index.ts';
+import type { components } from '../api/types.ts';
+import type { BotSummary } from '../botClient.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 
+type BotDeliverable = components['schemas']['Deliverable'];
 type Results = Map<string, BotDeliverable[] | null>;
 
 /** Polling replaces the array of bots every 5s. Fetch once per membership change,
@@ -24,10 +27,8 @@ export function useDeliverables(controller: CloudBotBridgeController, bots: BotS
       tickets.set(botId, ticket);
       let rows: BotDeliverable[] | null = null;
       try {
-        const result = await controller.callCloudRpc<{ deliverables: BotDeliverable[] }>(
-          'bot.deliverables.list', { bot_id: botId },
-        );
-        if (Array.isArray(result?.deliverables)) rows = result.deliverables;
+        const result = await botsApi.listBotDeliverables(controller.api, botId);
+        rows = result.deliverables ?? [];
       } catch { /* A partial list is useful. Expose a retry for missing results. */ }
       if (alive && tickets.get(botId) === ticket) {
         setSnapshot(previous => previous?.roster === roster

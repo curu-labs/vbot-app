@@ -8,41 +8,11 @@ import { cn } from '@vbot/ui/lib/utils';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
+import { accountApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 
-interface UsageRowItem {
-  key: string;
-  name: string;
-  deleted?: boolean;
-  input: number;
-  cache_read: number;
-  output: number;
-  total?: number;
-  calls: number;
-}
-
-interface UsageCellItem {
-  purpose?: string;
-  bucket: string;
-  bot_id: string;
-  model: string;
-  input: number;
-  cache_read: number;
-  output: number;
-  total?: number;
-  calls: number;
-}
-
-interface UserUsageReportData {
-  range: string;
-  tz_offset_minutes: number;
-  by_hour: boolean;
-  totals: UsageRowItem;
-  by_time: UsageRowItem[];
-  by_model: UsageRowItem[];
-  by_purpose?: UsageRowItem[];
-  by_bot: UsageRowItem[];
-  cells: UsageCellItem[];
-}
+type UserUsageReport = components['schemas']['UserUsageReport'];
 
 const RANGES = [
   { id: '24h', label: '24 小时', labelEn: '24 hours', buckets: 25, hour: true, stride: 6 },
@@ -107,7 +77,7 @@ export function UserUsageSummarySection({
   const toDay = parseIsoDate(toDate);
   const [groupBy, setGroupBy] = useState<'bot' | 'model' | 'purpose'>('bot');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [data, setData] = useState<UserUsageReportData | null>(null);
+  const [data, setData] = useState<UserUsageReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
@@ -123,7 +93,7 @@ export function UserUsageSummarySection({
     setBusy(true);
     setErr(null);
     try {
-      const res = await controller.callCloudRpc<UserUsageReportData>('user.usage.summary', {
+      const res = await accountApi.getUserUsage(controller.api, {
         range: rangeId,
         ...(rangeId === 'custom' ? { from: fromDate, to: toDate } : {}),
         tz: tzOffsetMinutes,
@@ -133,7 +103,7 @@ export function UserUsageSummarySection({
       }
     } catch (e) {
       if (seq === reqSeqRef.current) {
-        setErr(e instanceof Error ? e.message : String(e));
+        setErr(errorMessageForUi(e));
       }
     } finally {
       if (seq === reqSeqRef.current) {

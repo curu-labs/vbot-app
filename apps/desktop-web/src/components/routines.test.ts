@@ -11,7 +11,7 @@ const item: BotSchedule = {
 
 test('weekly starts with a chat-only instruction and no assumed schedule ID or outbound permissions', () => {
   const payload = routinePayload(newRoutine(seed), true);
-  assert.deepEqual(Object.keys(payload).sort(), ['bot_id', 'cron_expr', 'enabled', 'name', 'prompt']);
+  assert.deepEqual(Object.keys(payload).sort(), ['cron_expr', 'enabled', 'name', 'prompt']);
   assert.match(payload.prompt, /不要向外部应用发送任何内容/);
   assert.deepEqual(weeklyTime('cron_expr' in payload ? payload.cron_expr : ''), { day: 1, time: '09:00' });
   assert.equal(weeklyTime('10 9 * * 1-5'), null);
@@ -45,7 +45,7 @@ test('existing cron and interval schedules keep advanced instructions and paused
     const draft = editRoutine(legacy);
     assert.equal(draft.delivery, 'custom');
     assert.deepEqual(routinePayload(draft, true), {
-      bot_id: seed.botId, schedule_id: 'sched-a', prompt: seed.task, name: seed.title, enabled: false, ...configured,
+      schedule_id: 'sched-a', prompt: seed.task, name: seed.title, enabled: false, ...configured,
     });
     assert.equal(togglePayload(legacy).enabled, true);
     assert.equal(togglePayload(legacy).prompt, legacy.prompt);

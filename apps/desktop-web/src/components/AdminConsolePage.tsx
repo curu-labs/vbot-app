@@ -32,12 +32,15 @@ import { WindowControls } from './WindowControls';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import type { ApiClient } from '../api/client.ts';
+import { adminApi } from '../api/domains/index.ts';
+import { errorMessageForUi, isApiError } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import type {
   AdminAuditLogItem,
   AdminMachineItem,
   AdminMachinesListInfo,
   AdminOperationsInfo,
-  AdminOverviewInfo,
   AdminSettingsInfo,
   AdminSystemStatusInfo,
 } from '../botClient.ts';
@@ -48,7 +51,6 @@ import {
   adminSectionFromPath,
   isAdminRoutePath,
 } from './adminRoute.ts';
-import { ConfirmAction } from './ConfirmAction';
 
 export {
   type AdminPageSection,
@@ -56,6 +58,87 @@ export {
   adminSectionFromPath,
   isAdminRoutePath,
 };
+
+type AdminOverview = components['schemas']['AdminOverviewResponse'];
+
+/** 管理后台首屏并发加载的各数据块。 */
+export type AdminDataKey = 'overview' | 'system' | 'machines' | 'settings' | 'operations' | 'audit';
+
+export interface AdminConsoleData {
+  overview: AdminOverview | null;
+  systemStatus: AdminSystemStatusInfo | null;
+  machines: AdminMachinesListInfo | null;
+  settings: AdminSettingsInfo | null;
+  operations: AdminOperationsInfo | null;
+  auditLogs: AdminAuditLogItem[];
+  /** 各数据块各自的失败原因；某块失败不影响其他块展示。 */
+  errors: Partial<Record<AdminDataKey, unknown>>;
+}
+
+/**
+ * 并发拉取管理后台全部数据块，用 allSettled 隔离失败：
+ * 契约尚未提供的接口（系统状态 / 云电脑列表 / 平台配置 / 运维 / 审计）会以 Unsupported 失败，
+ * 只记录到 errors 中由对应分区展示提示，不会让概览、用户等已支持的分区一起变空。
+ */
+export async function loadAdminConsoleData(api: ApiClient): Promise<AdminConsoleData> {
+  // 后五个接口契约中尚无对应定义，返回类型为 unknown，这里沿用旧协议的数据形状（botClient.ts）。
+  const [ov, sys, mach, st, ops, aud] = await Promise.allSettled([
+    adminApi.getAdminOverview(api),
+    adminApi.getAdminSystemStatus(api) as Promise<AdminSystemStatusInfo>,
+    adminApi.listAdminMachines(api) as Promise<AdminMachinesListInfo>,
+    adminApi.getAdminSettings(api) as Promise<AdminSettingsInfo>,
+    adminApi.listAdminOperations(api) as Promise<AdminOperationsInfo>,
+    adminApi.listAdminAuditLogs(api, { limit: 150 }) as Promise<{ logs: AdminAuditLogItem[] }>,
+  ]);
+  const errors: AdminConsoleData['errors'] = {};
+  const take = <T,>(key: AdminDataKey, r: PromiseSettledResult<T>): T | null => {
+    if (r.status === 'fulfilled') return r.value;
+    errors[key] = r.reason;
+    return null;
+  };
+  const audit = take('audit', aud);
+  return {
+    overview: take('overview', ov),
+    systemStatus: take('system', sys),
+    machines: take('machines', mach),
+    settings: take('settings', st),
+    operations: take('operations', ops),
+    auditLogs: Array.isArray(audit?.logs) ? audit.logs : [],
+    errors,
+  };
+}
+
+/** 契约尚未提供的功能（服务端返回 Unsupported）。 */
+function isUnsupportedError(err: unknown): boolean {
+  return isApiError(err) && err.isUnsupported;
+}
+
+/** 平台配置保存接口契约中尚无：保存按钮直接禁用并提示，而不是点击后才报错。契约补上后改为 true。 */
+const SETTINGS_SAVE_SUPPORTED: boolean = false;
+
+function unsupportedHint(zh: boolean): string {
+  return zh ? '暂不支持：服务端尚未提供该功能' : 'Not supported yet: the server does not provide this feature';
+}
+
+/**
+ * 分区级加载结果提示：Unsupported 显示中性的“暂不支持”占位，其他错误显示可读错误信息。
+ * 样式沿用本页已有的空状态文字与错误条。
+ */
+function SectionLoadNotice({ error, zh }: { error: unknown; zh: boolean }) {
+  if (error === undefined) return null;
+  if (isUnsupportedError(error)) {
+    return (
+      <p role="status" className="m-0 rounded-xl border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
+        {unsupportedHint(zh)}
+      </p>
+    );
+  }
+  return (
+    <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs text-destructive">
+      {errorMessageForUi(error)}
+    </div>
+  );
+}
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
@@ -117,16 +200,16 @@ export function AdminConsolePage({
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const [overview, setOverview] = useState<AdminOverviewInfo | null>(null);
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [systemStatus, setSystemStatus] = useState<AdminSystemStatusInfo | null>(null);
   const [machinesData, setMachinesData] = useState<AdminMachinesListInfo | null>(null);
   const [settingsData, setSettingsData] = useState<AdminSettingsInfo | null>(null);
   const [opsData, setOpsData] = useState<AdminOperationsInfo | null>(null);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
+  const [loadErrors, setLoadErrors] = useState<AdminConsoleData['errors']>({});
 
-  // Machines search & destructive confirm
+  // Machines search
   const [machineQuery, setMachineQuery] = useState('');
-  const [destroyTarget, setDestroyTarget] = useState<AdminMachineItem | null>(null);
 
   // Settings form state
   const [orgTPM, setOrgTPM] = useState('');
@@ -186,23 +269,16 @@ export function AdminConsolePage({
     setLoading(true);
     setErr(null);
     try {
-      const [ov, sys, mach, setRes, ops, aud] = await Promise.all([
-        controller.callCloudRpc<AdminOverviewInfo>('admin.overview', {}),
-        controller.callCloudRpc<AdminSystemStatusInfo>('admin.system.status', {}),
-        controller.callCloudRpc<AdminMachinesListInfo>('admin.machines.list', {}),
-        controller.callCloudRpc<AdminSettingsInfo>('admin.settings.get', {}),
-        controller.callCloudRpc<AdminOperationsInfo>('admin.operations.list', {}),
-        controller.callCloudRpc<{ logs: AdminAuditLogItem[] }>('admin.audit.list', { limit: 150 }),
-      ]);
-      setOverview(ov);
-      setSystemStatus(sys);
-      setMachinesData(mach);
-      setSettingsData(setRes);
-      hydrateSettingsForm(setRes);
-      setOpsData(ops);
-      setAuditLogs(Array.isArray(aud?.logs) ? aud.logs : []);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      // 失败已按分区收集在 data.errors 中，这里不会整体抛错。
+      const data = await loadAdminConsoleData(controller.api);
+      setOverview(data.overview);
+      setSystemStatus(data.systemStatus);
+      setMachinesData(data.machines);
+      setSettingsData(data.settings);
+      if (data.settings) hydrateSettingsForm(data.settings);
+      setOpsData(data.operations);
+      setAuditLogs(data.auditLogs);
+      setLoadErrors(data.errors);
     } finally {
       setLoading(false);
     }
@@ -221,27 +297,29 @@ export function AdminConsolePage({
       await loadAll();
       if (notice) setMsg(notice);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
   };
 
-  const controlMachine = (m: AdminMachineItem, action: 'start' | 'stop' | 'destroy') =>
+  // 契约中云电脑 ID 即 SandboxInstance.sandbox_id（MachineStatusResponse.machine_id 与之相同），放在路径参数里。
+  // 契约仅支持 start / stop，旧的 destroy 操作已移除。
+  const controlMachine = (m: AdminMachineItem, action: 'start' | 'stop') =>
     void runAction(async () => {
-      await controller.callCloudRpc('admin.machines.control', {
+      await adminApi.controlAdminMachine(controller.api, m.sandbox_id, {
         org_id: m.org_id,
         user_id: m.owner_user_id,
-        machine_id: m.sandbox_id,
         action,
       });
-      if (action === 'start') return zh ? `已唤醒云电脑 ${m.sandbox_id}` : `Woke machine ${m.sandbox_id}`;
-      if (action === 'stop') return zh ? `已休眠云电脑 ${m.sandbox_id}` : `Hibernated machine ${m.sandbox_id}`;
-      return zh ? `已销毁云电脑 ${m.sandbox_id}，下次使用时将自动重建` : `Destroyed machine ${m.sandbox_id}`;
+      return action === 'start'
+        ? (zh ? `已唤醒云电脑 ${m.sandbox_id}` : `Woke machine ${m.sandbox_id}`)
+        : (zh ? `已休眠云电脑 ${m.sandbox_id}` : `Hibernated machine ${m.sandbox_id}`);
     });
 
   const saveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!SETTINGS_SAVE_SUPPORTED) return;
     const parsedOrg = Number(orgTPM.trim());
     const parsedUser = Number(userTPM.trim());
     const parsedTurns = Number(maxTurns.trim());
@@ -258,7 +336,7 @@ export function AdminConsolePage({
       return;
     }
     void runAction(async () => {
-      await controller.callCloudRpc('admin.settings.save', {
+      await adminApi.saveAdminSettings(controller.api, {
         max_tpm_per_org: parsedOrg,
         max_tpm_per_user: parsedUser,
         max_turns_per_user: parsedTurns,
@@ -467,6 +545,7 @@ export function AdminConsolePage({
 
   const rt = systemStatus?.runtime ?? settingsData?.runtime;
   const metrics = systemStatus?.metrics;
+  const hubStatus = overview?.hub_status ?? rt?.hub_status;
 
   return (
     <div data-slot="admin-console-page" className="flex h-full w-full overflow-hidden bg-background text-foreground">
@@ -571,7 +650,10 @@ export function AdminConsolePage({
             {/* 1. OVERVIEW */}
             {section === 'overview' && (
               <div className="space-y-5">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {/* 指标、运行态与排行都来自系统状态接口；该接口失败时整体替换为分区提示，避免展示误导性的 0 值 */}
+                <SectionLoadNotice error={loadErrors.overview} zh={zh} />
+                <SectionLoadNotice error={loadErrors.system} zh={zh} />
+                {systemStatus && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-xl border border-border bg-card p-4">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>{zh ? '组织用户' : 'Users'}</span>
@@ -623,7 +705,7 @@ export function AdminConsolePage({
                         : `${metrics?.today_turns ?? 0} turns today · 7d ${formatTokens(metrics?.tokens_7d ?? 0)}`}
                     </div>
                   </div>
-                </div>
+                </div>}
 
                 {/* Service Health & Runtime Grid */}
                 {rt && (
@@ -672,38 +754,39 @@ export function AdminConsolePage({
                         </span>
                       </div>
                     </div>
-
-                    {rt.hub_status?.configured && (
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs">
-                        <div className="min-w-0">
-                          <span className="font-medium text-foreground">{zh ? '外部 VBot Hub：' : 'External Hub: '}</span>
-                          <span className="font-mono text-muted-foreground">{rt.hub_status.hub_dir || rt.hub_dir}</span>
-                          {rt.hub_status.last_error && (
-                            <span className="ml-2 text-destructive">{rt.hub_status.last_error}</span>
-                          )}
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          disabled={busy}
-                          onClick={() =>
-                            void runAction(async () => {
-                              await controller.callCloudRpc('admin.hub.sync', {});
-                              onTemplatesChanged?.();
-                              return zh ? '已完成外部 VBot Hub 同步' : 'External hub synced';
-                            })
-                          }
-                        >
-                          <RefreshCw className="size-3.5" />{zh ? '立即同步 Hub' : 'Sync Hub'}
-                        </Button>
-                      </div>
-                    )}
                   </section>
                 )}
 
+                {/* Hub 同步状态取自契约的 overview.hub_status，不依赖暂不支持的系统状态接口 */}
+                {hubStatus?.configured && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground">{zh ? '外部 VBot Hub：' : 'External Hub: '}</span>
+                      <span className="font-mono text-muted-foreground">{hubStatus.hub_dir || rt?.hub_dir}</span>
+                      {hubStatus.last_error && (
+                        <span className="ml-2 text-destructive">{hubStatus.last_error}</span>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction(async () => {
+                          await adminApi.syncAdminHub(controller.api);
+                          onTemplatesChanged?.();
+                          return zh ? '已完成外部 VBot Hub 同步' : 'External hub synced';
+                        })
+                      }
+                    >
+                      <RefreshCw className="size-3.5" />{zh ? '立即同步 Hub' : 'Sync Hub'}
+                    </Button>
+                  </div>
+                )}
+
                 {/* Top Users by 7d Tokens */}
-                <section className="rounded-xl border border-border bg-card p-4">
+                {systemStatus && <section className="rounded-xl border border-border bg-card p-4">
                   <div className="mb-3 flex items-center justify-between">
                     <h2 className="m-0 text-sm font-semibold">{zh ? '近 7 天用户 Token 消耗排行' : 'Top Users (7-Day Tokens)'}</h2>
                     <span className="text-xs text-muted-foreground">
@@ -738,13 +821,15 @@ export function AdminConsolePage({
                       </table>
                     </div>
                   )}
-                </section>
+                </section>}
               </div>
             )}
 
             {/* 2. MACHINES & RUNNERS */}
             {section === 'machines' && (
               <div className="space-y-5">
+                <SectionLoadNotice error={loadErrors.machines} zh={zh} />
+                {machinesData && <>
                 <section className="space-y-3 rounded-xl border border-border bg-card p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -806,7 +891,8 @@ export function AdminConsolePage({
                                   <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy || m.status === 'stopped'} onClick={() => controlMachine(m, 'stop')}>
                                     <Pause className="size-3" />{zh ? '休眠' : 'Stop'}
                                   </Button>
-                                  <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive hover:text-destructive" disabled={busy} onClick={() => setDestroyTarget(m)}>
+                                  {/* 契约的云电脑控制只有 start / stop，销毁暂不支持 */}
+                                  <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive hover:text-destructive" disabled title={unsupportedHint(zh)}>
                                     <Trash2 className="size-3" />{zh ? '销毁' : 'Destroy'}
                                   </Button>
                                 </div>
@@ -864,12 +950,15 @@ export function AdminConsolePage({
                     </div>
                   )}
                 </section>
+                </>}
               </div>
             )}
 
             {/* 3. PLATFORM SETTINGS & QUOTAS */}
             {section === 'settings' && (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <div className="space-y-5">
+              <SectionLoadNotice error={loadErrors.settings} zh={zh} />
+              {settingsData && <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
                 <form onSubmit={saveSettings} className="space-y-4 rounded-xl border border-border bg-card p-5">
                   <div>
                     <h2 className="m-0 text-sm font-semibold">{zh ? '限流配额与安全策略（动态生效）' : 'Live Quotas & Security Policy'}</h2>
@@ -917,7 +1006,12 @@ export function AdminConsolePage({
                           : `Updated by ${settingsData.quotas.updated_by} at ${formatTime(settingsData.quotas.updated_at_ms)}`)
                         : (zh ? '当前使用启动参数默认值' : 'Using startup defaults')}
                     </span>
-                    <Button type="submit" size="sm" disabled={busy}>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={busy || !SETTINGS_SAVE_SUPPORTED}
+                      title={SETTINGS_SAVE_SUPPORTED ? undefined : unsupportedHint(zh)}
+                    >
                       <Check className="size-3.5" />{zh ? '保存并立即生效' : 'Save & apply'}
                     </Button>
                   </div>
@@ -975,6 +1069,7 @@ export function AdminConsolePage({
                     </dl>
                   )}
                 </section>
+              </div>}
               </div>
             )}
 
@@ -1007,7 +1102,10 @@ export function AdminConsolePage({
                   ))}
                 </div>
 
-                {opsTab === 'schedules' && (
+                {/* 审计日志与其余三个页签来自不同接口，按当前页签展示对应的加载结果 */}
+                <SectionLoadNotice error={opsTab === 'audit' ? loadErrors.audit : loadErrors.operations} zh={zh} />
+
+                {opsTab === 'schedules' && opsData && (
                   <section className="rounded-xl border border-border bg-card p-4">
                     {(opsData?.schedules ?? []).length === 0 ? (
                       <p className="m-0 py-6 text-center text-xs text-muted-foreground">{zh ? '全组织暂无定时任务。' : 'No schedules found.'}</p>
@@ -1050,7 +1148,7 @@ export function AdminConsolePage({
                   </section>
                 )}
 
-                {opsTab === 'tasks' && (
+                {opsTab === 'tasks' && opsData && (
                   <section className="rounded-xl border border-border bg-card p-4">
                     {(opsData?.tasks ?? []).length === 0 ? (
                       <p className="m-0 py-6 text-center text-xs text-muted-foreground">{zh ? '暂无后台任务记录。' : 'No background tasks.'}</p>
@@ -1085,7 +1183,7 @@ export function AdminConsolePage({
                   </section>
                 )}
 
-                {opsTab === 'pending' && (
+                {opsTab === 'pending' && opsData && (
                   <section className="rounded-xl border border-border bg-card p-4">
                     {(opsData?.pending_actions ?? []).length === 0 ? (
                       <p className="m-0 py-6 text-center text-xs text-muted-foreground">{zh ? '当前无待处理审批或提问。' : 'No pending actions across org.'}</p>
@@ -1121,7 +1219,7 @@ export function AdminConsolePage({
                   </section>
                 )}
 
-                {opsTab === 'audit' && (
+                {opsTab === 'audit' && loadErrors.audit === undefined && (
                   <section className="space-y-3 rounded-xl border border-border bg-card p-4">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="m-0 text-sm font-semibold">{zh ? '管理员操作审计记录' : 'Admin Audit Trail'}</h2>
@@ -1173,6 +1271,7 @@ export function AdminConsolePage({
             )}
 
             {/* 5-8. EXISTING TENANT & RESOURCE MODULES IN FULL-SCREEN CANVAS */}
+            {isEmbeddedLegacyTab && <SectionLoadNotice error={loadErrors.overview} zh={zh} />}
             {isEmbeddedLegacyTab && overview && (
               <AdminConsoleSection
                 controller={controller}
@@ -1189,23 +1288,6 @@ export function AdminConsolePage({
           </div>
         </main>
       </div>
-
-      {destroyTarget && (
-        <ConfirmAction
-          destructive
-          title={zh ? '销毁这台云电脑？' : 'Destroy this cloud machine?'}
-          description={zh
-            ? `将停止并清除「${destroyTarget.owner_user_id}」的云电脑 ${destroyTarget.sandbox_id} 及其工作区目录。用户下次对话时会自动创建全新实例。`
-            : `This will terminate ${destroyTarget.sandbox_id} for ${destroyTarget.owner_user_id} and remove its workspace. A fresh machine will be provisioned next time.`}
-          confirmLabel={zh ? '确认销毁' : 'Destroy'}
-          onConfirm={() => {
-            const target = destroyTarget;
-            setDestroyTarget(null);
-            controlMachine(target, 'destroy');
-          }}
-          onClose={() => setDestroyTarget(null)}
-        />
-      )}
     </div>
   );
 }

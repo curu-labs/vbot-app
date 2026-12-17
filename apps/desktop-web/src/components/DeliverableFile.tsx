@@ -7,8 +7,13 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import cover from '../assets/report-cover.png';
 import { canDownload, previewDeliverable, type SheetPreview } from './deliverablePreview';
-import type { BotDeliverable, DeliverableContentInfo } from '../botClient';
+import type { BotDeliverable } from '../botClient';
 import type { CloudBotBridgeController } from '../cloudBotBridge';
+import { botsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
+
+type DeliverableContentInfo = components['schemas']['DeliverableContentJSON'];
 
 export function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -140,9 +145,12 @@ function DeliverableFileInner({ controller, id, name, children, downloadOnly = f
     setBusy(asDownload ? 'download' : 'preview');
     setError('');
     try {
-      const result = asDownload && content ? content : await controller.callCloudRpc<DeliverableContentInfo>(
-        'bot.deliverables.content', { deliverable_id: id, download: asDownload },
+      const result = asDownload && content ? content : await botsApi.getDeliverableContent(
+        // 显式 format=json：同一路由也能返回原始字节流，这里需要带 base64 的 JSON 包装。
+        controller.api, id, { format: 'json', download: asDownload },
       );
+      // 契约同时声明了字节流响应；带 format=json 时只应拿到 JSON 包装，否则视为异常
+      if (typeof result === 'string') throw new Error(zh ? '文件内容格式异常。' : 'Unexpected file content format.');
       if (request.current !== ticket) return;
       if (asDownload) {
         if (!canDownload(result)) throw new Error(zh ? '无法下载此文件，下载上限为 10 MB。' : 'Cannot download this file. The limit is 10 MB.');
@@ -156,7 +164,7 @@ function DeliverableFileInner({ controller, id, name, children, downloadOnly = f
       const label = asDownload
         ? (zh ? '下载失败' : 'Download failed')
         : (zh ? '无法预览文件' : 'Preview failed');
-      setError(`${label} · ${err instanceof Error ? err.message : String(err)}`);
+      setError(`${label} · ${errorMessageForUi(err)}`);
     } finally {
       if (request.current === ticket) {
         request.current = null;

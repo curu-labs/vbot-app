@@ -10,7 +10,8 @@ import {
 } from '@vbot/ui/components/command';
 import type { BotDeliverable, BotSummary } from '../botClient.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import { loadSearchHistory, searchExcerpt, type SearchMember, type SearchMessage, type SearchPage } from '../chat/teamSearch.ts';
+import { loadSearchHistory, searchExcerpt, type SearchMember, type SearchMessage } from '../chat/teamSearch.ts';
+import { sessionApi } from '../api/domains/index.ts';
 import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel } from './botIdentity.ts';
 import { useDeliverables } from './useDeliverables';
@@ -61,7 +62,7 @@ function useSearchHistory(controller: CloudBotBridgeController, bots: BotSummary
     setPages(new Map());
     const timer = setTimeout(() => {
       void loadSearchHistory(members,
-        session_id => controller.callCloudRpc<SearchPage>('session.history', { session_id }),
+        session_id => sessionApi.getSessionHistory(controller.api, session_id, abort.signal),
         abort.signal,
         (id, rows) => setPages(prev => new Map(prev).set(id, rows)));
     }, 200);

@@ -9,7 +9,12 @@ import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
 import { MarkdownContent } from '@vbot/ui/components/MarkdownContent';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { BotSkillItem, BotSummary } from '../botClient.ts';
+import type { BotSummary } from '../botClient.ts';
+import { skillsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
+
+type BotSkillItem = components['schemas']['Skill'];
 
 interface BotDetailSkillsSectionProps {
   bot?: BotSummary;
@@ -72,13 +77,13 @@ export function BotDetailSkillsSection({
 
   const loadSkills = useCallback(async () => {
     try {
-      const res = await controller.callCloudRpc<{ skills: BotSkillItem[] }>('skills.list', {
-        bot_id: bot?.bot_id,
+      const res = await skillsApi.listSkills(controller.api, {
+        ...(bot?.bot_id ? { bot_id: bot.bot_id } : {}),
         include_body: true,
       });
-      setSkills(Array.isArray(res?.skills) ? res.skills : []);
+      setSkills(res.skills ?? []);
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      onError(errorMessageForUi(e));
     }
   }, [bot?.bot_id, controller, onError]);
 
@@ -109,7 +114,7 @@ export function BotDetailSkillsSection({
     setBusy(true);
     setFormErr(null);
     try {
-      await controller.callCloudRpc('skills.save', {
+      await skillsApi.saveSkill(controller.api, {
         ...(editingId ? { skill_id: editingId } : {}),
         name: name.trim(),
         description: description.trim(),
@@ -121,7 +126,7 @@ export function BotDetailSkillsSection({
       setEditorOpen(false);
       await loadSkills();
     } catch (err) {
-      setFormErr(err instanceof Error ? err.message : String(err));
+      setFormErr(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -131,14 +136,11 @@ export function BotDetailSkillsSection({
     setBusy(true);
     onError(null);
     try {
-      await controller.callCloudRpc('skills.undo', {
-        skill_id: sk.skill_id,
-        expect_sha256: sk.sha256,
-      });
+      await skillsApi.undoSkill(controller.api, sk.skill_id, sk.sha256);
       onStatus(zh ? `已撤销对「${sk.name}」的最近一次修改` : `Undid the latest change to ${sk.name}`);
       await loadSkills();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -149,11 +151,11 @@ export function BotDetailSkillsSection({
     setBusy(true);
     onError(null);
     try {
-      await controller.callCloudRpc('skills.delete', { skill_id: sk.skill_id });
+      await skillsApi.deleteSkill(controller.api, sk.skill_id);
       onStatus(zh ? `已删除技能 ${sk.name}` : `Skill ${sk.name} deleted`);
       await loadSkills();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
