@@ -38,16 +38,13 @@ import { formatTokens } from '@vbot/ui/utils/tokenFormat';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type {
-  BotDeliverable,
-  BotGrantViewItem,
   BotSummary,
-  BotUsageSummary,
-  BotReminder,
-  BotSchedule,
   MachineStatusInfo,
-  RemoteMcpToolItem,
   UpdateBotParams,
 } from '../botClient.ts';
+import { botsApi, integrationsApi, sessionApi } from '../api/domains/index.ts';
+import { errorMessageForUi, isApiError } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { BotToolScopeSection } from './BotToolScopeSection.tsx';
 import { ToolPermDialog } from './ToolPermRow.tsx';
 import { ago } from './relativeTime.ts';
@@ -57,6 +54,14 @@ import { BotMemoryScopeSection } from './BotMemoryScopeSection.tsx';
 import { botDetailPage, botDetailPages, routineFromMessage, type BotDetailTab } from './botDetailPages.ts';
 
 export type { BotDetailTab } from './botDetailPages.ts';
+
+type Schemas = components['schemas'];
+type BotDeliverable = Schemas['Deliverable'];
+type BotGrantViewItem = Schemas['BotGrantView'];
+type BotUsageSummary = Schemas['BotUsageSummary'];
+type BotReminder = Schemas['ReminderView'];
+type BotSchedule = Schemas['Schedule'];
+type RemoteMcpToolItem = Schemas['RemoteMcpTool'];
 
 interface BotDetailDrawerProps {
   open: boolean;
@@ -215,8 +220,8 @@ export function BotDetailDrawer({
   useEffect(() => {
     if (!open || !botId) return;
     let stale = false;
-    controller
-      .callCloudRpc<BotUsageSummary>('bot.usage.get', { bot_id: botId })
+    botsApi
+      .getBotUsage(controller.api, botId)
       .then((r) => {
         if (stale) return;
         setUsageSummary(r);
@@ -230,14 +235,11 @@ export function BotDetailDrawer({
   const loadSchedules = useCallback(async () => {
     if (!botId) return;
     try {
-      const res = await controller.callCloudRpc<{
-        schedules?: BotSchedule[];
-        reminders: BotReminder[];
-      }>('bot.schedules.list', { bot_id: botId });
-      setSchedules(Array.isArray(res?.schedules) ? res.schedules : []);
-      setReminders(Array.isArray(res?.reminders) ? res.reminders : []);
+      const res = await botsApi.listBotSchedules(controller.api, botId);
+      setSchedules(res.schedules ?? []);
+      setReminders(res.reminders ?? []);
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      setErrMsg(errorMessageForUi(e));
     }
   }, [botId, controller]);
 
@@ -246,9 +248,7 @@ export function BotDetailDrawer({
     const request = ++grantRequest.current;
     setGrantStatus('loading');
     try {
-      const res = await controller.callCloudRpc<{ grants: BotGrantViewItem[] }>('bot.grants.list', {
-        bot_id: botId,
-      });
+      const res = await botsApi.listBotGrants(controller.api, botId);
       if (grantRequest.current !== request) return;
       if (!Array.isArray(res?.grants)) throw new Error(zh ? '未收到授权清单。' : 'No grant list returned.');
       setGrants(res.grants);
@@ -257,19 +257,17 @@ export function BotDetailDrawer({
       if (grantRequest.current !== request) return;
       setGrantStatus('failed');
       setGrants([]);
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      setErrMsg(errorMessageForUi(e));
     }
   }, [botId, controller, zh]);
 
   const loadDeliverables = useCallback(async () => {
     if (!botId) return;
     try {
-      const result = await controller.callCloudRpc<{ deliverables: BotDeliverable[] }>(
-        'bot.deliverables.list', { bot_id: botId },
-      );
-      setDeliverables(Array.isArray(result?.deliverables) ? result.deliverables : []);
+      const result = await botsApi.listBotDeliverables(controller.api, botId);
+      setDeliverables(result.deliverables ?? []);
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      setErrMsg(errorMessageForUi(e));
     }
   }, [botId, controller]);
 
@@ -310,7 +308,7 @@ export function BotDetailDrawer({
       await onUpdateBot({ bot_id: bot.bot_id, ...patch });
       setStatusMsg(okMsg);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     }
   };
 
@@ -325,7 +323,7 @@ export function BotDetailDrawer({
       setStatusMsg(zh ? '岗位设定已保存' : 'Role settings saved');
       setSettingsOpen(false);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     } finally {
       setSaving(false);
     }
@@ -353,16 +351,15 @@ export function BotDetailDrawer({
   const handleShare = async () => {
     setErrMsg(null);
     try {
-      await controller.callCloudRpc('turn.submit', {
-        session_id: bot.session_id,
+      await sessionApi.submitTurn(controller.api, bot.session_id, {
         prompt: zh
           ? '创建一个你自己的公开模板，让我可以分享给其他人'
           : 'Create a public template of yourself so I can share it with others.',
-        client_message_id: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
       });
       onClose();
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     }
   };
 
@@ -372,10 +369,7 @@ export function BotDetailDrawer({
     setErrMsg(null);
     try {
       const limitVal = Math.max(0, Number.parseInt(dailyLimitInput, 10) || 0);
-      const updated = await controller.callCloudRpc<BotUsageSummary>('bot.usage.set_limit', {
-        bot_id: bot.bot_id,
-        daily_token_limit: limitVal,
-      });
+      const updated = await botsApi.setBotUsageLimit(controller.api, bot.bot_id, limitVal);
       setUsageSummary(updated);
       setStatusMsg(
         limitVal > 0
@@ -383,7 +377,7 @@ export function BotDetailDrawer({
           : (zh ? '已解除单日 Token 预算上限' : 'Daily token limit removed'),
       );
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     } finally {
       setBudgetBusy(false);
     }
@@ -391,11 +385,11 @@ export function BotDetailDrawer({
 
   const showBudget = async () => {
     try {
-      const result = await controller.callCloudRpc<BotUsageSummary>('bot.usage.get', { bot_id: bot.bot_id });
+      const result = await botsApi.getBotUsage(controller.api, bot.bot_id);
       setUsageSummary(result);
       setDailyLimitInput(String(result.daily_token_limit ?? 0));
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      setErrMsg(errorMessageForUi(e));
     }
   };
 
@@ -412,7 +406,7 @@ export function BotDetailDrawer({
       await onUpdateBot({ bot_id: bot.bot_id, avatar: em });
       setStatusMsg(zh ? '头像已更新' : 'Avatar updated');
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     }
   };
 
@@ -426,7 +420,7 @@ export function BotDetailDrawer({
       setStatusMsg(zh ? '名称已更新' : 'Name updated');
     } catch (err) {
       setHeroName(bot.name);
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     }
   };
   // 主工作区固定为持久云电脑（C2：bot.create / bot.update 不接受本机设备作主电脑）。
@@ -437,7 +431,7 @@ export function BotDetailDrawer({
   // 状态：绿=在线，黄=休眠/启动中/等待连接，红=已终止，灰=未创建/未启用。
   const connected = cloud.connectionStatus === 'connected';
   const cloudRunnerOnline = connected && (machineInfo?.local_runners ?? []).some(
-    (r) => r.runner_id === sandboxId || r.mode === 'vm' || r.mode === 'cloud_vm',
+    (r) => r.runner_id === sandboxId || r.mode === 'cloud_vm',
   );
   const machineStatus = machineInfo?.machine?.status;
   let runState: 'on' | 'wait' | 'off' | 'none' = 'none';
@@ -465,8 +459,10 @@ export function BotDetailDrawer({
       await onDeleteBot(bot.bot_id, force);
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!force && (msg.includes('force=true') || msg.includes('currently working'))) setDismissal('force');
+      // 员工正在工作时服务端返回 409 冲突，此时提供“强制删除”；旧文案匹配作为兜底。
+      const msg = errorMessageForUi(err);
+      const busy = (isApiError(err) && err.isConflict) || msg.includes('force=true') || msg.includes('currently working');
+      if (!force && busy) setDismissal('force');
       else setErrMsg(msg);
     }
   };
@@ -475,28 +471,25 @@ export function BotDetailDrawer({
   const handleCancelReminder = async (inboxId: string) => {
     setErrMsg(null);
     try {
-      await controller.callCloudRpc('queue.remove', {
-        session_id: bot.session_id,
-        inbox_id: inboxId,
-      });
+      await sessionApi.removeQueuedMessage(controller.api, bot.session_id, inboxId);
       await loadSchedules();
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     }
   };
 
-  const saveGrant = async (g: BotGrantViewItem, enabled: boolean, perms: Record<string, string>) => {
+  const saveGrant = async (g: BotGrantViewItem, enabled: boolean, perms: NonNullable<BotGrantViewItem['tool_perms']>) => {
     setGrantChange(null);
     setGrantBusy(true);
     setErrMsg(null);
     try {
-      const result = await controller.callCloudRpc<{ ok: boolean }>('bot.grants.save', grantPayload(bot.bot_id, g, enabled, perms));
-      if (!result?.ok) throw new Error(zh ? '尚未确认授权结果，请刷新后再查看。' : 'Access change unconfirmed. Refresh to check.');
+      const result = await botsApi.saveBotGrant(controller.api, bot.bot_id, grantPayload(g, enabled, perms));
+      if (!result.ok) throw new Error(zh ? '尚未确认授权结果，请刷新后再查看。' : 'Access change unconfirmed. Refresh to check.');
       setGrants((prev) => prev.map((grant) => grant === g ? { ...grant, enabled, tool_perms: perms } : grant));
       if (onGrantsChanged) onGrantsChanged();
       else await loadGrants();
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessageForUi(err));
     } finally {
       setGrantBusy(false);
     }
@@ -510,14 +503,11 @@ export function BotDetailDrawer({
     setErrMsg(null);
     let tools: RemoteMcpToolItem[] | undefined;
     try {
-      const res = await controller.callCloudRpc<{ tools: RemoteMcpToolItem[] }>(
-        'ecosystem.connections.tools',
-        { connection_id: connId, refresh: true },
-      );
+      const res = await integrationsApi.listEcosystemConnectionTools(controller.api, connId, { refresh: true });
       if (!Array.isArray(res?.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
       tools = res.tools;
     } catch (err) {
-      if (toolRequest.current === request) setErrMsg(err instanceof Error ? err.message : String(err));
+      if (toolRequest.current === request) setErrMsg(errorMessageForUi(err));
     } finally {
       // Discovery may invalidate a previous allow or change connection status.
       // Do not present the new tools with the old grant, even on refresh failure.
@@ -1089,17 +1079,10 @@ export function BotDetailDrawer({
                       binary += String.fromCharCode(bytes[i]);
                     }
                     const b64 = window.btoa(binary);
-                    const res = await controller.callCloudRpc<{ path: string }>(
-                      'workspace.upload_file',
-                      {
-                        bot_id: bot.bot_id,
-                        file_name: f.name,
-                        content_base64: b64,
-                      },
-                    );
+                    const res = await sessionApi.uploadBotFile(controller.api, bot.bot_id, f.name, b64);
                     setStatusMsg(`${zh ? '已上传至' : 'Uploaded to'} /workspace/${res.path}`);
                   } catch (err) {
-                    setErrMsg(err instanceof Error ? err.message : String(err));
+                    setErrMsg(errorMessageForUi(err));
                   } finally {
                     setUploadBusy(false);
                   }
@@ -1161,9 +1144,7 @@ export function BotDetailDrawer({
                               title: zh ? '移除交付记录？' : 'Remove this delivery record?',
                               description: zh ? `将从交付物列表中移除「${d.name || d.target_ref}」。` : `Remove “${d.name || d.target_ref}” from deliverables.`,
                               action: async () => {
-                                await controller.callCloudRpc('bot.deliverables.delete', {
-                                  bot_id: bot.bot_id, deliverable_id: d.deliverable_id,
-                                });
+                                await botsApi.deleteDeliverable(controller.api, d.deliverable_id, { bot_id: bot.bot_id });
                                 await loadDeliverables();
                               },
                             })}
@@ -1190,7 +1171,7 @@ export function BotDetailDrawer({
         onClose={() => setConfirmRemoval(null)}
         onConfirm={() => {
           setConfirmRemoval(null);
-          void confirmRemoval.action().catch((e) => setErrMsg(e instanceof Error ? e.message : String(e)));
+          void confirmRemoval.action().catch((e) => setErrMsg(errorMessageForUi(e)));
         }}
       />
     )}

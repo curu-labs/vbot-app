@@ -5,7 +5,12 @@ import { Button } from '@vbot/ui/components/button';
 import { cn } from '@vbot/ui/lib/utils';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { BotSummary, TakeoverLeaseInfo } from '../botClient.ts';
+import type { BotSummary } from '../botClient.ts';
+import { botsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
+
+type TakeoverLeaseInfo = components['schemas']['TakeoverLeaseView'];
 
 interface DesktopTakeoverModalProps {
   open: boolean;
@@ -69,9 +74,7 @@ export function DesktopTakeoverModal({
     if (!botId) return;
     const request = version.current;
     try {
-      const res = await controller.callCloudRpc<TakeoverLeaseInfo>('takeover.status', {
-        bot_id: botId,
-      });
+      const res = await botsApi.getTakeoverStatus(controller.api, botId);
       if (request === version.current) setLease(res);
     } catch {
       // ignore transient poll error
@@ -84,8 +87,7 @@ export function DesktopTakeoverModal({
     setBusy(true);
     setErrMsg(null);
     try {
-      const res = await controller.callCloudRpc<TakeoverLeaseInfo>('takeover.acquire', {
-        bot_id: botId,
+      const res = await botsApi.acquireTakeover(controller.api, botId, {
         conn_id: connIdRef.current,
         target_url: initialTargetUrl ?? '',
       });
@@ -93,7 +95,7 @@ export function DesktopTakeoverModal({
       setLease(res);
       lastTouchRef.current = Date.now();
     } catch (e) {
-      if (request === version.current) setErrMsg(e instanceof Error ? e.message : String(e));
+      if (request === version.current) setErrMsg(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -106,11 +108,7 @@ export function DesktopTakeoverModal({
       setBusy(true);
       setErrMsg(null);
       try {
-        const res = await controller.callCloudRpc<{ released: boolean; resolved_action_ids: string[] }>('takeover.release', {
-          bot_id: botId,
-          conn_id: connIdRef.current,
-          ...(releaseNote.trim() ? { note: releaseNote.trim() } : {}),
-        });
+        const res = await botsApi.releaseTakeover(controller.api, botId, connIdRef.current, releaseNote.trim());
         if (request !== version.current) return;
         if (!res?.released) {
           // Another window took the desktop since: nothing was handed back.
@@ -127,11 +125,12 @@ export function DesktopTakeoverModal({
           active: false,
           taken_at_ms: 0,
           last_touch_ms: 0,
+          lease_until_ms: 0,
         });
         onReleased?.();
         onClose();
       } catch (e) {
-        if (request === version.current) setErrMsg(e instanceof Error ? e.message : String(e));
+        if (request === version.current) setErrMsg(errorMessageForUi(e));
       } finally {
         setBusy(false);
       }
@@ -167,11 +166,8 @@ export function DesktopTakeoverModal({
     const now = Date.now();
     if (now - lastTouchRef.current < 15_000) return;
     lastTouchRef.current = now;
-    void controller
-      .callCloudRpc<{ ok: boolean; lease_until_ms: number }>('takeover.touch', {
-        bot_id: botId,
-        conn_id: connIdRef.current,
-      })
+    void botsApi
+      .touchTakeover(controller.api, botId, connIdRef.current)
       .then((res) => {
         if (res?.ok) return;
         // The lease ended (expired or taken elsewhere): back to watching.

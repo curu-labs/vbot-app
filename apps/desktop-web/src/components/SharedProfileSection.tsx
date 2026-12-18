@@ -4,8 +4,12 @@ import { Button } from '@vbot/ui/components/button';
 import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { UserFact } from '../botClient.ts';
+import { memoryApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { ConfirmAction } from './ConfirmAction';
+
+type UserFact = components['schemas']['UserFact'];
 
 /** 共享画像：账号下的键值对（如时区、主仓库），所有同事每轮都会读到，同事自己只读。 */
 export function SharedProfileSection({ controller, onError }: {
@@ -21,10 +25,10 @@ export function SharedProfileSection({ controller, onError }: {
 
   const load = useCallback(async () => {
     try {
-      const res = await controller.callCloudRpc<{ facts: UserFact[] }>('user.facts.list', {});
-      setFacts(Array.isArray(res?.facts) ? res.facts : []);
+      const res = await memoryApi.listUserFacts(controller.api);
+      setFacts(res.facts ?? []);
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      onError(errorMessageForUi(e));
     }
   }, [controller, onError]);
 
@@ -35,11 +39,11 @@ export function SharedProfileSection({ controller, onError }: {
     setBusy(true);
     onError(null);
     try {
-      await controller.callCloudRpc('user.facts.set', { key: k, value: v });
+      await memoryApi.setUserFact(controller.api, k, v);
       await load();
       return true;
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      onError(errorMessageForUi(e));
       return false;
     } finally {
       setBusy(false);

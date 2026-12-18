@@ -4,10 +4,11 @@ import type { AppConnectionItem, BotGrantViewItem, BotSummary, RemoteMcpToolItem
 import { connectionAccess, connectionIssue, connectionPayload, effectiveToolMode, grantConfirmation, grantPayload, withToolMode } from './appPermissions.ts';
 
 const bots = ['whale', 'turtle', 'shark'].map((bot_id) => ({ bot_id, name: bot_id } as BotSummary));
-const connection: AppConnectionItem = {
+// 测试只关心与权限判断相关的字段，其余契约必填字段省略。
+const connection = {
   connection_id: 'account-a', name: 'Tasks', slug: 'tasks', endpoint_url: 'https://example.com',
   has_secret: true, kind: 'mcp_http', status: 'ok',
-};
+} as AppConnectionItem;
 const active: BotGrantViewItem = { connection, enabled: true, tool_perms: { send: 'ask', remove: 'deny' } };
 const inactive = { ...active, enabled: false };
 const other = { ...active, connection: { ...connection, connection_id: 'account-b' } };
@@ -19,11 +20,11 @@ test('connecting an account sends only catalog parameters and cannot grant a tea
 });
 
 test('granting or revoking affects the selected teammate and preserves tool restrictions', () => {
-  assert.deepEqual(grantPayload('turtle', inactive, true), {
-    bot_id: 'turtle', connection_id: 'account-a', enabled: true, tool_perms: active.tool_perms,
+  assert.deepEqual(grantPayload(inactive, true), {
+    connection_id: 'account-a', enabled: true, tool_perms: active.tool_perms,
   });
-  assert.deepEqual(grantPayload('whale', active, false), {
-    bot_id: 'whale', connection_id: 'account-a', enabled: false, tool_perms: active.tool_perms,
+  assert.deepEqual(grantPayload(active, false), {
+    connection_id: 'account-a', enabled: false, tool_perms: active.tool_perms,
   });
 });
 
@@ -63,7 +64,7 @@ test('MCP modes prefer the teammate grant, then the platform policy, never a rea
 
 test('switching to ask is explicit and unrelated denials survive edits', () => {
   const perms = withToolMode(active, 'remove', 'ask');
-  assert.deepEqual(grantPayload('whale', active, true, perms).tool_perms, { send: 'ask', remove: 'ask' });
+  assert.deepEqual(grantPayload(active, true, perms).tool_perms, { send: 'ask', remove: 'ask' });
   assert.deepEqual(withToolMode(active, 'send', 'ask'), { send: 'ask', remove: 'deny' });
   assert.equal(active.tool_perms?.remove, 'deny');
 });

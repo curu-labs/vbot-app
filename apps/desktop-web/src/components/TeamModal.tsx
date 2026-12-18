@@ -6,7 +6,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@vbot/ui/
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { AppConnectionItem, BotGrantViewItem, BotSummary } from '../botClient.ts';
+import type { AppConnectionItem, BotSummary } from '../botClient.ts';
+import { botsApi, integrationsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
 import { AppMark } from './AppMark.tsx';
 import { BotAvatar } from './BotAvatar.tsx';
 import { BotDetailSkillsSection } from './BotDetailSkillsSection.tsx';
@@ -177,9 +179,10 @@ export function TeamModal({ open, controller, bots, connected, tab, onSelectTab,
     let cancelled = false;
     (async () => {
       try {
-        const res = await controller.callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {});
+        const api = controller.api;
+        const res = await integrationsApi.listEcosystemConnections(api);
         const lists = await Promise.all(bots.map((b) =>
-          controller.callCloudRpc<{ grants: BotGrantViewItem[] }>('bot.grants.list', { bot_id: b.bot_id })
+          botsApi.listBotGrants(api, b.bot_id)
             .then((r) => ({ bot: b, grants: Array.isArray(r?.grants) ? r.grants : [] }))));
         if (cancelled) return;
         const map: Record<string, BotSummary[]> = {};
@@ -190,7 +193,7 @@ export function TeamModal({ open, controller, bots, connected, tab, onSelectTab,
         setGrantedTo(map);
         setConnErr(null);
       } catch (e) {
-        if (!cancelled) setConnErr(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setConnErr(errorMessageForUi(e));
       }
     })();
     return () => { cancelled = true; };

@@ -1,9 +1,9 @@
 /**
- * VBot cloud session transport over WebSocket JSON-RPC 2.0
+ * 云端桥接层：连接 `@vbot/ui` 与 vbot-controld（C2 v3：HTTP REST + 每会话一条 SSE）。
  *
- * Connects `@vbot/ui` to `vbot-controld` (`/ws/client`, client contract C2
- * v2.0.2 — `vbot-controld/api/`) and translates its JSON-RPC into the webview
- * HostToWebviewMessage / RuntimeEvent protocol the UI consumes.
+ * 请求、推送与鉴权都委托给 `./api/`（契约生成的有类型客户端），本模块只负责：
+ * 连接生命周期（版本协商、身份确认、退避重连）、当前会话的事件流，
+ * 以及把云端状态翻译成 webview 的 HostToWebviewMessage / RuntimeEvent。
  *
  * Each digital employee (bot) has exactly one resident session. The main chat
  * shows only the messages the employee and the user exchange (`message_delta` /
@@ -27,9 +27,7 @@ import {
 import { isRpcRequest, type RpcErrorCode, type RpcRequestEnvelope } from '@vbot/shared/rpc';
 import I18n from '@vbot/ui/i18n';
 import {
-  C2ErrorCode,
   isStreamDetailKind,
-  type ActionRespondResult,
   type ApprovalRespondParams,
   type QuestionRespondParams,
   type ActivityPayload,
@@ -42,7 +40,6 @@ import {
   type MessagePayload,
   type MessagesCancelledPayload,
   type NotesUpdatedPayload,
-  type PendingActionView,
   type QuestionAnsweredPayload,
   type QuestionRequestedPayload,
   type ReminderView,
@@ -55,14 +52,20 @@ import {
   type TaskStartedPayload,
   type TurnCompletedPayload,
   type TurnFailedPayload,
-  type TurnSubmitResult,
 } from './transport/c2.ts';
 import { buildModelCatalog, type PlatformModel } from './chat/modelCatalog.ts';
 import { uploadChatFiles } from './chat/attachments.ts';
 import { readCloudFile, visibleWorkspacePath } from './transport/cloudFiles.ts';
 import { canRememberAction, missingRequiredAnswer, pendingActionError, submitPendingAction, type PendingCard } from './chat/pendingActions.ts';
 import { mergeTasks } from './chat/work.ts';
-import { buildClientWsUrl, clientWsProtocols, cloudRpcTimeoutMs, RpcError } from './transport/socket.ts';
+import { createApiClient, toHttpOrigin, type ApiClient } from './api/client.ts';
+import { ApiError, errorMessageForUi } from './api/errors.ts';
+import { negotiateVersion, type VersionVerdict } from './api/version.ts';
+import { openSessionStream, type SessionStreamHandle } from './api/sse/sessionStream.ts';
+import * as sessionApi from './api/domains/session.ts';
+import * as llmApi from './api/domains/llm.ts';
+import * as integrationsApi from './api/domains/integrations.ts';
+import type { ApprovalRespondRequest, AuthMe, QuestionRespondRequest } from './api/types.ts';
 import {
   OpenDrafts,
   SessionInbox,
@@ -112,25 +115,6 @@ export interface CloudRunnerSummary {
 
 /** The resident session of a bot (C2 `SessionView`). */
 export type CloudSessionSummary = SessionView;
-
-interface JsonRpcResponse {
-  jsonrpc: '2.0';
-  id?: string | number;
-  method?: string;
-  params?: unknown;
-  result?: unknown;
-  error?: { code: number; message: string };
-}
-
-export interface SocketLike {
-  readonly readyState: number;
-  onopen: ((ev: unknown) => void) | null;
-  onmessage: ((ev: { data: unknown }) => void) | null;
-  onclose: ((ev: unknown) => void) | null;
-  onerror: ((ev: unknown) => void) | null;
-  send(data: string): void;
-  close(): void;
-}
 
 /** The persistent cloud computer as `machine.status` reports it (`machine`). */
 export interface CloudSandboxSummary {
@@ -196,6 +180,10 @@ export interface CloudBotSnapshot {
   sessionDataBySession: Readonly<Record<string, SessionSideData>>;
   /** 控制面确认平台模型或个人网关已配置。旧版服务或尚未读取时为 null。 */
   llmReady: boolean | null;
+  /** 契约版本协商结果；尚未连接时为 null。 */
+  contractVersion: VersionVerdict | null;
+  /** 当前会话事件流正在重连（连接不稳定），REST 请求照常发送。 */
+  streamUnstable: boolean;
 }
 
 /** A `session.event` frame as delivered to `onSessionEvent` listeners. */
@@ -203,18 +191,16 @@ export type SessionEventListener = (event: SessionEventFrame<string, Record<stri
 
 export interface CloudBotBridgeOptions {
   initialConfig?: Partial<CloudBotConfig>;
-  /** Opens the client socket; `protocols` carry the C2 subprotocol and the JWT. */
-  createSocket?: (wsUrl: string, protocols: string[]) => SocketLike;
   emitToUi?: (wireMessage: unknown) => void;
   fetchImpl?: typeof fetch;
   autoConnect?: boolean;
   /** Native hosts persist connection credentials outside browser storage. */
   persistConfig?: boolean;
-
 }
 
 const STORAGE_KEY = 'vcoder.cloudBot.config.v1';
-const WS_OPEN = 1;
+/** 连接失败后的重连退避上限。 */
+const MAX_RECONNECT_DELAY_MS = 30_000;
 /**
  * The platform gateway's models as of agent-core v0.3. The server's `llm.models`
  * replaces these on connect; they only cover a server that does not answer it.
@@ -340,52 +326,12 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
   return resolved;
 }
 
-export function buildServerHttpOrigin(serverUrl: string): string {
-  const trimmed = serverUrl.trim().replace(/\/+$/, '');
-  if (trimmed.startsWith('wss://')) {
-    return `https://${trimmed.slice('wss://'.length).replace(/\/ws\/client$/, '')}`;
-  }
-  if (trimmed.startsWith('ws://')) {
-    return `http://${trimmed.slice('ws://'.length).replace(/\/ws\/client$/, '')}`;
-  }
-  return trimmed;
-}
+/** 服务端 HTTP 根地址；实现位于接口层，这里保留原导出名供现有调用方使用。 */
+export const buildServerHttpOrigin = toHttpOrigin;
 
-function emptySideData(): SessionSideData {
-  return { notes: '', notesVersion: 0, reminders: [], tasks: [] };
-}
-
-export class CloudBotBridgeController {
-  async listTasks(sessionId: string): Promise<void> {
-    const previous = this.sessionDataBySession[sessionId]?.tasks;
-    const result = await this.callCloudRpc<{ tasks: BackgroundTaskView[] }>('tasks.list', { session_id: sessionId });
-    // Events or a cancellation may have overtaken the read.
-    if (previous === this.sessionDataBySession[sessionId]?.tasks) {
-      this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, [], result.tasks) });
-    }
-  }
-
-  async cancelTask(sessionId: string, handle: string): Promise<void> {
-    const { task } = await this.callCloudRpc<{ cancelled: boolean; task?: BackgroundTaskView }>(
-      'tasks.cancel', { session_id: sessionId, handle },
-    );
-    if (!task) return this.listTasks(sessionId);
-    if (task.handle !== handle || task.session_id !== sessionId) throw new Error('Task identity mismatch');
-    const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
-    this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, prev, [task]) });
-    if (task.status === 'running' && !task.cancel_requested) throw new Error('Stop not confirmed');
-  }
-
-  private config: CloudBotConfig;
-  private socket: SocketLike | null = null;
-  private connectionStatus: ConnectionStatus = 'disconnected';
-  private lastError: string | null = null;
-  private sessions: CloudSessionSummary[] = [];
-  private activeSessionId: string | null = null;
-  private sessionSelectionGeneration = 0;
-  private connectionGeneration = 0;
-  private persistedUiState: unknown = undefined;
-  private auth: CloudAuthState = {
+/** 未登录 / 切换账号后的初始登录状态。 */
+function emptyAuthState(): CloudAuthState {
+  return {
     ssoEnabled: false,
     devLoginEnabled: false,
     localLoginEnabled: null,
@@ -397,22 +343,33 @@ export class CloudBotBridgeController {
     displayName: null,
     email: null,
   };
+}
+
+function emptySideData(): SessionSideData {
+  return { notes: '', notesVersion: 0, reminders: [], tasks: [] };
+}
+
+export class CloudBotBridgeController {
+  private config: CloudBotConfig;
+  private connectionStatus: ConnectionStatus = 'disconnected';
+  private lastError: string | null = null;
+  private sessions: CloudSessionSummary[] = [];
+  private activeSessionId: string | null = null;
+  private sessionSelectionGeneration = 0;
+  /** 每次切换服务端 / 账号或重新连接时递增，迟到的旧请求结果据此丢弃。 */
+  private connectionGeneration = 0;
+  private persistedUiState: unknown = undefined;
+  private auth: CloudAuthState = emptyAuthState();
+  private contractVersion: VersionVerdict | null = null;
+  private streamUnstable = false;
   private cachedSnapshot: CloudBotSnapshot | null = null;
 
-  private rpcSeq = 0;
-  private pendingRpc = new Map<
-    string,
-    {
-      method: string;
-      resolve: (val: unknown) => void;
-      reject: (err: Error) => void;
-      timer: ReturnType<typeof setTimeout>;
-    }
-  >();
-  private subscribedSeqBySession = new Map<string, number>();
-  private subscribedSessions = new Set<string>();
-  private gappedSessions = new Set<string>();
-  private pendingHistoryBuffers = new Map<string, { generation: number; events: SessionEventFrame[] }>();
+  /** 当前连接的接口客户端；连接配置变化时重建。 */
+  private apiClient: ApiClient;
+  /** 连接级取消：断开或切换账号时中止所有进行中的请求。 */
+  private connectionAbort = new AbortController();
+  /** 当前打开会话的事件流（一期只为当前会话推送）。 */
+  private activeStream: SessionStreamHandle | null = null;
 
   /** Chat state per session. */
   private inboxBySession = new Map<string, SessionInbox>();
@@ -440,7 +397,6 @@ export class CloudBotBridgeController {
   private listeners = new Set<() => void>();
   private sessionEventListeners = new Set<SessionEventListener>();
 
-  private readonly createSocket: (wsUrl: string, protocols: string[]) => SocketLike;
   private readonly emitToUi: (wireMessage: unknown) => void;
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly persistConfig: boolean;
@@ -448,9 +404,6 @@ export class CloudBotBridgeController {
   constructor(options: CloudBotBridgeOptions = {}) {
     this.config = resolveInitialCloudBotConfig(options.initialConfig);
     this.persistConfig = options.persistConfig !== false;
-    this.createSocket =
-      options.createSocket ??
-      ((wsUrl: string, protocols: string[]) => new WebSocket(wsUrl, protocols) as unknown as SocketLike);
     this.emitToUi =
       options.emitToUi ??
       ((wireMessage: unknown) => {
@@ -460,11 +413,70 @@ export class CloudBotBridgeController {
       });
     this.fetchImpl =
       options.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : undefined);
+    this.apiClient = this.buildApiClient();
 
     if (options.autoConnect !== false && this.config.serverUrl.trim()) {
       void this.fetchServerAuthConfig();
       this.connect();
     }
+  }
+
+  /** 当前连接的接口客户端。组件通过它调用云端接口（见 `./api/domains/`）。 */
+  get api(): ApiClient {
+    return this.apiClient;
+  }
+
+  private buildApiClient(): ApiClient {
+    return createApiClient({
+      baseUrl: buildServerHttpOrigin(this.config.serverUrl),
+      getToken: () => this.config.authToken,
+      onUnauthorized: () => this.handleUnauthorized(),
+      signal: this.connectionAbort.signal,
+      fetchImpl: this.fetchImpl,
+    });
+  }
+
+  /** 中止旧连接的全部请求与事件流，并为新连接重建客户端。 */
+  private resetTransport(): void {
+    this.connectionGeneration += 1;
+    this.closeActiveStream();
+    this.connectionAbort.abort();
+    this.connectionAbort = new AbortController();
+    this.apiClient = this.buildApiClient();
+  }
+
+  private closeActiveStream(): void {
+    this.activeStream?.close();
+    this.activeStream = null;
+    this.streamUnstable = false;
+  }
+
+  /** 收到 401：停止一切重试，提示重新登录。 */
+  private handleUnauthorized(): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.closeActiveStream();
+    this.connectionStatus = 'disconnected';
+    this.lastError = I18n.isZh() ? '登录已失效，请重新登录。' : 'Your session has expired. Please sign in again.';
+    this.notifyListeners();
+  }
+
+  async listTasks(sessionId: string): Promise<void> {
+    const previous = this.sessionDataBySession[sessionId]?.tasks;
+    const result = await sessionApi.listTasks(this.api, sessionId);
+    // Events or a cancellation may have overtaken the read.
+    if (previous === this.sessionDataBySession[sessionId]?.tasks) {
+      this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, [], result.tasks) });
+    }
+  }
+
+  async cancelTask(sessionId: string, handle: string): Promise<void> {
+    const { task } = await sessionApi.cancelTask(this.api, sessionId, handle);
+    if (!task) return this.listTasks(sessionId);
+    if (task.handle !== handle || task.session_id !== sessionId) throw new Error('Task identity mismatch');
+    const prev = this.sessionDataBySession[sessionId]?.tasks ?? [];
+    this.patchSideData(sessionId, { tasks: mergeTasks(sessionId, prev, [task]) });
+    if (task.status === 'running' && !task.cancel_requested) throw new Error('Stop not confirmed');
   }
 
   subscribe(listener: () => void): () => void {
@@ -474,7 +486,7 @@ export class CloudBotBridgeController {
     };
   }
 
-  /** Every `session.event` of a subscribed session (drawers refresh their data from it). */
+  /** Every `session.event` of the open session (drawers refresh their data from it). */
   onSessionEvent(listener: SessionEventListener): () => void {
     this.sessionEventListeners.add(listener);
     return () => {
@@ -495,6 +507,8 @@ export class CloudBotBridgeController {
         takeoversBySession: this.takeoversBySession,
         sessionDataBySession: this.sessionDataBySession,
         llmReady: this.llmReady,
+        contractVersion: this.contractVersion,
+        streamUnstable: this.streamUnstable,
       };
     }
     return this.cachedSnapshot;
@@ -540,34 +554,18 @@ export class CloudBotBridgeController {
         // ignore quota errors
       }
     }
+    if (reconnectNeeded) this.resetTransport();
     this.notifyListeners();
-    if (reconnectNeeded) {
-      this.subscribedSessions.clear();
-      this.connect();
-    }
+    if (reconnectNeeded) this.connect();
   }
 
   /** Switch server/account only after the host has accepted the configuration. */
   replaceConnectionConfig(config: Pick<CloudBotConfig, 'serverUrl' | 'authToken'>): void {
-    this.connectionGeneration += 1;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
-    const previous = this.socket;
-    this.socket = null;
-    if (previous) {
-      previous.onopen = null;
-      previous.onclose = null;
-      previous.onerror = null;
-      previous.onmessage = null;
-      try { previous.close(); } catch { /* already closed */ }
-    }
-    this.rejectAllPendingRpc(new Error('Cloud connection changed'));
+    this.resetTransport();
     this.clearConnectionState();
-    this.auth = {
-      ssoEnabled: false, devLoginEnabled: false, localLoginEnabled: null, providerName: 'Enterprise SSO',
-      authRequired: false, sandboxPoolReady: false,
-      orgId: null, userId: null, displayName: null, email: null,
-    };
+    this.auth = emptyAuthState();
     this.connectionStatus = 'disconnected';
     this.lastError = null;
     this.reconnectAttempts = 0;
@@ -602,49 +600,28 @@ export class CloudBotBridgeController {
     this.emitSessionLists();
   }
 
+  /** 读取服务端登录方式（公开接口，无需令牌）。 */
   async fetchServerAuthConfig(): Promise<void> {
-    if (!this.fetchImpl || !this.config.serverUrl.trim()) return;
+    if (!this.config.serverUrl.trim()) return;
     const generation = this.connectionGeneration;
-    const base = buildServerHttpOrigin(this.config.serverUrl);
     try {
-      const res = await this.fetchImpl(`${base}/auth/config`);
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        sso_enabled?: boolean;
-        dev_login_enabled?: boolean;
-        local_login_enabled?: boolean;
-        provider_name?: string;
-        auth_required?: boolean;
-        sandbox_pool_ready?: boolean;
-      };
+      const data = await this.api.unwrap(this.api.GET('/auth/config'));
+      // dev_login_enabled 不在契约中，旧服务端可能仍返回，按可选字段读取。
+      const extra = data as typeof data & { dev_login_enabled?: boolean };
       if (generation !== this.connectionGeneration || this.disposed) return;
       this.auth = {
         ...this.auth,
         ssoEnabled: Boolean(data.sso_enabled),
-        devLoginEnabled: Boolean(data.dev_login_enabled),
-        // Older servers omit this field and support local sign-in.
+        devLoginEnabled: Boolean(extra.dev_login_enabled),
         localLoginEnabled: data.local_login_enabled !== false,
         providerName: data.provider_name || 'Enterprise SSO',
         authRequired: Boolean(data.auth_required),
         sandboxPoolReady: Boolean(data.sandbox_pool_ready),
       };
       if (this.auth.authRequired && !this.config.authToken.trim()) {
-        if (this.reconnectTimer) {
-          clearTimeout(this.reconnectTimer);
-          this.reconnectTimer = null;
-        }
-        if (this.socket) {
-          const prev = this.socket;
-          this.socket = null;
-          prev.onclose = null;
-          prev.onerror = null;
-          prev.onmessage = null;
-          try {
-            prev.close();
-          } catch {
-            // ignore
-          }
-        }
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        this.closeActiveStream();
         this.connectionStatus = 'disconnected';
         this.lastError = loginPrompt(this.auth);
       }
@@ -672,6 +649,7 @@ export class CloudBotBridgeController {
   }
 
   private clearConnectionState(): void {
+    this.closeActiveStream();
     this.resetActiveSession();
     this.auth = {
       ...this.auth,
@@ -681,10 +659,6 @@ export class CloudBotBridgeController {
       email: null,
     };
     this.sessions = [];
-    this.subscribedSeqBySession.clear();
-    this.subscribedSessions.clear();
-    this.gappedSessions.clear();
-    this.pendingHistoryBuffers.clear();
     this.inboxBySession.clear();
     this.knownMessageIdsBySession.clear();
     this.actionsBySession.clear();
@@ -697,38 +671,43 @@ export class CloudBotBridgeController {
     this.personalContext = undefined;
     this.llmReady = null;
     this.discoveredModels = [];
+    this.contractVersion = null;
     this.sendHostMessage({ type: 'sessions', data: [] });
     this.sendHostMessage({ type: 'historySessions', data: [] });
   }
 
+  /** 重新读取当前用户身份（GET /api/v1/auth/me）。 */
   async refreshIdentity(): Promise<void> {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return;
+    if (this.connectionStatus !== 'connected') return;
     const generation = this.connectionGeneration;
     try {
-      const who = await this.callCloudRpc<{
-        org_id?: string;
-        user_id?: string;
-        name?: string;
-        email?: string;
-        sandbox_pool_ready?: boolean;
-      }>('auth.whoami', {});
-      if (generation !== this.connectionGeneration || this.disposed) return;
-      this.auth = {
-        ...this.auth,
-        orgId: who.org_id ?? null,
-        userId: who.user_id ?? null,
-        displayName: who.name ?? null,
-        email: who.email ?? null,
-        sandboxPoolReady: Boolean(who.sandbox_pool_ready ?? this.auth.sandboxPoolReady),
-      };
-      this.notifyListeners();
+      this.applyIdentity(await this.api.unwrap(this.api.GET('/api/v1/auth/me')), generation);
     } catch {
       // transient; the next connect retries
     }
   }
 
+  private applyIdentity(me: AuthMe, generation: number): void {
+    if (generation !== this.connectionGeneration || this.disposed) return;
+    this.auth = {
+      ...this.auth,
+      orgId: me.org_id || null,
+      userId: me.user_id || null,
+      displayName: me.name || null,
+      email: me.email || null,
+      sandboxPoolReady: Boolean(me.sandbox_pool_ready ?? this.auth.sandboxPoolReady),
+    };
+    this.notifyListeners();
+  }
+
+  /**
+   * 建立连接：版本协商 → 确认身份 → 加载会话与模型配置 → 恢复当前会话的事件流。
+   * 401 停在“未连接”不再重试；网络错误或服务端 5xx 退避后重连。
+   */
   connect(): void {
     if (this.disposed) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     if (!this.config.serverUrl.trim()) {
       this.connectionStatus = 'disconnected';
       this.notifyListeners();
@@ -740,223 +719,71 @@ export class CloudBotBridgeController {
       this.notifyListeners();
       return;
     }
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.socket) {
-      const prev = this.socket;
-      this.socket = null;
-      prev.onclose = null;
-      prev.onerror = null;
-      prev.onmessage = null;
-      try {
-        prev.close();
-      } catch {
-        // ignore
-      }
-    }
-
     this.connectionStatus = this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
     this.notifyListeners();
+    void this.establish(this.connectionGeneration);
+  }
 
-    // The JWT travels in Sec-WebSocket-Protocol, never in the URL (C2 §1.1).
-    const wsUrl = buildClientWsUrl(this.config.serverUrl);
-    let ws: SocketLike;
-    try {
-      ws = this.createSocket(wsUrl, clientWsProtocols(this.config.authToken));
-    } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
-      this.scheduleReconnect();
+  private async establish(generation: number): Promise<void> {
+    const stale = () => generation !== this.connectionGeneration || this.disposed;
+    const version = await negotiateVersion(this.api);
+    if (stale()) return;
+    this.contractVersion = version;
+    if (version.kind === 'incompatible') {
+      this.connectionStatus = 'disconnected';
+      this.lastError = I18n.isZh()
+        ? `客户端与服务端版本不兼容（客户端契约 ${version.client}，服务端 ${version.server}），请升级客户端。`
+        : `This client (contract ${version.client}) is incompatible with the server (${version.server}). Please update the client.`;
+      this.notifyListeners();
       return;
     }
 
-    this.socket = ws;
-    let opened = false;
-    ws.onopen = () => {
-      if (this.socket !== ws) return;
-      opened = true;
-      this.connectionStatus = 'connected';
-      this.lastError = null;
-      this.reconnectAttempts = 0;
-      this.subscribedSessions.clear();
-      this.notifyListeners();
-
-      void this.syncUserLLMConfig();
-      void this.refreshIdentity();
-      void this.refreshSessions();
-      if (this.activeSessionId) {
-        // Reopen through history: events missed while disconnected may include
-        // transient message deltas that no replay brings back.
-        void this.openSession(this.activeSessionId).catch(() => undefined);
-      }
-    };
-
-    ws.onmessage = (ev) => {
-      if (this.socket !== ws || typeof ev.data !== 'string') return;
-      this.handleInboundWsFrame(ev.data);
-    };
-
-    ws.onerror = () => {
-      if (this.socket !== ws) return;
-      this.lastError = (I18n.isZh() ? `无法连接到云端控制面 (${this.config.serverUrl})` : `Can't connect to the cloud control plane (${this.config.serverUrl})`);
-      this.notifyListeners();
-    };
-
-    ws.onclose = () => {
-      if (this.socket !== ws) return;
-      this.socket = null;
-      for (const sid of this.subscribedSeqBySession.keys()) {
-        this.gappedSessions.add(sid);
-      }
-      this.rejectAllPendingRpc(new Error('WebSocket connection closed'));
-      if (opened || !this.config.authToken.trim()) {
-        this.scheduleReconnect();
-        return;
-      }
-      // 浏览器 WebSocket 拿不到握手的 401：用 HTTP RPC 探测令牌是否被拒，被拒就别再无限重试。
-      const generation = this.connectionGeneration;
-      void this.probeTokenRejected().then((rejected) => {
-        if (generation !== this.connectionGeneration || this.disposed || this.socket) return;
-        if (!rejected) {
-          this.scheduleReconnect();
-          return;
-        }
-        this.connectionStatus = 'disconnected';
-        this.lastError = I18n.isZh() ? '登录已失效，请重新登录。' : 'Your session has expired. Please sign in again.';
-        this.notifyListeners();
-      });
-    };
-  }
-
-  /** `POST /rpc auth.whoami` with the token as a Bearer header: true when the server rejects it. */
-  private async probeTokenRejected(): Promise<boolean> {
-    if (!this.fetchImpl) return false;
+    let me: AuthMe;
     try {
-      const res = await this.fetchImpl(`${buildServerHttpOrigin(this.config.serverUrl)}/rpc`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.config.authToken.trim()}`,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 'auth_probe', method: 'auth.whoami', params: {} }),
-      });
-      if (res.status === 401) return true;
-      const body = (await res.json().catch(() => null)) as JsonRpcResponse | null;
-      return body?.error?.code === C2ErrorCode.Unauthorized;
-    } catch {
-      return false;
+      me = await this.api.unwrap(this.api.GET('/api/v1/auth/me'));
+    } catch (err) {
+      if (stale()) return;
+      // 401 已由 onUnauthorized 处理为“未连接”，这里不再重试。
+      if (err instanceof ApiError && err.isUnauthorized) return;
+      this.lastError = I18n.isZh()
+        ? `无法连接到云端控制面 (${this.config.serverUrl})`
+        : `Can't connect to the cloud control plane (${this.config.serverUrl})`;
+      this.scheduleReconnect();
+      return;
+    }
+    if (stale()) return;
+    this.connectionStatus = 'connected';
+    this.lastError = null;
+    this.reconnectAttempts = 0;
+    this.applyIdentity(me, generation);
+
+    void this.syncUserLLMConfig();
+    void this.refreshSessions();
+    if (this.activeSessionId) {
+      // 重新连接时通过历史重开：断线期间丢失的瞬态片段无法靠续传补回。
+      void this.openSession(this.activeSessionId).catch(() => undefined);
     }
   }
 
   dispose(): void {
     this.disposed = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.rejectAllPendingRpc(new Error('Bridge disposed'));
-    if (this.socket) {
-      this.socket.onclose = null;
-      this.socket.close();
-      this.socket = null;
-    }
+    this.reconnectTimer = null;
+    this.closeActiveStream();
+    this.connectionAbort.abort();
   }
 
   private scheduleReconnect(): void {
     if (this.disposed) return;
     this.connectionStatus = 'reconnecting';
     this.notifyListeners();
-    const delay = Math.min(5_000, 400 * Math.pow(2, this.reconnectAttempts));
+    const base = Math.min(MAX_RECONNECT_DELAY_MS, 1_000 * 2 ** this.reconnectAttempts);
+    const delay = Math.round(base * (0.5 + Math.random() * 0.5));
     this.reconnectAttempts += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
     }, delay);
-  }
-
-  private rejectAllPendingRpc(err: Error): void {
-    for (const [, entry] of this.pendingRpc) {
-      clearTimeout(entry.timer);
-      entry.reject(err);
-    }
-    this.pendingRpc.clear();
-  }
-
-  /**
-   * Calls a C2 method. A JSON-RPC error rejects with `RpcError`, keeping its
-   * code (e.g. -32009 conflict, -32029 quota) for callers to branch on.
-   */
-  async callCloudRpc<T = unknown>(
-    method: string,
-    params: Record<string, unknown> = {},
-    timeoutMs = cloudRpcTimeoutMs(method, params),
-  ): Promise<T> {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) {
-      throw new Error(I18n.isZh() ? '尚未连接到云端控制面' : 'Not connected to the cloud control plane.');
-    }
-    const generation = this.connectionGeneration;
-    this.rpcSeq += 1;
-    const id = `c_${this.rpcSeq}`;
-    const payload = JSON.stringify({
-      jsonrpc: '2.0',
-      id,
-      method,
-      params,
-    });
-
-    const result = await new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingRpc.delete(id);
-        reject(new Error(`RPC ${method} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      this.pendingRpc.set(id, {
-        method,
-        resolve: (v) => resolve(v as T),
-        reject,
-        timer,
-      });
-      this.socket!.send(payload);
-    });
-    if (generation !== this.connectionGeneration) throw new Error('Cloud connection changed');
-    return result;
-  }
-
-  private handleInboundWsFrame(raw: string): void {
-    let frame: JsonRpcResponse;
-    try {
-      frame = JSON.parse(raw) as JsonRpcResponse;
-    } catch {
-      return;
-    }
-
-    if (frame.id !== undefined && frame.method === undefined) {
-      const key = String(frame.id);
-      const pending = this.pendingRpc.get(key);
-      if (!pending) return;
-      clearTimeout(pending.timer);
-      this.pendingRpc.delete(key);
-      if (frame.error) {
-        pending.reject(new RpcError(pending.method, frame.error.code, frame.error.message));
-      } else {
-        pending.resolve(frame.result);
-      }
-      return;
-    }
-
-    if (frame.method === 'session.event' && frame.params) {
-      const evt = frame.params as SessionEventFrame;
-      const pendingBuf = this.pendingHistoryBuffers.get(evt.session_id);
-      if (pendingBuf) {
-        pendingBuf.events.push(evt);
-        return;
-      }
-      const prevSeq = this.subscribedSeqBySession.get(evt.session_id) ?? 0;
-      // Transient kinds (message_delta, activity) may come without a seq of their own.
-      if (typeof evt.seq === 'number' && evt.seq > 0) {
-        // Replay may include the last acknowledged event; never apply it twice.
-        if (evt.seq <= prevSeq) return;
-        this.subscribedSeqBySession.set(evt.session_id, evt.seq);
-      }
-      this.translateSessionEvent(evt);
-    }
   }
 
   private sendHostMessage(msg: HostToWebviewMessage): void {
@@ -969,10 +796,10 @@ export class CloudBotBridgeController {
   }
 
   async refreshSessions(): Promise<CloudSessionSummary[]> {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return this.sessions;
+    if (this.connectionStatus !== 'connected') return this.sessions;
     const generation = this.connectionGeneration;
     try {
-      const res = await this.callCloudRpc<{ sessions?: SessionView[] }>('session.list', { limit: 100 });
+      const res = await sessionApi.listSessions(this.api);
       if (generation !== this.connectionGeneration || this.disposed) return this.sessions;
       this.sessions = Array.isArray(res?.sessions) ? res.sessions : [];
       this.notifyListeners();
@@ -1001,25 +828,6 @@ export class CloudBotBridgeController {
       this.sendHostMessage({ type: 'currentSession', data: { sessionId: null } });
     }
     this.sendHostMessage({ type: 'historySessions', data: histSessions });
-  }
-
-  private async ensureSubscribed(sessionId: string): Promise<void> {
-    if (!sessionId || this.subscribedSessions.has(sessionId)) return;
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return;
-    const generation = this.connectionGeneration;
-    const afterSeq = this.subscribedSeqBySession.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
-    const subRes = await this.callCloudRpc<{ last_seq?: number }>('session.subscribe', {
-      session_id: sessionId,
-      after_seq: afterSeq,
-    });
-    if (generation !== this.connectionGeneration || this.disposed) return;
-    this.subscribedSessions.add(sessionId);
-    if (typeof subRes?.last_seq === 'number') {
-      this.subscribedSeqBySession.set(
-        sessionId,
-        Math.max(this.subscribedSeqBySession.get(sessionId) ?? 0, subRes.last_seq),
-      );
-    }
   }
 
   resetActiveSession(): void {
@@ -1239,82 +1047,65 @@ export class CloudBotBridgeController {
       pending.filter((a) => a.kind === 'takeover').map((a) => takeoverFromPending(a, botId)),
     );
     for (const action of pending) this.showAction(sessionId, action, action.created_at_ms || ts);
-
-    if (typeof hist.last_seq === 'number') {
-      this.subscribedSeqBySession.set(sessionId, hist.last_seq);
-    }
   }
 
-  /** Opens a bot's resident session: history snapshot, then live events. */
+  /** 读取会话历史快照；过期（已切换会话或连接）时返回 null。 */
+  private async loadHistory(sessionId: string, isStale: () => boolean): Promise<SessionHistoryResult | null> {
+    const hist = (await sessionApi.getSessionHistory(this.api, sessionId)) as unknown as SessionHistoryResult;
+    return isStale() ? null : hist;
+  }
+
+  /**
+   * 打开员工的常驻会话：先关闭旧事件流，再载入历史快照，最后从快照的 last_seq 续接事件流。
+   * 一期只为当前会话保持事件流；断流期间丢失的事件由 onGap 重新拉取历史补齐。
+   */
   async openSession(sessionId: string): Promise<void> {
     const connectionGeneration = this.connectionGeneration;
     const selectionGeneration = ++this.sessionSelectionGeneration;
+    const isStale = () =>
+      this.disposed ||
+      connectionGeneration !== this.connectionGeneration ||
+      selectionGeneration !== this.sessionSelectionGeneration;
+
+    this.closeActiveStream();
     this.activeSessionId = sessionId;
     this.notifyListeners();
 
-    const baseSeq = this.subscribedSeqBySession.get(sessionId) ?? 0;
-    const hasCleanLivePrefix =
-      baseSeq > 0 && this.subscribedSessions.has(sessionId) && !this.gappedSessions.has(sessionId);
-    const bufferEntry = { generation: selectionGeneration, events: [] as SessionEventFrame[] };
-    this.pendingHistoryBuffers.set(sessionId, bufferEntry);
-
-    const drainBufferedEvents = () => {
-      if (connectionGeneration !== this.connectionGeneration) return;
-      if (this.pendingHistoryBuffers.get(sessionId) === bufferEntry) {
-        this.pendingHistoryBuffers.delete(sessionId);
-      }
-      const sorted = [...bufferEntry.events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-      for (const evt of sorted) {
-        if (typeof evt.seq === 'number' && evt.seq > 0) {
-          const prevSeq = this.subscribedSeqBySession.get(sessionId) ?? 0;
-          if (evt.seq <= prevSeq) continue;
-          this.subscribedSeqBySession.set(sessionId, evt.seq);
-        }
-        this.translateSessionEvent(evt);
-      }
-    };
-
     try {
-      const hist = await this.callCloudRpc<SessionHistoryResult>('session.history', {
-        session_id: sessionId,
+      const hist = await this.loadHistory(sessionId, isStale);
+      if (!hist) return;
+      this.applyHistory(sessionId, hist);
+
+      this.activeStream = openSessionStream({
+        api: this.api,
+        sessionId,
+        startSeq: hist.last_seq ?? 0,
+        onEvent: (evt) => {
+          if (!isStale()) this.translateSessionEvent(evt as unknown as SessionEventFrame);
+        },
+        onState: (state) => {
+          if (isStale()) return;
+          const unstable = state === 'reconnecting';
+          if (unstable === this.streamUnstable) return;
+          this.streamUnstable = unstable;
+          this.notifyListeners();
+        },
+        // 重连前补齐断流期间的持久事件：以新历史为准重新渲染，并从其 last_seq 续传。
+        onGap: async () => {
+          const fresh = await this.loadHistory(sessionId, isStale).catch(() => null);
+          if (!fresh) return undefined;
+          this.applyHistory(sessionId, fresh);
+          return fresh.last_seq;
+        },
+        onFatal: (err) => {
+          if (isStale()) return;
+          this.lastError = errorMessageForUi(err);
+          this.notifyListeners();
+        },
       });
-      if (selectionGeneration !== this.sessionSelectionGeneration) {
-        drainBufferedEvents();
-        return;
-      }
-
-      if (hasCleanLivePrefix && typeof hist.last_seq === 'number' && baseSeq >= hist.last_seq) {
-        // The live stream already applied everything up to the snapshot: re-applying
-        // it would drop the streaming draft the deltas built.
-        this.sendHostMessage({ type: 'currentSession', data: { sessionId } });
-        this.emitModelState(sessionId);
-        this.emitQueueSnapshot(sessionId);
-      } else {
-        this.gappedSessions.delete(sessionId);
-        this.applyHistory(sessionId, hist);
-      }
-      drainBufferedEvents();
-
-      if (!this.subscribedSessions.has(sessionId)) {
-        const afterSeq = this.subscribedSeqBySession.get(sessionId) ?? Number.MAX_SAFE_INTEGER;
-        const subRes = await this.callCloudRpc<{ last_seq?: number }>('session.subscribe', {
-          session_id: sessionId,
-          after_seq: afterSeq,
-        });
-        if (selectionGeneration !== this.sessionSelectionGeneration) return;
-        this.subscribedSessions.add(sessionId);
-        if (typeof subRes?.last_seq === 'number') {
-          this.subscribedSeqBySession.set(
-            sessionId,
-            Math.max(this.subscribedSeqBySession.get(sessionId) ?? 0, subRes.last_seq),
-          );
-        }
-      }
     } catch (error) {
-      drainBufferedEvents();
-      // A rejected history load from the previous workspace must not clear the
-      // active view's running state through the global host error handler.
-      if (selectionGeneration === this.sessionSelectionGeneration) throw error;
+      // 旧会话的历史加载失败不能经由全局错误处理影响当前会话。
+      if (!isStale()) throw error;
     }
   }
 
@@ -1374,20 +1165,11 @@ export class CloudBotBridgeController {
       }
     }
 
-    if (!this.socket || this.socket.readyState !== WS_OPEN) return;
+    if (this.connectionStatus !== 'connected') return;
     const generation = this.connectionGeneration;
     await this.syncPlatformModels(generation);
     try {
-      const cfg = await this.callCloudRpc<{
-        provider_kind?: string;
-        base_url?: string;
-        has_api_key?: boolean;
-        llm_ready?: boolean;
-        key_mask?: string;
-        default_model?: string;
-        context_window?: number;
-        enabled?: boolean;
-      }>('user.llm.get', {});
+      const cfg = await llmApi.getUserLLM(this.api);
       if (generation !== this.connectionGeneration || this.disposed) return;
       const dm = typeof cfg?.default_model === 'string' ? cfg.default_model.trim() : '';
       this.userDefaultModel = dm;
@@ -1400,9 +1182,9 @@ export class CloudBotBridgeController {
       this.notifyListeners();
 
       if (cfg?.has_api_key || cfg?.key_mask) {
-        const probed = await this.callCloudRpc<{ models?: string[] }>('user.llm.probe_models', {
-          provider_kind: cfg.provider_kind || 'anthropic',
-          base_url: cfg.base_url || '',
+        const probed = await llmApi.probeUserLLMModels(this.api, {
+          providerKind: cfg.provider_kind || 'anthropic',
+          baseUrl: cfg.base_url || '',
         });
         if (generation !== this.connectionGeneration || this.disposed) return;
         const list = Array.isArray(probed?.models)
@@ -1424,10 +1206,7 @@ export class CloudBotBridgeController {
    */
   private async syncPlatformModels(generation: number): Promise<void> {
     try {
-      const res = await this.callCloudRpc<{ default_model?: string; models?: PlatformModel[] }>(
-        'llm.models',
-        {},
-      );
+      const res = await llmApi.listPlatformModels(this.api);
       if (generation !== this.connectionGeneration || this.disposed) return;
       const models = Array.isArray(res?.models)
         ? res.models.filter((m) => typeof m?.id === 'string' && m.id.trim() !== '')
@@ -1506,10 +1285,9 @@ export class CloudBotBridgeController {
             replyErr('invalid_params', 'slug is required');
             return;
           }
-          await this.callCloudRpc('apps.catalog.connect', {
-            slug: p.slug,
-            token: p.token?.trim() ?? '',
-            ...(p.endpointUrl?.trim() ? { endpoint_url: p.endpointUrl.trim() } : {}),
+          await integrationsApi.connectCatalogApp(this.api, p.slug, {
+            token: p.token?.trim(),
+            endpointUrl: p.endpointUrl?.trim(),
           });
           replyOk({ connected: true });
           return;
@@ -1520,9 +1298,8 @@ export class CloudBotBridgeController {
             replyErr('invalid_params', 'slug is required');
             return;
           }
-          const res = await this.callCloudRpc<{ authorize_url?: string }>('apps.oauth.start', {
-            slug: p.slug,
-            return_origin: typeof window !== 'undefined' ? window.location.origin : '',
+          const res = await integrationsApi.startAppOAuth(this.api, p.slug, {
+            returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
           });
           const url = res?.authorize_url ?? '';
           if (url && typeof window !== 'undefined') {
@@ -1533,7 +1310,7 @@ export class CloudBotBridgeController {
         }
         case 'getAuditStats':
           replyOk({
-            totalEvents: this.subscribedSeqBySession.get(this.activeSessionId ?? '') ?? 0,
+            totalEvents: this.activeStream?.lastSeq ?? 0,
             sessionCount: this.sessions.length,
             errorCount: 0,
             fileSize: 0,
@@ -1566,13 +1343,11 @@ export class CloudBotBridgeController {
     inbox.submit(localId, prompt, queued);
     if (queued) this.emitQueueSnapshot(sessionId);
     try {
-      await this.ensureSubscribed(sessionId);
-      const res = await this.callCloudRpc<TurnSubmitResult>('turn.submit', {
-        session_id: sessionId,
+      // 本地气泡 id 兼作幂等键：服务端按它去重，网络抖动时可安全重试。
+      const res = await sessionApi.submitTurn(this.api, sessionId, {
         prompt,
-        ...(attachments?.length ? { attachments } : {}),
-        // The local bubble id doubles as the idempotency key of the send.
-        client_message_id: localId,
+        clientMessageId: localId,
+        attachments,
       });
       if (inbox.accepted(localId, res)) {
         this.knownIds(sessionId).add(res.message_id);
@@ -1581,7 +1356,7 @@ export class CloudBotBridgeController {
     } catch (err) {
       inbox.rejected(localId);
       if (queued) this.emitQueueSnapshot(sessionId);
-      if (err instanceof RpcError && err.isQuotaExceeded) {
+      if (err instanceof ApiError && err.isQuotaExceeded) {
         throw new Error(I18n.isZh() ? `已超出今日用量或速率限制，请稍后再试（${err.message}）` : `Daily usage or rate limit exceeded. Please try again later (${err.message}).`);
       }
       throw err;
@@ -1610,10 +1385,10 @@ export class CloudBotBridgeController {
         throw new Error(I18n.isZh() ? '此操作需要逐次确认。' : 'This action needs confirmation each time.');
       }
       const result = await submitPendingAction(id,
-        () => this.callCloudRpc<ActionRespondResult>(question ? 'question.respond' : 'approval.respond', {
-          action_id: id, ...decision,
-        }),
-        () => this.callCloudRpc<{ items: PendingActionView[] }>('pending.list', {}),
+        () => question
+          ? sessionApi.answerQuestion(this.api, id, decision as QuestionRespondRequest)
+          : sessionApi.approveAction(this.api, id, decision as ApprovalRespondRequest),
+        () => sessionApi.listPendingActions(this.api),
       );
       this.hideAction(sid, callId, id);
       if (result === 'alreadyHandled') throw new Error(I18n.isZh() ? '该待办已在其他入口处理。' : 'This item was already handled elsewhere.');
@@ -1693,7 +1468,7 @@ export class CloudBotBridgeController {
               this.sessions.find((s) => s.session_id === sessionId)?.bot_id || '';
             const uploaded = attachments.length
               ? await uploadChatFiles(botId, attachments, (params) =>
-                this.callCloudRpc('workspace.upload_file', params, 35_000))
+                sessionApi.uploadBotFile(this.api, params.bot_id, params.file_name, params.content_base64))
               : [];
             // C2 rejects empty prompts, including turns consisting only of files.
             const prompt = rawContent.trim() ? rawContent : `[${uploaded.map((file) => file.name).join(', ')}]`;
@@ -1726,7 +1501,7 @@ export class CloudBotBridgeController {
         case 'cancel': {
           const sid = this.resolveSessionId(msg);
           if (sid) {
-            await this.callCloudRpc('turn.cancel', { session_id: sid });
+            await sessionApi.cancelTurn(this.api, sid);
           }
           break;
         }
@@ -1738,7 +1513,7 @@ export class CloudBotBridgeController {
           const row = this.inbox(sid).removeRow(id);
           this.emitQueueSnapshot(sid);
           if (row?.inboxId) {
-            await this.callCloudRpc('queue.remove', { session_id: sid, inbox_id: row.inboxId });
+            await sessionApi.removeQueuedMessage(this.api, sid, row.inboxId);
           }
           break;
         }
@@ -1748,7 +1523,7 @@ export class CloudBotBridgeController {
           if (!sid) break;
           this.inbox(sid).clearRows();
           this.emitQueueSnapshot(sid);
-          await this.callCloudRpc('queue.clear', { session_id: sid });
+          await sessionApi.clearQueue(this.api, sid);
           break;
         }
 
@@ -1762,7 +1537,7 @@ export class CloudBotBridgeController {
           inbox.updateRow(id, content);
           this.emitQueueSnapshot(sid);
           if (inboxId) {
-            await this.callCloudRpc('queue.update', { session_id: sid, inbox_id: inboxId, prompt: content });
+            await sessionApi.updateQueuedMessage(this.api, sid, inboxId, content);
           }
           break;
         }
@@ -2105,9 +1880,7 @@ export class CloudBotBridgeController {
 
   private async refreshNotes(sessionId: string): Promise<void> {
     try {
-      const res = await this.callCloudRpc<{ notes: string; notes_version: number }>('session.notes', {
-        session_id: sessionId,
-      });
+      const res = await sessionApi.getSessionNotes(this.api, sessionId);
       if (res.notes_version >= (this.sessionDataBySession[sessionId]?.notesVersion ?? 0)) {
         this.patchSideData(sessionId, { notes: res.notes ?? '', notesVersion: res.notes_version });
       }

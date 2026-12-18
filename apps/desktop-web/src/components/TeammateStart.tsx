@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { ArrowUpLeft, ShieldCheck } from 'lucide-react';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { useStore } from '@vbot/ui/store/useStore';
-import type { BotGrantViewItem, BotSummary } from '../botClient';
+import type { BotSummary } from '../botClient';
+import { botsApi } from '../api/domains/index.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge';
 import { teammatePrompts } from './teammatePrompts.ts';
 
@@ -18,7 +19,7 @@ export function TeammateStart({ bot, controller, appsRev, onGrants }: {
   useEffect(() => {
     let current = true;
     setCount(undefined);
-    controller.callCloudRpc<{ grants: BotGrantViewItem[] }>('bot.grants.list', { bot_id: bot.bot_id })
+    botsApi.listBotGrants(controller.api, bot.bot_id)
       .then(({ grants }) => { if (current && Array.isArray(grants)) setCount(grants.filter(g => g.enabled).length); })
       .catch(() => { /* Keep the manual permissions entry available. */ });
     return () => { current = false; };

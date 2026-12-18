@@ -9,15 +9,16 @@ import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type {
-  AppConnectionItem, BotGrantViewItem, BotSummary, CatalogAppItem, DeviceFlowStatusInfo, RemoteMcpToolItem,
-} from '../botClient.ts';
+import type { BotGrantViewItem, BotSummary } from '../botClient.ts';
+import { botsApi, integrationsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { AppMark } from './AppMark';
 import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel } from './botIdentity.ts';
 import { ConfirmAction } from './ConfirmAction';
 import { CustomMcpDialog } from './CustomMcpDialog.tsx';
-import { connectionAccess, connectionIssue, connectionPayload, effectiveToolMode, grantConfirmation, grantPayload, type GrantsByBot } from './appPermissions.ts';
+import { connectionAccess, connectionIssue, effectiveToolMode, grantConfirmation, type GrantsByBot } from './appPermissions.ts';
 import { ToolPermDialog } from './ToolPermRow.tsx';
 
 interface AppsModalProps {
@@ -28,7 +29,11 @@ interface AppsModalProps {
   onChanged: () => void;
 }
 
-const errMessage = (e: unknown) => e instanceof Error ? e.message : String(e);
+type CatalogApp = components['schemas']['CatalogApp'];
+type AppConnection = components['schemas']['AppConnection'];
+type DeviceFlowStatus = components['schemas']['DeviceFlowStatus'];
+type RemoteMcpTool = components['schemas']['RemoteMcpTool'];
+
 const row = 'flex w-full min-w-0 items-center gap-3 py-3.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 const section = 'mb-1 text-sm font-medium text-muted-foreground';
 const note = 'text-sm leading-relaxed text-muted-foreground';
@@ -47,7 +52,7 @@ function endpointLabel(url?: string) {
 
 function ConnectForm({ controller, app, onConnected, zh }: {
   controller: CloudBotBridgeController;
-  app: CatalogAppItem;
+  app: CatalogApp;
   onConnected: (connectionId?: string) => void;
   zh: boolean;
 }) {
@@ -55,7 +60,7 @@ function ConnectForm({ controller, app, onConnected, zh }: {
   const [token, setToken] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
-  const [device, setDevice] = useState<DeviceFlowStatusInfo | null>(null);
+  const [device, setDevice] = useState<DeviceFlowStatus | null>(null);
   const [oauthStarted, setOAuthStarted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -68,15 +73,16 @@ function ConnectForm({ controller, app, onConnected, zh }: {
     let current = true;
     const timer = window.setTimeout(async () => {
       try {
-        const status = await controller.callCloudRpc<DeviceFlowStatusInfo>('apps.device.status', { slug: app.slug });
+        // 服务端按应用 slug 记录设备码流程，flowID 即 slug。
+        const status = await integrationsApi.getAppDeviceFlowStatus(controller.api, app.slug);
         if (!current) return;
-        if (status?.state === 'done') completed(status.connection_id);
-        else if (status?.state === 'pending') setDevice(status);
-        else throw new Error(status?.error || (zh ? '设备码已失效，请重新登录。' : 'Device code expired. Sign in again.'));
+        if (status.state === 'done') completed(status.connection_id);
+        else if (status.state === 'pending') setDevice(status);
+        else throw new Error(status.error || (zh ? '设备码已失效，请重新登录。' : 'Device code expired. Sign in again.'));
       } catch (e) {
         if (!current) return;
         setDevice(null);
-        setError(errMessage(e));
+        setError(errorMessageForUi(e));
       }
     }, 2000);
     return () => { current = false; window.clearTimeout(timer); };
@@ -88,7 +94,7 @@ function ConnectForm({ controller, app, onConnected, zh }: {
     try {
       await task();
     } catch (e) {
-      setError((zh ? '连接失败。' : 'Could not connect. ') + errMessage(e));
+      setError((zh ? '连接失败。' : 'Could not connect. ') + errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -97,8 +103,11 @@ function ConnectForm({ controller, app, onConnected, zh }: {
   const connect = () => run(async () => {
     if (!endpoint.trim()) throw new Error(zh ? '请填写服务地址。' : 'Enter the endpoint.');
     if (app.auth_type !== 'none' && !token.trim()) throw new Error(zh ? '请填写访问令牌。' : 'Enter an access token.');
-    const result = await controller.callCloudRpc<AppConnectionItem>('apps.catalog.connect', connectionPayload(app.slug, endpoint, token));
-    if (!result?.connection_id) throw new Error(zh ? '未收到账号连接结果，请刷新。' : 'No connection ID returned. Refresh to check.');
+    // 不传 botId：带 bot_id 连接会静默授权该同事，这里只连接账号。
+    const result = await integrationsApi.connectCatalogApp(controller.api, app.slug, {
+      endpointUrl: endpoint.trim(), token: token.trim(),
+    });
+    if (!result.connection_id) throw new Error(zh ? '未收到账号连接结果，请刷新。' : 'No connection ID returned. Refresh to check.');
     onConnected(result.connection_id);
   });
 
@@ -106,21 +115,20 @@ function ConnectForm({ controller, app, onConnected, zh }: {
     if (needsClient && (!clientId.trim() || !clientSecret.trim())) {
       throw new Error(zh ? '请先填写 Client ID 和 Client Secret。' : 'Enter the client ID and client secret.');
     }
-    const result = await controller.callCloudRpc<{ authorize_url: string }>('apps.oauth.start', {
-      slug: app.slug,
-      ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
-      ...(clientSecret.trim() ? { client_secret: clientSecret.trim() } : {}),
-      return_origin: window.location.origin,
+    const result = await integrationsApi.startAppOAuth(controller.api, app.slug, {
+      clientId: clientId.trim(),
+      clientSecret: clientSecret.trim(),
+      returnOrigin: window.location.origin,
     });
     setClientSecret('');
-    if (!result?.authorize_url) throw new Error(zh ? '未收到登录地址。' : 'Missing sign-in link.');
+    if (!result.authorize_url) throw new Error(zh ? '未收到登录地址。' : 'Missing sign-in link.');
     window.open(result.authorize_url, '_blank', 'noopener,noreferrer');
     setOAuthStarted(true);
   });
 
   const checkOAuth = () => run(async () => {
-    const result = await controller.callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {});
-    const saved = result?.connections?.find((c) => c.slug === app.slug && c.status === 'ok');
+    const result = await integrationsApi.listEcosystemConnections(controller.api);
+    const saved = result.connections.find((c) => c.slug === app.slug && c.status === 'ok');
     if (!saved) throw new Error(zh ? '尚未完成网页授权，请完成后重试。' : 'Finish signing in on the web and try again.');
     onConnected(saved.connection_id);
   });
@@ -178,8 +186,8 @@ function ConnectForm({ controller, app, onConnected, zh }: {
       {devicePending && (
         <Button type="button" variant="outline" size="sm" disabled={busy}
           onClick={() => void run(async () => {
-            const result = await controller.callCloudRpc<{ cancelled: boolean }>('apps.device.cancel', { slug: app.slug });
-            if (result?.cancelled) setDevice(null);
+            const result = await integrationsApi.cancelAppDeviceFlow(controller.api, app.slug);
+            if (result.cancelled) setDevice(null);
           })}>
           {zh ? '取消设备码登录' : 'Cancel device sign-in'}
         </Button>
@@ -187,10 +195,10 @@ function ConnectForm({ controller, app, onConnected, zh }: {
       <div className="flex flex-wrap items-center gap-2 border-t pt-4">
         {app.slug === 'github' && (
           <Button type="button" size="sm" variant="outline" disabled={busy || devicePending} onClick={() => void run(async () => {
-            const status = await controller.callCloudRpc<DeviceFlowStatusInfo>('apps.device.start', clientId.trim() ? { client_id: clientId.trim() } : {});
-            if (status?.state === 'done') onConnected(status.connection_id);
-            else if (status?.state === 'pending') setDevice(status);
-            else throw new Error(status?.error || (zh ? '未收到设备码。' : 'Missing device code.'));
+            const status = await integrationsApi.startAppDeviceFlow(controller.api, clientId.trim() ? { client_id: clientId.trim() } : {});
+            if (status.state === 'done') onConnected(status.connection_id);
+            else if (status.state === 'pending') setDevice(status);
+            else throw new Error(status.error || (zh ? '未收到设备码。' : 'Missing device code.'));
           })}>
             <KeyRound />{zh ? '设备码登录' : 'Device code'}
           </Button>
@@ -210,7 +218,7 @@ function ConnectForm({ controller, app, onConnected, zh }: {
 
 type View = { slug: string; id?: string; choose?: boolean; reconnect?: boolean };
 type Action = { type: 'grant'; bot: BotSummary; grant: BotGrantViewItem } | { type: 'disconnect' };
-type Directory = { apps: CatalogAppItem[]; connections: AppConnectionItem[]; catalogError?: string };
+type Directory = { apps: CatalogApp[]; connections: AppConnection[]; catalogError?: string };
 
 export function AppsModal({ open, ...props }: AppsModalProps) {
   return open ? <AppConnections {...props} /> : null;
@@ -222,7 +230,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   const [query, setQuery] = useState('');
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [grants, setGrants] = useState<GrantsByBot>({});
-  const [tools, setTools] = useState<RemoteMcpToolItem[]>();
+  const [tools, setTools] = useState<RemoteMcpTool[]>();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [customOpen, setCustomOpen] = useState(false);
@@ -235,13 +243,13 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   useEffect(() => {
     let current = true;
     void Promise.allSettled([
-      controller.callCloudRpc<{ apps: CatalogAppItem[] }>('apps.catalog.list', {}),
-      controller.callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {}),
+      integrationsApi.listAppsCatalog(controller.api),
+      integrationsApi.listEcosystemConnections(controller.api),
     ]).then(([catalog, list]) => {
       if (!current) return;
       if (list.status === 'rejected' || !Array.isArray(list.value?.connections)) {
         setError((zh ? '无法读取账号连接。' : 'Could not load account connections. ') +
-          (list.status === 'rejected' ? errMessage(list.reason) : ''));
+          (list.status === 'rejected' ? errorMessageForUi(list.reason) : ''));
         return;
       }
       const apps = catalog.status === 'fulfilled' && catalog.value?.apps;
@@ -249,7 +257,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
         connections: list.value.connections,
         apps: Array.isArray(apps) ? apps : [],
         catalogError: Array.isArray(apps) ? undefined : (zh ? '无法读取应用目录。' : 'Could not load the catalog. ') +
-          (catalog.status === 'rejected' ? errMessage(catalog.reason) : ''),
+          (catalog.status === 'rejected' ? errorMessageForUi(catalog.reason) : ''),
       });
     });
     return () => { current = false; };
@@ -260,7 +268,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
     let current = true;
     setGrants({});
     for (const id of JSON.parse(roster) as string[]) {
-      void controller.callCloudRpc<{ grants: BotGrantViewItem[] }>('bot.grants.list', { bot_id: id })
+      void botsApi.listBotGrants(controller.api, id)
         .then((res) => {
           if (current) setGrants((prev) => ({ ...prev, [id]: Array.isArray(res?.grants) ? res.grants : null }));
         })
@@ -315,7 +323,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
     try {
       await task();
     } catch (e) {
-      setError(label + errMessage(e));
+      setError(label + errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -324,8 +332,10 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   const saveGrant = (bot: BotSummary, grant: BotGrantViewItem) => run(
     zh ? '未能更新授权。' : 'Could not change access. ', async () => {
       const enabled = !grant.enabled;
-      const result = await controller.callCloudRpc<{ ok: boolean }>('bot.grants.save', grantPayload(bot.bot_id, grant, enabled));
-      if (!result?.ok) throw new Error(zh ? '未收到确认，请重新检查。' : 'No confirmation. Refresh to check.');
+      const result = await botsApi.saveBotGrant(controller.api, bot.bot_id, {
+        connection_id: grant.connection.connection_id, enabled, tool_perms: grant.tool_perms ?? {},
+      });
+      if (!result.ok) throw new Error(zh ? '未收到确认，请重新检查。' : 'No confirmation. Refresh to check.');
       // Revocation clears automatic approvals on the server.
       setGrants({});
       setRevision((n) => n + 1);
@@ -335,18 +345,16 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
     });
 
   const disconnect = (id: string) => run(zh ? '断开连接失败。' : 'Could not disconnect. ', async () => {
-    const result = await controller.callCloudRpc<{ deleted: boolean }>('ecosystem.connections.delete', { connection_id: id });
-    if (!result?.deleted) throw new Error(zh ? '未收到确认，请重新检查。' : 'No confirmation. Refresh to check.');
+    const result = await integrationsApi.deleteEcosystemConnection(controller.api, id);
+    if (!result.deleted) throw new Error(zh ? '未收到确认，请重新检查。' : 'No confirmation. Refresh to check.');
     changed(zh ? `已断开 ${title} 并撤销相关授权。` : `Disconnected ${title} and revoked related grants.`, null);
   });
 
   const loadTools = (id: string) => run(zh ? '读取工具失败。' : 'Could not load tools. ', async () => {
     setTools(undefined);
     try {
-      const result = await controller.callCloudRpc<{ tools: RemoteMcpToolItem[] }>('ecosystem.connections.tools', {
-        connection_id: id, refresh: true,
-      });
-      if (!Array.isArray(result?.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
+      const result = await integrationsApi.listEcosystemConnectionTools(controller.api, id, { refresh: true });
+      if (!Array.isArray(result.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
       setTools(result.tools);
     } finally {
       // A changed definition can revoke tool permissions for any teammate.

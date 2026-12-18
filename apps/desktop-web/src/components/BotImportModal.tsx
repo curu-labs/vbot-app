@@ -5,6 +5,8 @@ import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import { botsApi, integrationsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
 import type {
   BotSharePreviewInfo,
   BotSummary,
@@ -47,7 +49,7 @@ function normalizeShareCode(raw: string): string {
   return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4)}` : raw.trim().toUpperCase();
 }
 
-const errText = (e: unknown, zh: boolean) => `${zh ? '导入失败：' : 'Import failed: '}${e instanceof Error ? e.message : String(e)}`;
+const errText = (e: unknown, zh: boolean) => `${zh ? '导入失败：' : 'Import failed: '}${errorMessageForUi(e)}`;
 
 interface SpecInfo {
   name: string;
@@ -216,7 +218,7 @@ export function BotImportModal({
   const previewShare = () => {
     if (!guardShareCode()) return;
     void run(async () => {
-      setSharePreview(await controller.callCloudRpc<BotSharePreviewInfo>('bot.share.preview', { code: normalizedCode }));
+      setSharePreview(await botsApi.previewBotShare(controller.api, normalizedCode));
     });
   };
 
@@ -251,13 +253,13 @@ export function BotImportModal({
 
   const previewGrok = () =>
     run(async () => {
-      setGrokPreview(await controller.callCloudRpc<GrokLinkPreviewInfo>('grok.preview', { link: grokLink.trim() }));
+      setGrokPreview(await integrationsApi.previewGrokImport(controller.api, grokLink.trim()));
     });
 
   const importGrok = async () => {
     let needAuth = false;
     const ok = await run(async () => {
-      const prev = await controller.callCloudRpc<GrokLinkPreviewInfo>('grok.preview', { link: grokLink.trim() });
+      const prev = await integrationsApi.previewGrokImport(controller.api, grokLink.trim());
       if (prev?.need_cursor_auth) {
         setGrokPreview(prev);
         needAuth = true;

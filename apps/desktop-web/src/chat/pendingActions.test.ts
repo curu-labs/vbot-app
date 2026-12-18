@@ -9,7 +9,8 @@ import type { RuntimeEvent } from '@vbot/shared';
 import type { PendingActionView } from '../transport/c2.ts';
 import { fixedApprovalReview, patchReview } from './actionReview.ts';
 import { canRememberAction, missingRequiredAnswer, submitPendingAction } from './pendingActions.ts';
-import { RpcError } from '../transport/socket.ts';
+import { ApiError } from '../api/errors.ts';
+import { createFakeApi, fakeResponse } from '../api/testing.ts';
 import I18n from '@vbot/ui/i18n/index.ts';
 
 I18n.init('zh-CN');
@@ -24,7 +25,7 @@ const question: PendingActionView = {
 };
 
 test('a failed conflict check must never imply that the pending item was resolved', async () => {
-  const offline = new RpcError('approval.respond', -32009, '电脑已离线');
+  const offline = new ApiError({ status: 409, code: 'conflict', message: '电脑已离线', method: 'POST', path: '/api/v1/actions/{actionID}/approve' });
   const reject = async () => { throw offline; };
   await assert.rejects(submitPendingAction('a', reject, reject), offline);
   await assert.rejects(submitPendingAction('a', reject, async () => ({ items: [approval] })), offline);
@@ -93,9 +94,25 @@ const vite = await createServer({
 after(() => vite.close());
 (await vite.ssrLoadModule('@vbot/ui/i18n/index') as typeof import('@vbot/ui/i18n/index')).default.init('zh-CN');
 const { CloudBotBridgeController } = await vite.ssrLoadModule('/src/cloudBotBridge.ts') as typeof import('../cloudBotBridge.ts');
-const { RpcError: BridgeRpcError } = await vite.ssrLoadModule('/src/transport/socket.ts') as typeof import('../transport/socket.ts');
+let items: PendingActionView[] = [];
+let offline = false;
+const calls: string[] = [];
+// 假服务端：历史与待办列表直接返回当前 items；审批 / 回答在“离线”时返回 409。
+const respond = (kind: string) => ({ pathParams }: { pathParams: Record<string, string> }) => {
+  calls.push(kind);
+  if (offline) return fakeResponse(409, { code: 'conflict', message: '电脑已离线' });
+  return { ok: true, action_id: pathParams.actionID, status: kind === 'approve' ? 'approved' : 'answered' };
+};
+const server = createFakeApi({
+  'GET /api/v1/sessions/{id}/history': () => ({ pending_actions: items, messages: [], session: { session_id: 's' } }),
+  'GET /api/v1/pending': () => ({ items }),
+  'POST /api/v1/actions/{actionID}/approve': respond('approve'),
+  'POST /api/v1/actions/{actionID}/answer': respond('answer'),
+});
 const bridge = new CloudBotBridgeController({
   autoConnect: false, persistConfig: false,
+  initialConfig: { serverUrl: server.baseUrl },
+  fetchImpl: server.fetchImpl,
   emitToUi(message) {
     const m = message as { type: string; data: { event: RuntimeEvent } };
     if (m.type === 'runtimeEvent') useStore.getState().handleRuntimeEvent(m.data.event);
@@ -107,17 +124,6 @@ registerHostBridge(host);
 const { useStore } = await vite.ssrLoadModule('@vbot/ui/store/useStore') as typeof import('@vbot/ui/store/useStore');
 const { QuestionCard } = await vite.ssrLoadModule('@vbot/ui/components/QuestionCard') as typeof import('@vbot/ui/components/QuestionCard');
 const pending = () => useStore.getState().pendingApprovals;
-let items: PendingActionView[] = [];
-let offline = false;
-const calls: string[] = [];
-bridge.callCloudRpc = async <T>(method: string, params?: Record<string, unknown>) => {
-  if (method === 'session.history') return { pending_actions: items, messages: [], session: { session_id: 's' } } as T;
-  if (method === 'session.subscribe') return {} as T;
-  if (method === 'pending.list') return { items } as T;
-  calls.push(method);
-  if (offline) throw new BridgeRpcError(method, -32009, '电脑已离线');
-  return { ok: true, action_id: params?.action_id } as T;
-};
 
 test('chat and inbox keep offline approvals, close on acknowledgement and ignore late answers', async () => {
   items = [approval];
@@ -129,7 +135,7 @@ test('chat and inbox keep offline approvals, close on acknowledgement and ignore
   assert.equal(pending()[0].response?.submitting, true);
   useStore.getState().confirmTool('c', true, undefined, 's');
   await setImmediate();
-  assert.deepEqual(calls.splice(0), ['approval.respond']);
+  assert.deepEqual(calls.splice(0), ['approve']);
   assert.match(pending()[0].response?.error ?? '', /离线/);
   await assert.rejects(bridge.respondAction(approval, { decision: 'allow_once' }), /离线/);
   assert.equal(pending().length, 1);
@@ -157,7 +163,7 @@ test('required questions stay open on skip and resolve on a successful answer on
   assert.equal(calls.length, 0);
   useStore.getState().answerQuestion('c', '{"day":"2026-12-15"}', 's');
   await setImmediate();
-  assert.deepEqual(calls, ['question.respond']);
+  assert.deepEqual(calls, ['answer']);
   assert.equal(pending().length, 0);
 });
 
@@ -177,7 +183,7 @@ test('optional questions can be skipped and takeovers cannot pass through either
   await assert.rejects(bridge.respondAction(takeover, { answers: {} }), /待办类型/);
   useStore.getState().answerQuestion('c', '', 's');
   await setImmediate();
-  assert.deepEqual(calls, ['question.respond']);
+  assert.deepEqual(calls, ['answer']);
   assert.equal(pending().length, 0);
   assert.equal(bridge.getSnapshot().takeoversBySession.s?.length, 1);
 });

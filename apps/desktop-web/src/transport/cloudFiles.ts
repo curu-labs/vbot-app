@@ -1,11 +1,12 @@
-import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+/**
+ * 云电脑工作区文件：列出当前同事可见的文件、读取文件内容。
+ */
 import I18n from '@vbot/ui/i18n/index.ts';
+import type { ApiClient } from '../api/client.ts';
+import { listWorkspaceFiles, readWorkspaceFile } from '../api/domains/session.ts';
 
-type Cloud = Pick<CloudBotBridgeController, 'callCloudRpc'>;
-interface WorkspaceSnapshot {
-  files?: string[];
-  top_files?: string[];
-}
+/** 只需要控制器上的接口客户端，便于测试时传入假客户端。 */
+type Cloud = { readonly api: ApiClient };
 
 // C2 按整台云电脑返回快照。保留当前同事目录、共享区和普通文件，隐藏其他同事的私有目录。
 export function visibleWorkspacePath(path: string, botId?: string) {
@@ -15,11 +16,9 @@ export function visibleWorkspacePath(path: string, botId?: string) {
 }
 
 export async function listCloudFiles(controller: Cloud, runnerId: string, botId?: string) {
-  const snapshot = await controller.callCloudRpc<WorkspaceSnapshot>('workspace.files', {
-    runner_id: runnerId, max_files: 500,
-  });
+  const snapshot = await listWorkspaceFiles(controller.api, runnerId, 500);
   // 当前 Runner 的 top_files 还包含以斜线结尾的目录。只把可读文件交给文件树。
-  const entries = snapshot.top_files ?? snapshot.files ?? [];
+  const entries = snapshot?.top_files ?? [];
   const files = new Set<string>();
   for (const path of entries) {
     if (typeof path === 'string' && visibleWorkspacePath(path, botId)) files.add(path);
@@ -28,9 +27,7 @@ export async function listCloudFiles(controller: Cloud, runnerId: string, botId?
 }
 
 export async function readCloudFile(controller: Cloud, runnerId: string, path: string) {
-  const result = await controller.callCloudRpc<{ path: string; content: string }>('workspace.read_file', {
-    runner_id: runnerId, path: path.replace(/^\/workspace\//, ''),
-  });
+  const result = await readWorkspaceFile(controller.api, runnerId, path.replace(/^\/workspace\//, ''));
   if (typeof result?.content !== 'string') throw new Error(I18n.isZh() ? '云端未返回文件内容。' : 'The cloud returned no file content.');
   return result;
 }

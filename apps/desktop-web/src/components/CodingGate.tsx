@@ -2,16 +2,11 @@ import { useState } from 'react';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { normalizeQuestionSource, type QuestionSource } from '@vbot/ui/utils/questionUtils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import { coderApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 
-interface Gate {
-  gate_id: string;
-  gate_kind: string;
-  tool_name: string;
-  reason?: string;
-  tainted?: boolean;
-  arguments?: unknown;
-  outbound_preview?: unknown;
-}
+type Gate = components['schemas']['VCoderPendingGate'];
 
 interface Props {
   taskId: string;
@@ -36,9 +31,7 @@ export function CodingGate({ taskId, controller, refresh }: Props) {
     setNotice('');
     setGate(undefined);
     try {
-      const detail = await controller.callCloudRpc<{ task: { task_id: string }; pending_gate?: Gate }>(
-        'vcoder.tasks.get', { task_id: taskId },
-      );
+      const detail = await coderApi.getVCoderTask(controller.api, taskId);
       if (detail.task.task_id !== taskId) throw new Error(zh ? '任务编号不匹配' : 'Task ID mismatch');
       const current = detail.pending_gate;
       if (!current) {
@@ -56,7 +49,7 @@ export function CodingGate({ taskId, controller, refresh }: Props) {
       }
       setGate(current);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -67,10 +60,11 @@ export function CodingGate({ taskId, controller, refresh }: Props) {
     setBusy(true);
     setError('');
     try {
-      await controller.callCloudRpc('vcoder.tasks.approve', { task_id: taskId, gate_id: gate.gate_id, ...input });
+      // task_id 由路径传递，body 原样透传给 VCoder。
+      await coderApi.approveVCoderTask(controller.api, taskId, { gate_id: gate.gate_id, ...input });
       setNotice(zh ? '已提交' : 'Submitted');
     } catch (e) {
-      setError(String(e));
+      setError(errorMessageForUi(e));
     } finally {
       // Even a failed response can mean the gate advanced on another device.
       setGate(undefined);

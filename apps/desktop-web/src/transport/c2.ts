@@ -1,28 +1,13 @@
 /**
- * VBot client API, contract C2 v2.0.2.
+ * VBot 客户端消费的数据形状（C2 v3）：会话历史、SSE 事件载荷等聊天链路所用类型。
  *
- * The single source is `vbot-controld/api/` (README.md + golden_vectors.json);
- * these are its TypeScript wire shapes. `c2.test.ts` checks the shapes below
+ * 请求与响应的完整类型以 `api/generated/schema.ts`（由 openapi.yaml 生成）为准；
+ * 这里保留聊天翻译层使用的形状。 `c2.test.ts` checks the shapes below
  * against the golden vectors, and the `Shape<T>` annotations make the compiler
  * keep each shape and its interface in step.
  */
 
-export const C2_VERSION = '2.0.2';
-
-// ── Errors (C2 §1.2) ─────────────────────────────────────────────────────────
-
-export const C2ErrorCode = {
-  ParseError: -32700,
-  InvalidRequest: -32600,
-  MethodNotFound: -32601,
-  InvalidParams: -32602,
-  InternalError: -32603,
-  Unauthorized: -32001,
-  Forbidden: -32003,
-  NotFound: -32004,
-  Conflict: -32009,
-  QuotaExceeded: -32029,
-} as const;
+// 契约版本见 api/generated/contract.ts（CONTRACT_VERSION）；错误模型见 api/errors.ts。
 
 // ── RPC shapes (C2 §2, §3) ───────────────────────────────────────────────────
 

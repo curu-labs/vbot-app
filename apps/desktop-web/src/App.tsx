@@ -10,7 +10,8 @@ import { subscribeHostMessages } from '@vbot/ui/hostMessageBus';
 import { useHostMessages } from '@vbot/ui/hooks/useHostMessages';
 import { UIHostProvider } from '@vbot/ui/context/UIHostContext';
 import { cn } from '@vbot/ui/lib/utils';
-import { useBotWorkspace, type BotSummary, type BotDeliverable, type AppConnectionItem } from './botClient.ts';
+import { useBotWorkspace, type BotSummary, type BotDeliverable } from './botClient.ts';
+import { integrationsApi } from './api/domains/index.ts';
 import { loginUnavailable } from './cloudBotBridge.ts';
 import { BotCreatorModal } from './components/BotCreatorModal.tsx';
 import { BotDetailDrawer, type BotDetailTab } from './components/BotDetailDrawer.tsx';
@@ -224,8 +225,8 @@ function App() {
       return;
     }
     let cancelled = false;
-    controller
-      .callCloudRpc<{ connections: AppConnectionItem[] }>('ecosystem.connections.list', {})
+    integrationsApi
+      .listEcosystemConnections(controller.api)
       .then((res) => {
         if (cancelled) return;
         const list = Array.isArray(res?.connections) ? res.connections : [];

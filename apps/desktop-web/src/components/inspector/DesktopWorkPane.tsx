@@ -6,9 +6,9 @@ import {
 import { useStore } from '@vbot/ui/store/useStore';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController, SessionSideData } from '../../cloudBotBridge.ts';
-import type { BackgroundTaskView, SessionStreamResult } from '../../transport/c2.ts';
+import type { BackgroundTaskView } from '../../transport/c2.ts';
+import { botsApi, sessionApi } from '../../api/domains/index.ts';
 import { CodingGate } from '../CodingGate.tsx';
-import type { BotDeliverable } from '../../botClient.ts';
 import { DeliverableFile } from '../DeliverableFile.tsx';
 import { chatSteps, describeAction, fileSteps, liveStep, mergeSteps, streamSteps, taskLabel, type WorkStep } from './workTimeline.ts';
 
@@ -219,8 +219,8 @@ function ActivityLog({ controller, sessionId, connected }: WorkPaneProps) {
     const ticket = ++request.current;
     setLoading(true);
     try {
-      const { entries } = await controller.callCloudRpc<SessionStreamResult>('session.stream', {
-        session_id: sessionId, limit: pageSize, ...(cursor ? { before_seq: cursor } : {}),
+      const { entries } = await sessionApi.getSessionStream(controller.api, sessionId, {
+        limit: pageSize, ...(cursor ? { before_seq: cursor } : {}),
       });
       if (ticket !== request.current) return;
       const page = streamSteps(entries);
@@ -238,7 +238,7 @@ function ActivityLog({ controller, sessionId, connected }: WorkPaneProps) {
   useEffect(() => {
     if (!connected || !bot) return;
     let active = true;
-    void controller.callCloudRpc<{ deliverables: BotDeliverable[] }>('bot.deliverables.list', { bot_id: bot })
+    void botsApi.listBotDeliverables(controller.api, bot)
       .then(result => {
         if (!active) return;
         const files = fileSteps(result.deliverables, bot, sessionId);

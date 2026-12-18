@@ -9,6 +9,9 @@ import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
+import { botsApi, integrationsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { parseMcpPaste, toMcpSlug, type ParsedMcpEntry } from '../mcpPaste.ts';
 
 const SLUG_RE = /^[a-z][a-z0-9_-]{0,23}$/; // 服务端会把标识截到 24 位
@@ -16,9 +19,8 @@ const MANY_TOOLS = 40;
 const FORM_ID = 'custom-mcp-form';
 
 type HeaderRow = { k: string; v: string };
-type TestResult = { ok: boolean; tools: number; writes: number; message?: string };
-
-const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+type TestResult = components['schemas']['ProbeResult'];
+type SaveConnectionInput = components['schemas']['SaveConnectionInput'];
 
 interface CustomMcpDialogProps {
   open: boolean;
@@ -127,7 +129,7 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
     return '';
   };
 
-  const payload = (displayName: string) => ({
+  const payload = (displayName: string): SaveConnectionInput => ({
     name: displayName,
     slug,
     kind: 'mcp_http',
@@ -143,9 +145,10 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
     setResult(null);
     setBusy(true);
     try {
-      setResult(await controller.callCloudRpc<TestResult>('ecosystem.connections.test', payload(name.trim() || 'mcp')));
+      // 尚未保存，走草稿测试接口。
+      setResult(await integrationsApi.testEcosystemConnectionDraft(controller.api, payload(name.trim() || 'mcp')));
     } catch (e) {
-      setError(errMessage(e));
+      setError(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -159,14 +162,14 @@ function CustomMcpForm({ controller, bot, onClose, onSaved }: Omit<CustomMcpDial
     setBusy(true);
     try {
       // 保存时服务端会先做连通性校验，不通过不会落库
-      const created = await controller.callCloudRpc<{ connection_id: string }>('ecosystem.connections.save', payload(name.trim()));
-      if (created?.connection_id && bot) {
-        await controller.callCloudRpc('bot.grants.save', { bot_id: bot.bot_id, connection_id: created.connection_id, enabled: true });
+      const created = await integrationsApi.saveEcosystemConnection(controller.api, payload(name.trim()));
+      if (created.connection_id && bot) {
+        await botsApi.saveBotGrant(controller.api, bot.bot_id, { connection_id: created.connection_id, enabled: true });
       }
       onSaved();
       onClose();
     } catch (err) {
-      setError(errMessage(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }

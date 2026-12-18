@@ -31,11 +31,9 @@ export function connectionPayload(slug: string, endpoint: string, token: string)
   return { slug, endpoint_url: endpoint.trim(), token: token.trim() };
 }
 
-export function grantPayload(botId: string, grant: BotGrantViewItem, enabled: boolean, permissions = grant.tool_perms) {
-  return {
-    bot_id: botId, connection_id: grant.connection.connection_id,
-    enabled, tool_perms: permissions ?? {},
-  };
+/** 组装授权请求体（SaveBotGrantInput）；员工 id 走路径参数，由调用方传给 saveBotGrant。 */
+export function grantPayload(grant: BotGrantViewItem, enabled: boolean, permissions = grant.tool_perms) {
+  return { connection_id: grant.connection.connection_id, enabled, tool_perms: permissions ?? {} };
 }
 
 export type GrantsByBot = Record<string, BotGrantViewItem[] | null>;

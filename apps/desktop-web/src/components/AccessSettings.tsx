@@ -4,8 +4,16 @@ import { Button } from '@vbot/ui/components/button';
 import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type { DeviceView, DeviceGrant } from '../transport/c2.ts';
+import { accountApi } from '../api/domains/index.ts';
+import type { ApiClient } from '../api/client.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { getRustDesktopController } from '../rustDesktopBridge';
+
+type DeviceView = components['schemas']['DeviceView'];
+type DeviceGrant = components['schemas']['DeviceGrant'];
+/** 对设备的一次修改；完成后列表会整体刷新。 */
+type DeviceUpdate = (api: ApiClient) => Promise<unknown>;
 
 type Props = { controller: CloudBotBridgeController };
 const grants = (zh: boolean): Record<DeviceGrant, string> => zh ? {
@@ -22,14 +30,14 @@ const grants = (zh: boolean): Record<DeviceGrant, string> => zh ? {
 
 function DesktopCard({ device, update, busy }: {
   device: DeviceView;
-  update: (method: string, params: Record<string, unknown>) => void;
+  update: (task: DeviceUpdate) => void;
   busy: boolean;
 }) {
   const zh = useI18n().language.startsWith('zh');
   const [name, setName] = useState(device.name);
-  const id = { runner_id: device.runner_id };
+  const id = device.runner_id;
   const save = (grant: DeviceGrant, label?: string) =>
-    update('device.set_grant', { ...id, grant, ...(label ? { name: label } : {}) });
+    update((api) => accountApi.setDeviceGrant(api, id, { grant, ...(label ? { name: label } : {}) }));
   return (
     <section className="space-y-3 rounded-xl border border-border p-4">
       <div className="flex items-center gap-2">
@@ -40,7 +48,7 @@ function DesktopCard({ device, update, busy }: {
         </span>
         {!device.online && (
           <Button variant="ghost" size="sm" className="ml-auto" disabled={busy}
-            onClick={() => update('device.delete', id)}>{zh ? '解绑' : 'Unlink'}</Button>
+            onClick={() => update((api) => accountApi.deleteDevice(api, id))}>{zh ? '解绑' : 'Unlink'}</Button>
         )}
       </div>
       <p className="break-all text-xs text-muted-foreground">
@@ -61,7 +69,7 @@ function DesktopCard({ device, update, busy }: {
           {device.allow_rules.map(rule => (
             <div className="flex items-center gap-2" key={rule}>
               <code title={rule} className="min-w-0 flex-1 truncate text-xs">{rule.replace(/^exact:/, '')}</code>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => update('device.rules.delete', { ...id, rule })}>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => update((api) => accountApi.deleteDeviceRule(api, id, rule))}>
                 <Trash2 className="size-3" />{zh ? '撤销' : 'Revoke'}
               </Button>
             </div>
@@ -80,15 +88,15 @@ export function DeviceSettings({ controller }: Props) {
   const [devices, setDevices] = useState<DeviceView[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const refresh = useCallback(async (method?: string, params: Record<string, unknown> = {}) => {
+  const refresh = useCallback(async (task?: DeviceUpdate) => {
     setBusy(true);
     setError('');
     try {
-      if (method) await controller.callCloudRpc(method, params);
-      const result = await controller.callCloudRpc<{ devices: DeviceView[] }>('device.list', {});
+      if (task) await task(controller.api);
+      const result = await accountApi.listDevices(controller.api);
       setDevices(result.devices);
     } catch (err) {
-      setError(String(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }

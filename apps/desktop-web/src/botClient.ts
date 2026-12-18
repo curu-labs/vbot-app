@@ -2,82 +2,28 @@ import { resumeTeammate } from './chat/conversations.ts';
 import { useStore } from '@vbot/ui/store/useStore';
 import I18n from '@vbot/ui/i18n/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  getCloudBotBridge,
-  type CloudBotBridgeController,
-  type CloudBotSnapshot,
-  type CloudRunnerSummary,
-  type CloudSandboxSummary,
-} from './cloudBotBridge.ts';
+import { accountApi, adminApi, botsApi, integrationsApi, sessionApi } from './api/domains/index.ts';
+import { COLD_START_TIMEOUT_MS } from './api/policies.ts';
+import { isApiError } from './api/errors.ts';
+import type { components } from './api/types.ts';
+import { getCloudBotBridge, type CloudBotBridgeController, type CloudBotSnapshot } from './cloudBotBridge.ts';
 import { getRustDesktopController } from './rustDesktopBridge.ts';
 import { type ApprovalDecision, type PendingActionItem, type PendingActionView, type ReminderView, type TakeoverLeaseView } from './transport/c2.ts';
 
-export interface BotSummary {
-  bot_id: string;
-  org_id: string;
-  user_id: string;
-  session_id: string;
-  name: string;
-  avatar: string;
-  role: string;
-  first_skill?: string;
-  instructions: string;
-  runner_id: string;
-  tools_allowlist: string[];
-  require_rules: string[];
-  allow_rules: string[];
-  is_primary: boolean;
-  last_finished_seq: number;
-  last_quiet_seq: number;
-  created_at_ms: number;
-  updated_at_ms: number;
-  turn_status?: string;
-  active_turn_id?: string;
-  preview?: string;
-  has_pending?: boolean;
-  has_unread?: boolean;
-}
+type Schemas = components['schemas'];
 
-export interface BotTemplate {
-  template_id: string;
-  name: string;
-  avatar: string;
-  role: string;
-  tagline: string;
-  instructions: string;
-  tools_allowlist: string[] | null;
-  require_rules: string[] | null;
-  allow_rules: string[] | null;
-  default_primary: boolean;
-  suggested_schedule?: string;
-}
+/** 员工摘要，即契约中的 `Bot`。 */
+export type BotSummary = Schemas['Bot'];
 
-export interface CreateBotParams {
-  template_id?: string;
-  name?: string;
-  avatar?: string;
-  role?: string;
-  instructions?: string;
-  tools_allowlist?: string[];
-  require_rules?: string[];
-  allow_rules?: string[];
-  is_primary?: boolean;
-}
+export type BotTemplate = Schemas['BotTemplate'];
+
+export type CreateBotParams = Schemas['CreateBotInput'];
 
 /**
- * Fields of `bot.update`. There is no `runner_id`: an employee's main computer is
+ * Fields of a bot update. There is no `runner_id`: an employee's main computer is
  * its persistent cloud computer (C2 §2.2 (3)); desktops are granted as devices.
  */
-export interface UpdateBotParams {
-  bot_id: string;
-  name?: string;
-  avatar?: string;
-  instructions?: string;
-  tools_allowlist?: string[];
-  require_rules?: string[];
-  allow_rules?: string[];
-  is_primary?: boolean;
-}
+export type UpdateBotParams = Omit<Schemas['UpdateBotInput'], 'runner_id'> & { bot_id: string };
 
 export interface BotMemory {
   memory_id: string;
@@ -163,29 +109,11 @@ export interface BotUsageSummary {
   recent_days: BotDailyUsage[];
 }
 
-export interface MachineStatusInfo {
-  machine_id: string;
-  pool_enabled: boolean;
-  machine: CloudSandboxSummary | null;
-  local_runners: CloudRunnerSummary[];
-}
+export type MachineStatusInfo = Schemas['MachineStatusResponse'];
 
-export interface AppConnectionItem {
-  connection_id: string;
-  name: string;
-  slug: string;
-  kind: 'github' | 'gitea' | 'mcp_http';
-  endpoint_url: string;
-  has_secret: boolean;
-  secret_mask?: string;
-  status: string;
-}
+export type AppConnectionItem = Schemas['AppConnection'];
 
-export interface BotGrantViewItem {
-  connection: AppConnectionItem;
-  enabled: boolean;
-  tool_perms?: Record<string, string>;
-}
+export type BotGrantViewItem = Schemas['BotGrantView'];
 
 export interface RemoteMcpToolItem {
   name: string;
@@ -331,22 +259,7 @@ export interface MarketTemplateItem {
   package?: BotSpecPackageInfo;
 }
 
-export interface BotSharePreviewInfo {
-  code: string;
-  chat_sessions?: number;
-  chat_messages?: number;
-  package: {
-    name: string;
-    avatar: string;
-    role: string;
-    description?: string;
-    instructions: string;
-    getting_started?: string;
-    skills?: Array<{ name: string; description: string }>;
-    memories?: string[];
-    vcoder_chats?: BotSharedChatSession[];
-  };
-}
+export type BotSharePreviewInfo = Schemas['BotSharePreviewResponse'];
 
 export interface DeliverableContentInfo {
   deliverable_id: string;
@@ -394,22 +307,7 @@ export interface CursorStatusInfo {
   error?: string;
 }
 
-export interface GrokLinkPreviewInfo {
-  need_cursor_auth: boolean;
-  expired?: boolean;
-  message?: string;
-  card?: {
-    share_id: string;
-    name: string;
-    creator?: string;
-    description?: string;
-    color?: string;
-    url: string;
-    slug?: string;
-  };
-  package?: BotSpecPackageInfo;
-  raw_json?: string;
-}
+export type GrokLinkPreviewInfo = Schemas['GrokPreviewResponse'];
 
 export interface HubSyncStatusInfo {
   configured: boolean;
@@ -638,6 +536,13 @@ export function useBotWorkspace() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [seenSeqByBot, setSeenSeqByBot] = useState<Record<string, number>>(loadSeenSeqMap);
   const bootstrappedRef = useRef(false);
+  /**
+   * 首次冷启动（auto_bootstrap）的进度：同一时间只发一个；仅瞬时失败才按指数退避补做。
+   * generation 在断开时递增，防止旧连接上迟到的结果把新连接标记为已完成。
+   */
+  const bootstrapRef = useRef({ state: 'pending' as 'pending' | 'running' | 'done', generation: 0, failures: 0, notBefore: 0 });
+  /** 轮询防重叠：上一轮还没结束时跳过本轮。 */
+  const refreshingRef = useRef(false);
   const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const openConversation = useCallback(async (sessionId: string) => {
     setFailedSessionId(null);
@@ -664,17 +569,46 @@ export function useBotWorkspace() {
     });
   }, []);
 
+  /** 冷启动单独发起：结果只看 listBots，自身失败按瞬时与否决定是否退避重试。 */
+  const runBootstrap = useCallback(async () => {
+    const boot = bootstrapRef.current;
+    if (boot.state !== 'pending' || Date.now() < boot.notBefore) return;
+    const generation = boot.generation;
+    boot.state = 'running';
+    try {
+      // 冷启动要开云电脑、拉镜像，可能远超默认 20 秒，单独放宽到 240 秒且不重试。
+      await botsApi.listBots(controller.api.with({ timeoutMs: COLD_START_TIMEOUT_MS, retry: false }), { auto_bootstrap: true });
+      if (bootstrapRef.current.generation === generation) boot.state = 'done';
+    } catch (err) {
+      if (bootstrapRef.current.generation !== generation) return;
+      if (isApiError(err) && err.isTransient) {
+        // 瞬时失败：5s、10s、20s… 最长 5 分钟后再试。
+        boot.failures += 1;
+        boot.notBefore = Date.now() + Math.min(5000 * 2 ** (boot.failures - 1), 300_000);
+        boot.state = 'pending';
+        console.warn('[botClient] 首次冷启动失败，稍后重试：', err);
+      } else {
+        // 配额、权限等确定性错误重试无益，本次连接内不再自动发起。
+        boot.state = 'done';
+        console.warn('[botClient] 首次冷启动失败：', err);
+      }
+    }
+  }, [controller]);
+
   const refreshAll = useCallback(
     async (allowBootstrap = false) => {
       const snap = controller.getSnapshot();
       if (snap.connectionStatus !== 'connected') return;
+      if (allowBootstrap && bootstrapRef.current.state === 'pending') {
+        await runBootstrap();
+        if (controller.getSnapshot().connectionStatus !== 'connected') return;
+      }
       try {
+        const api = controller.api;
         const [botRes, pendRes, machRes] = await Promise.all([
-          controller.callCloudRpc<{ bots: BotSummary[] }>('bot.list', {
-            auto_bootstrap: allowBootstrap,
-          }),
-          controller.callCloudRpc<{ items: PendingInboxItem[] }>('pending.list', {}),
-          controller.callCloudRpc<MachineStatusInfo>('machine.status', {}),
+          botsApi.listBots(api),
+          sessionApi.listPendingActions(api),
+          accountApi.getMachineStatus(api),
         ]);
         const current = controller.getSnapshot();
         if (current.connectionStatus !== 'connected' || current.config.serverUrl !== snap.config.serverUrl ||
@@ -700,15 +634,15 @@ export function useBotWorkspace() {
         setSelectedBotId(target.bot_id);
         if (target.session_id !== current.activeSessionId) void openConversation(target.session_id);
       } catch {
-        // transient RPC race during reconnect
+        // 重连期间的瞬时失败，下一次轮询会自然恢复。
       }
     },
-    [controller, openConversation],
+    [controller, openConversation, runBootstrap],
   );
 
   const refreshTemplates = useCallback(async () => {
     try {
-      const res = await controller.callCloudRpc<{ templates: BotTemplate[] }>('bot.templates', {});
+      const res = await botsApi.listBotTemplates(controller.api);
       if (Array.isArray(res?.templates)) {
         setTemplates(res.templates);
       }
@@ -735,6 +669,8 @@ export function useBotWorkspace() {
   useEffect(() => {
     if (cloudSnap.connectionStatus !== 'connected') {
       bootstrappedRef.current = false;
+      // 与原逻辑一致：断开（含切换账号）后重新连接时再做一次冷启动检查。
+      bootstrapRef.current = { state: 'pending', generation: bootstrapRef.current.generation + 1, failures: 0, notBefore: 0 };
       setIsAdmin(false);
       return;
     }
@@ -743,14 +679,18 @@ export function useBotWorkspace() {
     void refreshAll(firstConnect);
     if (firstConnect) {
       void refreshTemplates();
-      controller
-        .callCloudRpc('admin.hub.status', {})
+      // 管理员才能读取 Hub 状态，借此探测当前用户是否为管理员。
+      adminApi
+        .getAdminHubStatus(controller.api)
         .then(() => setIsAdmin(true))
         .catch(() => setIsAdmin(false));
     }
 
+    // 冷启动尚未成功时，轮询顺带补做（runBootstrap 内部负责单飞与退避）；上一轮未结束则跳过。
     const poll = setInterval(() => {
-      void refreshAll(false);
+      if (refreshingRef.current) return;
+      refreshingRef.current = true;
+      void refreshAll(true).finally(() => { refreshingRef.current = false; });
     }, 5000);
     return () => clearInterval(poll);
   }, [cloudSnap.connectionStatus, controller, refreshAll, refreshTemplates]);
@@ -769,7 +709,7 @@ export function useBotWorkspace() {
 
   const createBot = useCallback(
     async (input: CreateBotParams): Promise<BotSummary> => {
-      const created = await controller.callCloudRpc<BotSummary>('bot.create', input as Record<string, unknown>);
+      const created = await botsApi.createBot(controller.api, input);
       await refreshAll(false);
       setSelectedBotId(created.bot_id);
       await controller.openSession(created.session_id);
@@ -780,7 +720,7 @@ export function useBotWorkspace() {
 
   const importBotSpec = useCallback(
     async (rawJson: string, includeChats = true): Promise<BotSummary> => {
-      const created = await controller.callCloudRpc<BotSummary>('bot.spec.import', {
+      const created = await botsApi.importBotSpec(controller.api, {
         raw_json: rawJson,
         include_chats: includeChats,
       });
@@ -794,10 +734,8 @@ export function useBotWorkspace() {
 
   const importShareCode = useCallback(
     async (code: string, includeChats = true): Promise<BotSummary> => {
-      const created = await controller.callCloudRpc<BotSummary>('bot.share.import', {
-        code,
-        include_chats: includeChats,
-      });
+      // 分享码即契约中的分享令牌（路径参数）。
+      const created = await botsApi.importBotShare(controller.api, code, { include_chats: includeChats });
       await refreshAll(false);
       setSelectedBotId(created.bot_id);
       await controller.openSession(created.session_id);
@@ -808,7 +746,7 @@ export function useBotWorkspace() {
 
   const importGrokLink = useCallback(
     async (link: string): Promise<BotSummary> => {
-      const created = await controller.callCloudRpc<BotSummary>('grok.import', { link });
+      const created = await integrationsApi.importGrok(controller.api, { link });
       await refreshAll(false);
       setSelectedBotId(created.bot_id);
       await controller.openSession(created.session_id);
@@ -820,15 +758,14 @@ export function useBotWorkspace() {
   const exportSessionMarkdown = useCallback(
     async (sessionId: string): Promise<void> => {
       if (!sessionId) return;
-      const res = await controller.callCloudRpc<{ filename: string; markdown: string }>(
-        'session.export_markdown',
-        { session_id: sessionId },
-      );
-      const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8' });
+      const res = await sessionApi.exportSession(controller.api, sessionId, { format: 'markdown' });
+      // 契约同时声明了 text/markdown 与 JSON 两种响应，生成类型是二者的联合；两种都兼容处理。
+      const { markdown, filename } = typeof res === 'string' ? { markdown: res, filename: '' } : res;
+      const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = res.filename || 'chat.md';
+      a.download = filename || 'chat.md';
       a.click();
       URL.revokeObjectURL(url);
     },
@@ -837,7 +774,8 @@ export function useBotWorkspace() {
 
   const updateBot = useCallback(
     async (input: UpdateBotParams): Promise<BotSummary> => {
-      const updated = await controller.callCloudRpc<BotSummary>('bot.update', input as unknown as Record<string, unknown>);
+      const { bot_id: botId, ...body } = input;
+      const updated = await botsApi.updateBot(controller.api, botId, body);
       await refreshAll(false);
       return updated;
     },
@@ -847,7 +785,7 @@ export function useBotWorkspace() {
   const deleteBot = useCallback(
     async (botId: string, force = false): Promise<void> => {
       const wasActive = botId === selectedBotId;
-      await controller.callCloudRpc('bot.delete', { bot_id: botId, force });
+      await botsApi.deleteBot(controller.api, botId, { force });
       await refreshAll(wasActive);
     },
     [controller, refreshAll, selectedBotId],
@@ -878,7 +816,7 @@ export function useBotWorkspace() {
   );
 
   const wakeMachine = useCallback(async () => {
-    await controller.callCloudRpc('machine.wake', {});
+    await accountApi.wakeMachine(controller.api);
     await refreshAll(false);
   }, [controller, refreshAll]);
 
@@ -888,7 +826,7 @@ export function useBotWorkspace() {
       if (target && controller.getSnapshot().activeSessionId !== target.session_id) {
         await controller.openSession(target.session_id);
       }
-      await controller.callCloudRpc('bot.onboarding.start', { bot_id: botId });
+      await botsApi.startBotOnboarding(controller.api, botId);
       await refreshAll(false);
     },
     [bots, controller, refreshAll],

@@ -32,10 +32,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: curu-labs/vbot-controld
-          ref: badab444c6354080531182a4d0b0b215aa50f487 # C2 v2.0.2
+          ref: f54433198f330eaca5e64d1e0d5c53d34efa15ed # C2 v3.0.0
           path: _deps/vbot-controld
           token: ${{ secrets.VBOT_CONTROLD_TOKEN || github.token }}
           sparse-checkout: api
+      # 生成物必须与固定版本的契约一致：防止手改生成文件，或改了契约忘记重新生成。
+      - name: Check generated C2 API types are up to date
+        run: |
+          pnpm -C apps/desktop-web gen:api
+          git diff --exit-code -- apps/desktop-web/src/api/generated
+        env:
+          VBOT_CONTROLD_DIR: ${{ github.workspace }}/_deps/vbot-controld
       - name: Unit tests (C2 golden vectors, chat model)
         run: pnpm test
         env:

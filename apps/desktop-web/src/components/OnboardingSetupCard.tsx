@@ -6,7 +6,7 @@
  * - app_connect（外部应用 Token / OAuth / GitHub Device Code 连接）
  * - app_grant（授权当前同事使用已连接的外部应用）
  *
- * 凭据直接走专用加密 RPC，不经过工具参数与聊天记录；连接/绑定完成后由服务端自动放行并续跑引导。
+ * 凭据直接走专用加密接口，不经过工具参数与聊天记录；连接/绑定完成后由服务端自动放行并续跑引导。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -26,17 +26,13 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@vbot/ui/compon
 import { Input } from '@vbot/ui/components/input';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import type {
-  AppConnectionItem,
-  CatalogAppItem,
-  DeviceFlowStatusInfo,
-  FeishuScanStatusInfo,
-  FeishuStatusInfo,
-} from '../botClient.ts';
+import { integrationsApi } from '../api/domains/index.ts';
+import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import { extractFeishuPairCode, type OnboardingSetupKind } from '../chat/c2Chat.ts';
 import { pendingActionError, type PendingCard } from '../chat/pendingActions.ts';
 import { AppMark } from './AppMark.tsx';
-import { connectionPayload } from './appPermissions.ts';
+import { FEISHU_SCAN_FLOW_ID } from './FeishuConciergeSection.tsx';
 
 export interface OnboardingSetupCardProps {
   kind: OnboardingSetupKind;
@@ -46,7 +42,7 @@ export interface OnboardingSetupCardProps {
   onCompleted?: () => void;
 }
 
-const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+type Schemas = components['schemas'];
 
 function argAppOf(action: PendingCard): string {
   const raw = action.arguments?.app;
@@ -54,7 +50,7 @@ function argAppOf(action: PendingCard): string {
 }
 
 function isAlreadyHandled(err: unknown): boolean {
-  const msg = errMessage(err);
+  const msg = errorMessageForUi(err);
   return msg.includes('已在其他入口处理') || msg.includes('already handled');
 }
 
@@ -114,11 +110,11 @@ function FeishuConnectCard({
   zh: boolean;
   onCompleted?: () => void;
 }) {
-  const [status, setStatus] = useState<FeishuStatusInfo | null>(null);
+  const [status, setStatus] = useState<Schemas['FeishuConfig'] | null>(null);
   const [manual, setManual] = useState(false);
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
-  const [scan, setScan] = useState<FeishuScanStatusInfo | null>(null);
+  const [scan, setScan] = useState<Schemas['FeishuQRScanStatus'] | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -126,10 +122,10 @@ function FeishuConnectCard({
 
   useEffect(() => {
     let active = true;
-    void controller
-      .callCloudRpc<FeishuStatusInfo>('channel.feishu.status', {})
+    void integrationsApi
+      .getFeishuChannelStatus(controller.api)
       .then((st) => {
-        if (!active || !st) return;
+        if (!active) return;
         setStatus(st);
         if (st.app_id) setAppId((prev) => prev || st.app_id);
       })
@@ -143,10 +139,10 @@ function FeishuConnectCard({
     if (scan?.status !== 'pending') return;
     let active = true;
     const timer = window.setInterval(() => {
-      void controller
-        .callCloudRpc<FeishuScanStatusInfo>('channel.feishu.scan.status', {})
+      void integrationsApi
+        .getFeishuScanStatus(controller.api, FEISHU_SCAN_FLOW_ID)
         .then((st) => {
-          if (!active || !st) return;
+          if (!active) return;
           setScan(st);
           if (st.status === 'connected') {
             setNotice(
@@ -176,13 +172,13 @@ function FeishuConnectCard({
     setError('');
     setNotice('');
     try {
-      const res = await controller.callCloudRpc<FeishuScanStatusInfo>('channel.feishu.scan.start', {});
+      const res = await integrationsApi.startFeishuScan(controller.api);
       setScan(res);
-      if (res?.qr_url) {
+      if (res.qr_url) {
         window.open(res.qr_url, '_blank', 'noopener,noreferrer');
       }
     } catch (e) {
-      setError(errMessage(e));
+      setError(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
@@ -216,7 +212,7 @@ function FeishuConnectCard({
     setError('');
     setNotice('');
     try {
-      await controller.callCloudRpc<FeishuStatusInfo>('channel.feishu.configure', {
+      await integrationsApi.configureFeishuChannel(controller.api, {
         app_id: trimmedId,
         ...(trimmedSecret ? { app_secret: trimmedSecret } : {}),
       });
@@ -224,7 +220,7 @@ function FeishuConnectCard({
       setNotice(zh ? '飞书凭据已加密保存，正在继续引导…' : 'Feishu credentials saved, continuing setup…');
       onCompleted?.();
     } catch (err) {
-      setError(errMessage(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -429,10 +425,10 @@ function FeishuPairCard({
   useEffect(() => {
     let active = true;
     const timer = window.setInterval(() => {
-      void controller
-        .callCloudRpc<FeishuStatusInfo>('channel.feishu.status', {})
+      void integrationsApi
+        .getFeishuChannelStatus(controller.api)
         .then((st) => {
-          if (!active || !st?.bound_open_id) return;
+          if (!active || !st.bound_open_id) return;
           setNotice(zh ? '检测到飞书私聊已绑定，正在继续引导…' : 'Feishu account paired, continuing…');
           void confirmBound();
         })
@@ -461,8 +457,8 @@ function FeishuPairCard({
     setError('');
     setNotice('');
     try {
-      const st = await controller.callCloudRpc<FeishuStatusInfo>('channel.feishu.status', {});
-      if (st?.bound_open_id) {
+      const st = await integrationsApi.getFeishuChannelStatus(controller.api);
+      if (st.bound_open_id) {
         setNotice(zh ? '飞书私聊已绑定，正在继续引导…' : 'Feishu account paired, continuing…');
         await confirmBound();
       } else {
@@ -473,7 +469,7 @@ function FeishuPairCard({
         );
       }
     } catch (err) {
-      setError(errMessage(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -485,13 +481,13 @@ function FeishuPairCard({
     setError('');
     setNotice('');
     try {
-      const res = await controller.callCloudRpc<{ code?: string }>('channel.feishu.bind_code', {});
-      if (res?.code) {
+      const res = await integrationsApi.generateFeishuBindCode(controller.api);
+      if (res.code) {
         setCode(res.code);
         setNotice(zh ? '已重新生成配对码，请在飞书私聊发送新指令。' : 'Generated a new pairing code.');
       }
     } catch (err) {
-      setError(errMessage(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -593,24 +589,24 @@ function AppConnectCard({
 }) {
   const preview = action.preview;
   const fallbackSlug = preview?.slug || argAppOf(action) || preview?.app_id || '';
-  const [catalog, setCatalog] = useState<CatalogAppItem | null>(null);
+  const [catalog, setCatalog] = useState<Schemas['CatalogApp'] | null>(null);
   const [endpoint, setEndpoint] = useState(preview?.endpoint_url || '');
   const endpointEditedRef = useRef(false);
   const [token, setToken] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [oauthStarted, setOAuthStarted] = useState(false);
-  const [device, setDevice] = useState<DeviceFlowStatusInfo | null>(null);
+  const [device, setDevice] = useState<Schemas['DeviceFlowStatus'] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
     let active = true;
-    void controller
-      .callCloudRpc<{ apps?: CatalogAppItem[] }>('apps.catalog.list', {})
+    void integrationsApi
+      .listAppsCatalog(controller.api)
       .then((res) => {
-        if (!active || !res?.apps?.length) return;
+        if (!active || !res.apps.length) return;
         const target = fallbackSlug.toLowerCase();
         const appId = (preview?.app_id || '').toLowerCase();
         const found = res.apps.find(
@@ -646,10 +642,11 @@ function AppConnectCard({
     if (!devicePending || !slug) return;
     let active = true;
     const timer = window.setInterval(() => {
-      void controller
-        .callCloudRpc<DeviceFlowStatusInfo>('apps.device.status', { slug })
+      // 服务端按应用 slug 记录设备码流程，flowID 即 slug。
+      void integrationsApi
+        .getAppDeviceFlowStatus(controller.api, slug)
         .then((st) => {
-          if (!active || !st) return;
+          if (!active) return;
           if (st.state === 'done') {
             setDevice(st);
             setNotice(zh ? `已连接「${title}」，正在继续引导…` : `Connected ${title}, continuing…`);
@@ -674,11 +671,11 @@ function AppConnectCard({
     if (!oauthStarted || !slug) return;
     let active = true;
     const timer = window.setInterval(() => {
-      void controller
-        .callCloudRpc<{ connections?: AppConnectionItem[] }>('ecosystem.connections.list', {})
+      void integrationsApi
+        .listEcosystemConnections(controller.api)
         .then((res) => {
           if (!active) return;
-          const saved = res?.connections?.find((c) => c.slug.toLowerCase() === slug.toLowerCase() && c.status === 'ok');
+          const saved = res.connections.find((c) => c.slug.toLowerCase() === slug.toLowerCase() && c.status === 'ok');
           if (saved) {
             setNotice(zh ? `已连接「${title}」，正在继续引导…` : `Connected ${title}, continuing…`);
             onCompleted?.();
@@ -707,15 +704,16 @@ function AppConnectCard({
     setError('');
     setNotice('');
     try {
-      await controller.callCloudRpc<AppConnectionItem>(
-        'apps.catalog.connect',
-        connectionPayload(slug, endpoint, token),
-      );
+      // 不传 botId：带 bot_id 连接会静默授权该同事，授权由 app_grant 卡片单独确认。
+      await integrationsApi.connectCatalogApp(controller.api, slug, {
+        endpointUrl: endpoint.trim(),
+        token: token.trim(),
+      });
       setToken('');
       setNotice(zh ? `已连接「${title}」，正在继续引导…` : `Connected ${title}, continuing…`);
       onCompleted?.();
     } catch (err) {
-      setError((zh ? '连接失败：' : 'Connection failed: ') + errMessage(err));
+      setError((zh ? '连接失败：' : 'Connection failed: ') + errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -731,18 +729,17 @@ function AppConnectCard({
     setError('');
     setNotice('');
     try {
-      const res = await controller.callCloudRpc<{ authorize_url?: string }>('apps.oauth.start', {
-        slug,
-        ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
-        ...(clientSecret.trim() ? { client_secret: clientSecret.trim() } : {}),
-        return_origin: window.location.origin,
+      const res = await integrationsApi.startAppOAuth(controller.api, slug, {
+        clientId: clientId.trim(),
+        clientSecret: clientSecret.trim(),
+        returnOrigin: window.location.origin,
       });
       setClientSecret('');
-      if (!res?.authorize_url) throw new Error(zh ? '未收到网页登录地址。' : 'Missing authorization link.');
+      if (!res.authorize_url) throw new Error(zh ? '未收到网页登录地址。' : 'Missing authorization link.');
       window.open(res.authorize_url, '_blank', 'noopener,noreferrer');
       setOAuthStarted(true);
     } catch (err) {
-      setError(errMessage(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -753,8 +750,8 @@ function AppConnectCard({
     setBusy(true);
     setError('');
     try {
-      const res = await controller.callCloudRpc<{ connections?: AppConnectionItem[] }>('ecosystem.connections.list', {});
-      const saved = res?.connections?.find((c) => c.slug.toLowerCase() === slug.toLowerCase() && c.status === 'ok');
+      const res = await integrationsApi.listEcosystemConnections(controller.api);
+      const saved = res.connections.find((c) => c.slug.toLowerCase() === slug.toLowerCase() && c.status === 'ok');
       if (!saved) {
         setError(zh ? '尚未完成网页授权，请在浏览器确认后再点检查。' : 'Web authorization not completed yet.');
         return;
@@ -762,7 +759,7 @@ function AppConnectCard({
       setNotice(zh ? `已连接「${title}」，正在继续引导…` : `Connected ${title}, continuing…`);
       onCompleted?.();
     } catch (err) {
-      setError(errMessage(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -774,15 +771,15 @@ function AppConnectCard({
     setError('');
     setNotice('');
     try {
-      const st = await controller.callCloudRpc<DeviceFlowStatusInfo>('apps.device.start', {
+      const st = await integrationsApi.startAppDeviceFlow(controller.api, {
         ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
       });
       setDevice(st);
-      if (st?.verification_uri) {
+      if (st.verification_uri) {
         window.open(st.verification_uri, '_blank', 'noopener,noreferrer');
       }
     } catch (err) {
-      setError(errMessage(err));
+      setError(errorMessageForUi(err));
     } finally {
       setBusy(false);
     }
@@ -791,7 +788,7 @@ function AppConnectCard({
   const cancelDeviceFlow = async () => {
     if (!slug) return;
     try {
-      await controller.callCloudRpc('apps.device.cancel', { slug });
+      await integrationsApi.cancelAppDeviceFlow(controller.api, slug);
     } catch {
       // ignore cancel errors
     }
