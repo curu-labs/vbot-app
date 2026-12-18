@@ -5,6 +5,7 @@
  * 文件末尾是旧协议有、契约尚无的功能占位，统一返回 Unsupported 错误（见 unsupported.ts）。
  */
 import type { ApiClient } from '../client.ts';
+import { COLD_START_TIMEOUT_MS } from '../policies.ts';
 import type { components, operations } from '../generated/schema.ts';
 import { notInContract } from './unsupported.ts';
 
@@ -38,8 +39,11 @@ export const revokeAdminUserSessions = (api: ApiClient, userId: string) =>
 // ---- 云机器 ----
 
 /** 启停指定云机器（action: start | stop）。 */
-export const controlAdminMachine = (api: ApiClient, machineId: string, body: Body<'controlAdminMachine'>) =>
-  api.unwrap(api.POST('/api/v1/admin/machines/{id}/control', { params: { path: { id: machineId } }, body }));
+/** 启停云电脑；start 可能触发冷启动，与 machine/wake 一样放宽到 240 秒且不重试（策略表无法按请求体区分，故在此处覆盖）。 */
+export const controlAdminMachine = (api: ApiClient, machineId: string, body: Body<'controlAdminMachine'>) => {
+  const client = body.action === 'start' ? api.with({ timeoutMs: COLD_START_TIMEOUT_MS, retry: false }) : api;
+  return client.unwrap(client.POST('/api/v1/admin/machines/{id}/control', { params: { path: { id: machineId } }, body }));
+};
 
 // ---- 平台技能 ----
 

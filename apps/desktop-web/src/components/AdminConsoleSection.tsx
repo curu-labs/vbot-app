@@ -19,6 +19,7 @@ import { Button } from '@vbot/ui/components/button';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
+import { toHttpOrigin } from '../api/client.ts';
 import { adminApi } from '../api/domains/index.ts';
 import { errorMessageForUi } from '../api/errors.ts';
 import type { components } from '../api/types.ts';
@@ -190,8 +191,7 @@ export function AdminConsoleSection({
   const skillEditorFileRef = useRef<HTMLInputElement>(null);
 
   const serverHttpOrigin = useMemo(() => {
-    const raw = controller.getSnapshot().config.serverUrl.trim() || 'http://127.0.0.1:8787';
-    return raw.replace(/^ws(s?):\/\//i, 'http$1://').replace(/\/+$/, '');
+    return toHttpOrigin(controller.getSnapshot().config.serverUrl.trim() || 'http://127.0.0.1:8787');
   }, [controller]);
 
   const runAdminAction = async (fn: () => Promise<string | void>) => {

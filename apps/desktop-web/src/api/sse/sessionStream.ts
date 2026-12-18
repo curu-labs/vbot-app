@@ -47,17 +47,18 @@ export interface SessionStreamHandle {
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 45_000;
 const DEFAULT_BACKOFF = { baseMs: 1_000, maxMs: 30_000 };
 
+/** 可被取消的等待；正常到时也要移除监听，避免在长存活的 closer 信号上逐次累积。 */
 const abortableSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
   });
 
 function isFatal(err: unknown): err is ApiError {

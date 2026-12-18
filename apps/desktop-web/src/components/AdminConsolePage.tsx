@@ -33,7 +33,7 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { ApiClient } from '../api/client.ts';
-import { adminApi } from '../api/domains/index.ts';
+import { accountApi, adminApi } from '../api/domains/index.ts';
 import { errorMessageForUi, isApiError } from '../api/errors.ts';
 import type { components } from '../api/types.ts';
 import type {
@@ -238,20 +238,14 @@ export function AdminConsolePage({
     setLoginErr(null);
     try {
       const serverUrl = controller.getSnapshot().config.serverUrl || window.location.origin;
-      const httpOrigin = serverUrl.replace(/^ws(s?):\/\//i, 'http$1://').replace(/\/+$/, '');
-      const resp = await fetch(`${httpOrigin}/auth/local/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: loginUser.trim(), password: loginPass }),
-      });
-      const body = (await resp.json().catch(() => ({}))) as { token?: string; error?: string };
-      if (!resp.ok || !body.token) {
-        throw new Error(body.error || (zh ? '用户名或密码错误' : 'Invalid username or password'));
-      }
-      controller.updateConfig({ authToken: body.token });
+      const { token } = await accountApi.loginWithPassword(serverUrl, { username: loginUser.trim(), password: loginPass });
+      controller.updateConfig({ authToken: token });
       controller.connect();
     } catch (cause) {
-      setLoginErr(cause instanceof Error ? cause.message : (zh ? '登录失败' : 'Sign-in failed'));
+      // 401 才是账号或密码错误；账号禁用、限流、服务端错误等保留服务端返回的原因。
+      setLoginErr(isApiError(cause) && cause.isUnauthorized
+        ? (zh ? '用户名或密码错误' : 'Invalid username or password')
+        : errorMessageForUi(cause));
     } finally {
       setLoginBusy(false);
     }

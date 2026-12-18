@@ -3,6 +3,8 @@ import { useStore } from '@vbot/ui/store/useStore';
 import I18n from '@vbot/ui/i18n/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { accountApi, adminApi, botsApi, integrationsApi, sessionApi } from './api/domains/index.ts';
+import { COLD_START_TIMEOUT_MS } from './api/policies.ts';
+import { isApiError } from './api/errors.ts';
 import type { components } from './api/types.ts';
 import { getCloudBotBridge, type CloudBotBridgeController, type CloudBotSnapshot } from './cloudBotBridge.ts';
 import { getRustDesktopController } from './rustDesktopBridge.ts';
@@ -534,6 +536,13 @@ export function useBotWorkspace() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [seenSeqByBot, setSeenSeqByBot] = useState<Record<string, number>>(loadSeenSeqMap);
   const bootstrappedRef = useRef(false);
+  /**
+   * 首次冷启动（auto_bootstrap）的进度：同一时间只发一个；仅瞬时失败才按指数退避补做。
+   * generation 在断开时递增，防止旧连接上迟到的结果把新连接标记为已完成。
+   */
+  const bootstrapRef = useRef({ state: 'pending' as 'pending' | 'running' | 'done', generation: 0, failures: 0, notBefore: 0 });
+  /** 轮询防重叠：上一轮还没结束时跳过本轮。 */
+  const refreshingRef = useRef(false);
   const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const openConversation = useCallback(async (sessionId: string) => {
     setFailedSessionId(null);
@@ -560,14 +569,44 @@ export function useBotWorkspace() {
     });
   }, []);
 
+  /** 冷启动单独发起：结果只看 listBots，自身失败按瞬时与否决定是否退避重试。 */
+  const runBootstrap = useCallback(async () => {
+    const boot = bootstrapRef.current;
+    if (boot.state !== 'pending' || Date.now() < boot.notBefore) return;
+    const generation = boot.generation;
+    boot.state = 'running';
+    try {
+      // 冷启动要开云电脑、拉镜像，可能远超默认 20 秒，单独放宽到 240 秒且不重试。
+      await botsApi.listBots(controller.api.with({ timeoutMs: COLD_START_TIMEOUT_MS, retry: false }), { auto_bootstrap: true });
+      if (bootstrapRef.current.generation === generation) boot.state = 'done';
+    } catch (err) {
+      if (bootstrapRef.current.generation !== generation) return;
+      if (isApiError(err) && err.isTransient) {
+        // 瞬时失败：5s、10s、20s… 最长 5 分钟后再试。
+        boot.failures += 1;
+        boot.notBefore = Date.now() + Math.min(5000 * 2 ** (boot.failures - 1), 300_000);
+        boot.state = 'pending';
+        console.warn('[botClient] 首次冷启动失败，稍后重试：', err);
+      } else {
+        // 配额、权限等确定性错误重试无益，本次连接内不再自动发起。
+        boot.state = 'done';
+        console.warn('[botClient] 首次冷启动失败：', err);
+      }
+    }
+  }, [controller]);
+
   const refreshAll = useCallback(
     async (allowBootstrap = false) => {
       const snap = controller.getSnapshot();
       if (snap.connectionStatus !== 'connected') return;
+      if (allowBootstrap && bootstrapRef.current.state === 'pending') {
+        await runBootstrap();
+        if (controller.getSnapshot().connectionStatus !== 'connected') return;
+      }
       try {
         const api = controller.api;
         const [botRes, pendRes, machRes] = await Promise.all([
-          botsApi.listBots(api, { auto_bootstrap: allowBootstrap }),
+          botsApi.listBots(api),
           sessionApi.listPendingActions(api),
           accountApi.getMachineStatus(api),
         ]);
@@ -595,10 +634,10 @@ export function useBotWorkspace() {
         setSelectedBotId(target.bot_id);
         if (target.session_id !== current.activeSessionId) void openConversation(target.session_id);
       } catch {
-        // transient request race during reconnect
+        // 重连期间的瞬时失败，下一次轮询会自然恢复。
       }
     },
-    [controller, openConversation],
+    [controller, openConversation, runBootstrap],
   );
 
   const refreshTemplates = useCallback(async () => {
@@ -630,6 +669,8 @@ export function useBotWorkspace() {
   useEffect(() => {
     if (cloudSnap.connectionStatus !== 'connected') {
       bootstrappedRef.current = false;
+      // 与原逻辑一致：断开（含切换账号）后重新连接时再做一次冷启动检查。
+      bootstrapRef.current = { state: 'pending', generation: bootstrapRef.current.generation + 1, failures: 0, notBefore: 0 };
       setIsAdmin(false);
       return;
     }
@@ -645,8 +686,11 @@ export function useBotWorkspace() {
         .catch(() => setIsAdmin(false));
     }
 
+    // 冷启动尚未成功时，轮询顺带补做（runBootstrap 内部负责单飞与退避）；上一轮未结束则跳过。
     const poll = setInterval(() => {
-      void refreshAll(false);
+      if (refreshingRef.current) return;
+      refreshingRef.current = true;
+      void refreshAll(true).finally(() => { refreshingRef.current = false; });
     }, 5000);
     return () => clearInterval(poll);
   }, [cloudSnap.connectionStatus, controller, refreshAll, refreshTemplates]);

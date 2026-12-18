@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { describe, it } from 'node:test';
 import { ApiError } from './errors.ts';
 import { createFakeApi, fakeResponse } from './testing.ts';
@@ -168,5 +169,58 @@ describe('createApiClient', () => {
     conn.abort();
     const fake = createFakeApi({ 'GET /api/v1/bots': () => ({ bots: [] }) }, { signal: conn.signal });
     await assert.rejects(fake.api.unwrap(fake.api.GET('/api/v1/bots')), (err: ApiError) => err.code === 'aborted');
+  });
+
+  it('请求结束后移除连接级信号上的监听（成功、失败、重试都不累积）', async () => {
+    const conn = new AbortController();
+    let n = 0;
+    const fake = createFakeApi(
+      {
+        'GET /api/v1/bots': () => (++n % 2 ? fakeResponse(503) : { bots: [] }),
+        'POST /api/v1/sessions/{id}/turns/cancel': () => fakeResponse(409, { code: 'conflict', message: 'x' }),
+      },
+      { signal: conn.signal },
+    );
+    for (let i = 0; i < 20; i++) {
+      await fake.api.unwrap(fake.api.GET('/api/v1/bots'));
+      await fake.api.unwrap(fake.api.POST('/api/v1/sessions/{id}/turns/cancel', { params: { path: { id: 's1' } } })).catch(() => undefined);
+    }
+    assert.equal(getEventListeners(conn.signal, 'abort').length, 0);
+  });
+
+  it('流式请求的监听保留到调用方关闭流为止', async () => {
+    const conn = new AbortController();
+    const fake = createFakeApi(
+      { 'GET /api/v1/sessions/{id}/events': () => new Response('', { headers: { 'Content-Type': 'text/event-stream' } }) },
+      { signal: conn.signal },
+    );
+    const stream = new AbortController();
+    await fake.api.GET('/api/v1/sessions/{id}/events', {
+      params: { path: { id: 's1' } },
+      headers: { Accept: 'text/event-stream' },
+      parseAs: 'stream',
+      signal: stream.signal,
+    });
+    assert.equal(getEventListeners(conn.signal, 'abort').length, 1);
+    stream.abort();
+    assert.equal(getEventListeners(conn.signal, 'abort').length, 0);
+  });
+
+  it('重试退避期间断开连接会立即中止，不必等退避结束', async () => {
+    const conn = new AbortController();
+    const fake = createFakeApi(
+      { 'GET /api/v1/bots': () => fakeResponse(503) },
+      {
+        signal: conn.signal,
+        // 模拟真实退避：只能靠取消信号提前结束。
+        sleep: (_ms, signal) =>
+          new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true })),
+      },
+    );
+    const pending = fake.api.unwrap(fake.api.GET('/api/v1/bots'));
+    await new Promise((r) => setTimeout(r, 10));
+    conn.abort();
+    await assert.rejects(pending, (err: ApiError) => err.code === 'aborted');
+    assert.equal(fake.calls.length, 1);
   });
 });

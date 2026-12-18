@@ -13,6 +13,8 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { getRustDesktopController } from '../rustDesktopBridge.ts';
 import { getCloudBotBridge, loginUnavailable } from '../cloudBotBridge.ts';
 import { OPEN_CONNECTION_EVENT } from './DesktopBotStatusPill.tsx';
+import { accountApi } from '../api/domains/index.ts';
+import { errorMessageForUi, isApiError } from '../api/errors.ts';
 
 type Tone = 'ok' | 'warn' | 'bad';
 const TONE_TEXT: Record<Tone, string> = {
@@ -119,15 +121,16 @@ export default function DesktopBotStatusPillInner() {
   };
 
   const loginWithAccount = async (serverUrl: string): Promise<string> => {
-    const httpOrigin = serverUrl.replace(/^ws(s?):\/\//i, 'http$1://').replace(/\/+$/, '');
-    const resp = await fetch(`${httpOrigin}/auth/local/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: username.trim(), password }),
-    });
-    const body = (await resp.json().catch(() => ({}))) as { token?: string; error?: string };
-    if (!resp.ok || !body.token) throw new Error(body.error || (zh ? '用户名或密码错误' : 'Incorrect username or password'));
-    return body.token;
+    try {
+      const { token } = await accountApi.loginWithPassword(serverUrl, { username: username.trim(), password });
+      return token;
+    } catch (cause) {
+      // 401 才是账号或密码错误；账号禁用、限流、服务端错误等保留服务端返回的原因。
+      if (isApiError(cause) && cause.isUnauthorized) {
+        throw new Error(zh ? '用户名或密码错误' : 'Incorrect username or password');
+      }
+      throw new Error(errorMessageForUi(cause));
+    }
   };
 
   const handleSaveCloud = async (event: React.FormEvent) => {

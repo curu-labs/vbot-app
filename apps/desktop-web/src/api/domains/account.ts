@@ -5,7 +5,7 @@
  * 约定同 `session.ts`：第一个参数是 ApiClient，一个函数只发一个请求。
  * /auth 下的接口不在 /api/v1 前缀内；登出类接口需使用携带令牌的客户端。
  */
-import type { ApiClient } from '../client.ts';
+import { createApiClient, toHttpOrigin, type ApiClient } from '../client.ts';
 import type { components, operations } from '../generated/schema.ts';
 
 type Schemas = components['schemas'];
@@ -18,6 +18,17 @@ export const getAuthConfig = (api: ApiClient) => api.unwrap(api.GET('/auth/confi
 
 export const localLogin = (api: ApiClient, body: Schemas['LocalLoginRequest']) =>
   api.unwrap(api.POST('/auth/local/login', { body }));
+
+/**
+ * 用账号密码登录指定服务端，返回令牌等登录结果。
+ * 目标服务端可能还没保存为当前连接，因此用不带令牌的一次性客户端，而不是连接级客户端；
+ * 失败时抛 ApiError，保留服务端的真实原因（账号禁用、限流、服务端错误等）。
+ */
+export const loginWithPassword = (
+  serverUrl: string,
+  body: Schemas['LocalLoginRequest'],
+  options: { fetchImpl?: typeof fetch } = {},
+) => localLogin(createApiClient({ baseUrl: toHttpOrigin(serverUrl), getToken: () => undefined, fetchImpl: options.fetchImpl }), body);
 
 export const refreshAuthToken = (api: ApiClient, body: Schemas['AuthRefreshRequest']) =>
   api.unwrap(api.POST('/auth/refresh', { body }));

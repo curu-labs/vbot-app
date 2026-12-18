@@ -58,7 +58,7 @@ import { uploadChatFiles } from './chat/attachments.ts';
 import { readCloudFile, visibleWorkspacePath } from './transport/cloudFiles.ts';
 import { canRememberAction, missingRequiredAnswer, pendingActionError, submitPendingAction, type PendingCard } from './chat/pendingActions.ts';
 import { mergeTasks } from './chat/work.ts';
-import { createApiClient, type ApiClient } from './api/client.ts';
+import { createApiClient, toHttpOrigin, type ApiClient } from './api/client.ts';
 import { ApiError, errorMessageForUi } from './api/errors.ts';
 import { negotiateVersion, type VersionVerdict } from './api/version.ts';
 import { openSessionStream, type SessionStreamHandle } from './api/sse/sessionStream.ts';
@@ -326,10 +326,8 @@ export function resolveInitialCloudBotConfig(overrides?: Partial<CloudBotConfig>
   return resolved;
 }
 
-/** 服务端 HTTP 根地址（去掉末尾斜杠）；兼容旧配置中的 ws(s):// 写法。 */
-export function buildServerHttpOrigin(serverUrl: string): string {
-  return serverUrl.trim().replace(/\/+$/, '').replace(/^ws(s?):\/\//, 'http$1://');
-}
+/** 服务端 HTTP 根地址；实现位于接口层，这里保留原导出名供现有调用方使用。 */
+export const buildServerHttpOrigin = toHttpOrigin;
 
 /** 未登录 / 切换账号后的初始登录状态。 */
 function emptyAuthState(): CloudAuthState {

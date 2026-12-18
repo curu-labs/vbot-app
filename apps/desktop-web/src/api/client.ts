@@ -82,11 +82,15 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
 /**
  * 把多个取消信号与超时合并成一个控制器。
  * 不使用 AbortSignal.any：部分 WebView 版本不支持。
- * 超时计时器在拿到响应头后由 clearTimer 清除，之后的响应体读取（如 SSE 流）不受超时约束，
- * 但外部取消仍然有效。
+ *
+ * - clearTimer：拿到响应头后清除超时，之后的响应体读取（如 SSE 流）不受超时约束；
+ * - release：清除超时并移除挂在外部信号上的监听。连接级信号存活于整个连接期间，
+ *   每次请求结束都必须 release，否则监听器与控制器会随轮询请求持续累积（内存泄漏）。
  */
 function linkSignals(signals: Array<AbortSignal | undefined | null>, timeoutMs: number) {
   const controller = new AbortController();
+  // 统一注销本次挂上的全部监听：abort 它即可移除所有带 { signal } 选项注册的监听器。
+  const listeners = new AbortController();
   let timedOut = false;
   for (const s of signals) {
     if (!s) continue;
@@ -94,7 +98,7 @@ function linkSignals(signals: Array<AbortSignal | undefined | null>, timeoutMs: 
       controller.abort(s.reason);
       break;
     }
-    s.addEventListener('abort', () => controller.abort(s.reason), { once: true });
+    s.addEventListener('abort', () => controller.abort(s.reason), { once: true, signal: listeners.signal });
   }
   const timer =
     timeoutMs > 0
@@ -109,7 +113,21 @@ function linkSignals(signals: Array<AbortSignal | undefined | null>, timeoutMs: 
       return timedOut;
     },
     clearTimer: () => clearTimeout(timer),
+    release: () => {
+      clearTimeout(timer);
+      listeners.abort();
+    },
   };
+}
+
+/** 流式响应（SSE）在拿到响应头后仍需响应取消，监听要保留到请求自身的信号结束。 */
+function isStreamRequest(request: Request): boolean {
+  return request.headers.get('Accept')?.includes('text/event-stream') ?? false;
+}
+
+/** 服务端 HTTP 根地址：去掉首尾空白与末尾斜杠，兼容旧配置中的 ws(s):// 写法。 */
+export function toHttpOrigin(serverUrl: string): string {
+  return serverUrl.trim().replace(/\/+$/, '').replace(/^ws(s?):\/\//i, 'http$1://');
 }
 
 export function createApiClient(config: ApiConfig, override?: Partial<Policy>): ApiClient {
@@ -176,16 +194,30 @@ export function createApiClient(config: ApiConfig, override?: Partial<Policy>): 
       if (!retry) {
         if (response) {
           responseMeta.set(response, meta);
+          // 普通请求拿到响应头即释放监听；SSE 等流式请求保留到调用方关闭流（请求信号 abort）为止。
+          if (isStreamRequest(input) && !input.signal.aborted) {
+            input.signal.addEventListener('abort', link.release, { once: true });
+          } else {
+            link.release();
+          }
           return response;
         }
+        link.release();
         throw clientSideError(outcome, meta, failure);
       }
+      link.release();
       // 丢弃本次失败响应的响应体，释放连接。
       void response?.body?.cancel().catch(() => undefined);
       const waitMs = backoffMs(attempt, parseRetryAfter(response?.headers.get('Retry-After')), random);
-      await sleep(waitMs, input.signal ?? undefined).catch((reason) => {
+      // 退避等待同样要响应连接级取消（断开 / 切换账号），否则最长会卡住 10 秒。
+      const wait = linkSignals([input.signal, config.signal], 0);
+      try {
+        await sleep(waitMs, wait.signal);
+      } catch (reason) {
         throw clientSideError({ kind: 'aborted' }, meta, reason);
-      });
+      } finally {
+        wait.release();
+      }
     }
   }
 
