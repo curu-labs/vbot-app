@@ -1,13 +1,11 @@
 /**
- * 管理后台的业务接口：概览、技能中心同步、用户、云机器控制、平台技能、MCP 目录、市场模板。
+ * 管理后台的业务接口：概览、系统状态、云机器、平台配置、运维、审计、技能中心同步、用户、平台技能、MCP 目录、市场模板。
  *
  * 约定同 `session.ts`：第一个参数是 ApiClient，一个函数只发一个请求。
- * 文件末尾是旧协议有、契约尚无的功能占位，统一返回 Unsupported 错误（见 unsupported.ts）。
  */
 import type { ApiClient } from '../client.ts';
 import { COLD_START_TIMEOUT_MS } from '../policies.ts';
 import type { components, operations } from '../generated/schema.ts';
-import { notInContract } from './unsupported.ts';
 
 type Schemas = components['schemas'];
 type Body<K extends keyof operations> = NonNullable<operations[K]['requestBody']>['content']['application/json'];
@@ -90,33 +88,24 @@ export const importAdminMarketBatch = (api: ApiClient, body: Schemas['AdminImpor
 export const deleteAdminMarketTemplate = (api: ApiClient, templateId: string) =>
   api.unwrap(api.DELETE('/api/v1/admin/market/{id}', { params: { path: { id: templateId } } }));
 
-// ---- 契约尚无的功能（服务端暂无对应接口，调用即返回 Unsupported） ----
-// 结果类型暂为 unknown（这些 Promise 永远失败，旧数据形状见 botClient.ts 的 Admin*Info）；
-// 服务端补上接口后替换为真实调用，类型随契约生成。
+// ---- 系统状态、云电脑列表、平台配置、运维、审计 ----
 
-/** 服务端暂无该接口：云机器列表（旧 admin.machines.list）。 */
-export const listAdminMachines = (_api: ApiClient) => notInContract<unknown>('admin.machines.list');
+/** 系统运行状态、配额、汇总指标与用量排行。 */
+export const getAdminSystemStatus = (api: ApiClient) => api.unwrap(api.GET('/api/v1/admin/system/status'));
 
-/** 服务端暂无该接口：平台配置读取（旧 admin.settings.get）。 */
-export const getAdminSettings = (_api: ApiClient) => notInContract<unknown>('admin.settings.get');
+/** 全平台云电脑与在线 Runner 列表。 */
+export const listAdminMachines = (api: ApiClient) => api.unwrap(api.GET('/api/v1/admin/machines'));
 
-/** 服务端暂无该接口：平台配置保存（旧 admin.settings.save）。 */
-export const saveAdminSettings = (
-  _api: ApiClient,
-  _settings: {
-    max_tpm_per_org: number;
-    max_tpm_per_user: number;
-    max_turns_per_user: number;
-    allow_private_mcp: boolean;
-  },
-) => notInContract<unknown>('admin.settings.save');
+/** 读取平台配额与运行时配置。 */
+export const getAdminSettings = (api: ApiClient) => api.unwrap(api.GET('/api/v1/admin/settings'));
 
-/** 服务端暂无该接口：运维操作列表（旧 admin.operations.list）。 */
-export const listAdminOperations = (_api: ApiClient) => notInContract<unknown>('admin.operations.list');
+/** 保存平台配额配置，服务端立即生效。 */
+export const saveAdminSettings = (api: ApiClient, body: Schemas['AdminSettingsSaveRequest']) =>
+  api.unwrap(api.PUT('/api/v1/admin/settings', { body }));
 
-/** 服务端暂无该接口：审计日志（旧 admin.audit.list）。 */
-export const listAdminAuditLogs = (_api: ApiClient, _query?: { limit?: number }) =>
-  notInContract<unknown>('admin.audit.list');
+/** 全平台定时任务、后台任务与待处理动作（只读）。 */
+export const listAdminOperations = (api: ApiClient) => api.unwrap(api.GET('/api/v1/admin/operations'));
 
-/** 服务端暂无该接口：系统状态（旧 admin.system.status）。 */
-export const getAdminSystemStatus = (_api: ApiClient) => notInContract<unknown>('admin.system.status');
+/** 审计日志，按时间倒序；limit 默认 100，最大 500。 */
+export const listAdminAuditLogs = (api: ApiClient, query?: { limit?: number }) =>
+  api.unwrap(api.GET('/api/v1/admin/audit-logs', { params: { query } }));

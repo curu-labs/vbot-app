@@ -86,7 +86,7 @@ test('login options follow /auth/config without exposing a password form during 
   }
 });
 
-test('admin data loader keeps supported sections when unsupported ones reject', async (t) => {
+test('admin data loader loads every section and isolates a failing one', async (t) => {
   const vite = await createServer({
     root: fileURLToPath(new URL('../..', import.meta.url)),
     server: { middlewareMode: true, ws: false, hmr: false, watch: null },
@@ -98,10 +98,38 @@ test('admin data loader keeps supported sections when unsupported ones reject', 
     org_id: 'o1', user_id: 'alice', bot_count: 1, session_count: 2, disabled: false, is_admin: false,
     has_byok: false, updated_at_ms: 1, machine_id: 'sbx-1', machine_status: 'ready',
   };
+  const quotas = {
+    max_tpm_per_org: 100000, max_tpm_per_user: 20000, max_turns_per_user: 4,
+    allow_private_mcp: false, updated_by: 'root', updated_at_ms: 5,
+  };
+  const runtime = {
+    started_at_ms: 1, uptime_sec: 60, db_driver: 'sqlite', redis_enabled: false, sandbox_driver: 'docker',
+    sandbox_idle_ttl_sec: 600, max_sandboxes_per_user: 1, provider_kind: 'openai', llm_base_url: '',
+    default_model: 'm', compact_model: 'm', memory_model: 'm', catalog_models: [],
+    oidc_enabled: false, oidc_provider_name: '', dev_sso: false, single_org_id: '',
+    websearch_enabled: false, allow_private_mcp: false, web_hosted: false, hub_dir: '',
+  };
   const fake = createFakeApi({
     'GET /api/v1/admin/overview': () => ({
       self_org_id: 'o1', self_user_id: 'root', users: [user], catalog_apps: [], public_skills: [], market: [],
       hub_status: { configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 },
+    }),
+    'GET /api/v1/admin/system/status': () => ({
+      runtime, quotas, top_users: [],
+      metrics: {
+        total_users: 1, disabled_users: 0, admin_users: 1, total_bots: 0, total_sessions: 0, active_sessions: 0,
+        online_runners: 0, online_cloud_vms: 0, online_desktops: 0, pending_actions: 0, running_tasks: 0,
+        enabled_schedules: 0, today_tokens: 0, tokens_7d: 0, today_turns: 0,
+      },
+    }),
+    'GET /api/v1/admin/machines': () => ({ driver: 'docker', machines: [], runners: [] }),
+    'GET /api/v1/admin/settings': () => ({ quotas, runtime }),
+    'GET /api/v1/admin/operations': () => ({ schedules: [], tasks: [], pending_actions: [] }),
+    'GET /api/v1/admin/audit-logs': () => ({
+      logs: [{
+        id: 'a1', org_id: 'o1', actor_user_id: 'root', action: 'admin.settings.save',
+        target_type: 'settings', target_id: 'o1', detail: {}, created_at_ms: 9,
+      }],
     }),
   });
 
@@ -109,12 +137,42 @@ test('admin data loader keeps supported sections when unsupported ones reject', 
 
   // 概览照常可用，且用户的云电脑 ID 直接来自契约字段 machine_id。
   assert.equal(data.overview?.users[0]?.machine_id, 'sbx-1');
+  // 六个数据块全部加载成功，没有任何分区报错。
+  assert.deepEqual(data.errors, {});
+  assert.equal(data.systemStatus?.quotas.max_turns_per_user, 4);
+  assert.equal(data.machines?.driver, 'docker');
+  assert.equal(data.settings?.quotas.max_tpm_per_org, 100000);
+  assert.deepEqual(data.operations?.tasks, []);
+  assert.equal(data.auditLogs[0]?.action, 'admin.settings.save');
+  // 审计日志请求带上 limit=150。
+  const auditCall = fake.calls.find((c) => c.path === '/api/v1/admin/audit-logs');
+  assert.equal(auditCall?.query.limit, '150');
+  assert.equal(fake.calls.length, 6);
+});
+
+test('admin data loader keeps other sections when one section fails', async (t) => {
+  const vite = await createServer({
+    root: fileURLToPath(new URL('../..', import.meta.url)),
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => vite.close());
+  const { loadAdminConsoleData } = await vite.ssrLoadModule('/src/components/AdminConsolePage.tsx') as typeof import('./AdminConsolePage.tsx');
+  // 只提供概览，其余接口没有 handler，会各自失败，但不影响概览。
+  const fake = createFakeApi({
+    'GET /api/v1/admin/overview': () => ({
+      self_org_id: 'o1', self_user_id: 'root', users: [], catalog_apps: [], public_skills: [], market: [],
+      hub_status: { configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 },
+    }),
+  });
+
+  const data = await loadAdminConsoleData(fake.api);
+
+  assert.equal(data.overview?.self_user_id, 'root');
   assert.equal(data.errors.overview, undefined);
-  // 契约尚无的五个数据块各自记录为 Unsupported，不影响概览。
   for (const key of ['system', 'machines', 'settings', 'operations', 'audit'] as const) {
-    assert.equal((data.errors[key] as { isUnsupported?: boolean } | undefined)?.isUnsupported, true, key);
+    assert.notEqual(data.errors[key], undefined, key);
   }
   assert.equal(data.systemStatus, null);
   assert.deepEqual(data.auditLogs, []);
-  assert.deepEqual(fake.calls.map((c) => `${c.method} ${c.path}`), ['GET /api/v1/admin/overview']);
 });

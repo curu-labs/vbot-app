@@ -2036,6 +2036,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取系统运行状态、配额、汇总指标与用量排行 */
+        get: operations["getAdminSystemStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取全平台云电脑与在线 Runner 列表 */
+        get: operations["listAdminMachines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取平台配额与运行时配置 */
+        get: operations["getAdminSettings"];
+        /** 保存平台配额配置并立即生效 */
+        put: operations["saveAdminSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取全平台定时任务、后台任务与待处理动作列表 */
+        get: operations["listAdminOperations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询管理后台审计日志 */
+        get: operations["listAdminAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/hub": {
         parameters: {
             query?: never;
@@ -3497,6 +3583,198 @@ export interface components {
                 name?: string;
                 error?: string;
             }[];
+        };
+        AdminQuotasInfo: {
+            max_tpm_per_org: number;
+            max_tpm_per_user: number;
+            max_turns_per_user: number;
+            allow_private_mcp: boolean;
+            updated_by: string;
+            /** Format: int64 */
+            updated_at_ms: number;
+        };
+        AdminRuntimeInfo: {
+            /** Format: int64 */
+            started_at_ms: number;
+            /** Format: int64 */
+            uptime_sec: number;
+            db_driver: string;
+            redis_enabled: boolean;
+            sandbox_driver: string;
+            /** Format: int64 */
+            sandbox_idle_ttl_sec: number;
+            max_sandboxes_per_user: number;
+            provider_kind: string;
+            llm_base_url: string;
+            default_model: string;
+            compact_model: string;
+            memory_model: string;
+            catalog_models: string[];
+            oidc_enabled: boolean;
+            oidc_provider_name: string;
+            dev_sso: boolean;
+            single_org_id: string;
+            websearch_enabled: boolean;
+            allow_private_mcp: boolean;
+            web_hosted: boolean;
+            hub_dir: string;
+            hub_status?: components["schemas"]["HubSyncStatus"];
+        };
+        AdminMetricsInfo: {
+            /** Format: int64 */
+            total_users: number;
+            /** Format: int64 */
+            disabled_users: number;
+            /** Format: int64 */
+            admin_users: number;
+            /** Format: int64 */
+            total_bots: number;
+            /** Format: int64 */
+            total_sessions: number;
+            /** Format: int64 */
+            active_sessions: number;
+            /** Format: int64 */
+            online_runners: number;
+            /** Format: int64 */
+            online_cloud_vms: number;
+            /** Format: int64 */
+            online_desktops: number;
+            /** Format: int64 */
+            pending_actions: number;
+            /** Format: int64 */
+            running_tasks: number;
+            /** Format: int64 */
+            enabled_schedules: number;
+            /** Format: int64 */
+            today_tokens: number;
+            /** Format: int64 */
+            tokens_7d: number;
+            /** Format: int64 */
+            today_turns: number;
+        };
+        AdminTopUserItem: {
+            user_id: string;
+            /** Format: int64 */
+            today_tokens: number;
+            /** Format: int64 */
+            tokens_7d: number;
+            /** Format: int64 */
+            turns_7d: number;
+            /** Format: int64 */
+            bot_count: number;
+        };
+        AdminSystemStatusResponse: {
+            runtime: components["schemas"]["AdminRuntimeInfo"];
+            quotas: components["schemas"]["AdminQuotasInfo"];
+            metrics: components["schemas"]["AdminMetricsInfo"];
+            top_users: components["schemas"]["AdminTopUserItem"][];
+        };
+        AdminMachineItem: {
+            sandbox_id: string;
+            org_id: string;
+            owner_user_id: string;
+            driver: string;
+            status: string;
+            persistent: boolean;
+            workspace_dir: string;
+            /** Format: int64 */
+            created_at_ms: number;
+            /** Format: int64 */
+            last_active_ms: number;
+            /** Format: int64 */
+            expires_at_ms: number;
+            online: boolean;
+        };
+        AdminRunnerItem: {
+            runner_id: string;
+            org_id: string;
+            owner_user_id: string;
+            mode: string;
+            hostname?: string;
+            os?: string;
+            arch?: string;
+            workspace_root?: string;
+            sandboxed: boolean;
+            runner_version?: string;
+            /** Format: int64 */
+            last_seen_ms: number;
+        };
+        AdminMachinesResponse: {
+            driver: string;
+            machines: components["schemas"]["AdminMachineItem"][];
+            runners: components["schemas"]["AdminRunnerItem"][];
+        };
+        AdminSettingsResponse: {
+            quotas: components["schemas"]["AdminQuotasInfo"];
+            runtime: components["schemas"]["AdminRuntimeInfo"];
+        };
+        AdminSettingsSaveRequest: {
+            max_tpm_per_org: number;
+            max_tpm_per_user: number;
+            max_turns_per_user: number;
+            allow_private_mcp: boolean;
+        };
+        AdminOperationSchedule: {
+            schedule_id: string;
+            bot_id: string;
+            bot_name: string;
+            user_id: string;
+            name: string;
+            cron_expr?: string;
+            interval_minutes?: number;
+            /** Format: int64 */
+            once_at_ms?: number;
+            enabled: boolean;
+            /** Format: int64 */
+            next_run_ms: number;
+            /** Format: int64 */
+            last_run_ms: number;
+            last_status: string;
+        };
+        AdminOperationTask: {
+            handle: string;
+            session_id: string;
+            bot_name: string;
+            user_id: string;
+            kind: string;
+            title: string;
+            status: string;
+            /** Format: int64 */
+            started_at_ms: number;
+            /** Format: int64 */
+            ended_at_ms: number;
+        };
+        AdminOperationPendingAction: {
+            action_id: string;
+            session_id: string;
+            bot_name: string;
+            user_id: string;
+            kind: string;
+            tool_name: string;
+            reason: string;
+            /** Format: int64 */
+            created_at_ms: number;
+        };
+        AdminOperationsResponse: {
+            schedules: components["schemas"]["AdminOperationSchedule"][];
+            tasks: components["schemas"]["AdminOperationTask"][];
+            pending_actions: components["schemas"]["AdminOperationPendingAction"][];
+        };
+        AdminAuditLogItem: {
+            id: string;
+            org_id: string;
+            actor_user_id: string;
+            action: string;
+            target_type: string;
+            target_id: string;
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Format: int64 */
+            created_at_ms: number;
+        };
+        AdminAuditLogsResponse: {
+            logs: components["schemas"]["AdminAuditLogItem"][];
         };
     };
     responses: {
@@ -7153,6 +7431,139 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminOverviewResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminSystemStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 系统状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSystemStatusResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAdminMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 云电脑与 Runner 列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMachinesResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 平台配置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSettingsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    saveAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminSettingsSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的平台配置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSettingsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAdminOperations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 运维操作只读总览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOperationsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAdminAuditLogs: {
+        parameters: {
+            query?: {
+                /** @description 返回条数上限（默认 100，最大 500） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 审计日志列表（按时间倒序） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAuditLogsResponse"];
                 };
             };
             default: components["responses"]["Error"];

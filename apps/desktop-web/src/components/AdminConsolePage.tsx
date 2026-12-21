@@ -77,18 +77,16 @@ export interface AdminConsoleData {
 
 /**
  * 并发拉取管理后台全部数据块，用 allSettled 隔离失败：
- * 契约尚未提供的接口（系统状态 / 云电脑列表 / 平台配置 / 运维 / 审计）会以 Unsupported 失败，
- * 只记录到 errors 中由对应分区展示提示，不会让概览、用户等已支持的分区一起变空。
+ * 某个分区加载失败只记录到 errors 中由对应分区展示错误，不会让其他分区一起变空。
  */
 export async function loadAdminConsoleData(api: ApiClient): Promise<AdminConsoleData> {
-  // 后五个接口契约中尚无对应定义，返回类型为 unknown，这里沿用旧协议的数据形状（botClient.ts）。
   const [ov, sys, mach, st, ops, aud] = await Promise.allSettled([
     adminApi.getAdminOverview(api),
-    adminApi.getAdminSystemStatus(api) as Promise<AdminSystemStatusInfo>,
-    adminApi.listAdminMachines(api) as Promise<AdminMachinesListInfo>,
-    adminApi.getAdminSettings(api) as Promise<AdminSettingsInfo>,
-    adminApi.listAdminOperations(api) as Promise<AdminOperationsInfo>,
-    adminApi.listAdminAuditLogs(api, { limit: 150 }) as Promise<{ logs: AdminAuditLogItem[] }>,
+    adminApi.getAdminSystemStatus(api),
+    adminApi.listAdminMachines(api),
+    adminApi.getAdminSettings(api),
+    adminApi.listAdminOperations(api),
+    adminApi.listAdminAuditLogs(api, { limit: 150 }),
   ]);
   const errors: AdminConsoleData['errors'] = {};
   const take = <T,>(key: AdminDataKey, r: PromiseSettledResult<T>): T | null => {
@@ -113,8 +111,8 @@ function isUnsupportedError(err: unknown): boolean {
   return isApiError(err) && err.isUnsupported;
 }
 
-/** 平台配置保存接口契约中尚无：保存按钮直接禁用并提示，而不是点击后才报错。契约补上后改为 true。 */
-const SETTINGS_SAVE_SUPPORTED: boolean = false;
+/** 平台配置保存接口已在契约中提供（PUT /api/v1/admin/settings），保存按钮正常启用。 */
+const SETTINGS_SAVE_SUPPORTED: boolean = true;
 
 function unsupportedHint(zh: boolean): string {
   return zh ? '暂不支持：服务端尚未提供该功能' : 'Not supported yet: the server does not provide this feature';
