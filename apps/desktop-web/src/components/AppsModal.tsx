@@ -35,7 +35,10 @@ type DeviceFlowStatus = components['schemas']['DeviceFlowStatus'];
 type RemoteMcpTool = components['schemas']['RemoteMcpTool'];
 
 const row = 'flex w-full min-w-0 items-center gap-3 py-3.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
-const section = 'mb-1 text-sm font-medium text-muted-foreground';
+const section = 'mb-2 text-sm font-medium text-muted-foreground';
+/** 应用卡片：列表页一行两张，窄屏退回单列。 */
+const tileGrid = 'grid gap-2 sm:grid-cols-2';
+const tile = 'flex min-w-0 items-center gap-3 rounded-lg border px-3 py-3 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 const note = 'text-sm leading-relaxed text-muted-foreground';
 const names = (bots: BotSummary[], zh: boolean) => bots.map((b) => b.name).join(zh ? '、' : ', ');
 
@@ -379,13 +382,13 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
         <h3 className={section}>{zh ? '已连接' : 'Connected'}</h3>
         {!connected.length && <p className={note}>{query ? (zh ? '没有匹配的连接。' : 'No matching connections.')
           : (zh ? '还没有连接应用。' : 'No accounts connected yet.')}</p>}
-        <div className="divide-y divide-border">
+        <div className={tileGrid}>
           {connected.map((c) => {
             const item = apps.find((a) => a.slug === c.slug);
             const { granted, unknown } = connectionAccess(c.connection_id, bots, grants);
             const invalid = c.status !== 'ok';
             return (
-              <button type="button" className={row} key={c.connection_id} onClick={() => go({ id: c.connection_id, slug: c.slug })}>
+              <button type="button" className={tile} key={c.connection_id} onClick={() => go({ id: c.connection_id, slug: c.slug })}>
                 <AppMark name={c.name} slug={c.slug} icon={item?.icon} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base font-semibold">{c.name}</span>
@@ -393,10 +396,10 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
                     {invalid ? connectionIssue(c, zh)
                       : endpointLabel(c.endpoint_url) || item?.description || (zh ? '账号已连接' : 'Account connected')}
                   </span>
-                </span>
-                <span className="shrink-0 text-sm text-muted-foreground">
-                  {loadingGrants ? '…' : unknown.length ? (zh ? '授权待核对' : 'Check access')
-                    : zh ? `${granted.length} 位同事` : `${granted.length} teammate${granted.length === 1 ? '' : 's'}`}
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {loadingGrants ? '…' : unknown.length ? (zh ? '授权待核对' : 'Check access')
+                      : zh ? `${granted.length} 位同事` : `${granted.length} teammate${granted.length === 1 ? '' : 's'}`}
+                  </span>
                 </span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
               </button>
@@ -407,9 +410,9 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
       {available.length > 0 && (
         <section>
           <h3 className={section}>{zh ? '可连接' : 'Available'}</h3>
-          <div className="divide-y divide-border">
+          <div className={tileGrid}>
             {available.map((a) => (
-              <button key={a.slug} type="button" className={row} onClick={() => go({ slug: a.slug })}>
+              <button key={a.slug} type="button" className={tile} onClick={() => go({ slug: a.slug })}>
                 <AppMark name={a.title || a.slug} slug={a.slug} icon={a.icon} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base font-semibold">{a.title || a.slug}</span>
@@ -487,7 +490,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
 
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop sm:max-w-lg [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-3">
+      <DialogContent className={cn('flex max-h-[88dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-3', view ? 'sm:max-w-lg' : 'sm:max-w-2xl')}>
         <DialogHeader className="h-14 shrink-0 justify-center border-b px-5 pr-12">
           <div className="flex min-w-0 items-center gap-2">
             {view ? (

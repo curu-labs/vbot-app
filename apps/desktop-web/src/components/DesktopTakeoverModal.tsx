@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Eye, Hand, Monitor, X } from 'lucide-react';
+import { CheckCircle2, Eye, Hand, Loader2, Monitor, RefreshCw, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
 import { Button } from '@vbot/ui/components/button';
 import { cn } from '@vbot/ui/lib/utils';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
-import { botsApi } from '../api/domains/index.ts';
-import { errorMessageForUi } from '../api/errors.ts';
+import { accountApi, botsApi } from '../api/domains/index.ts';
+import { errorMessageForUi, isApiError } from '../api/errors.ts';
 import type { components } from '../api/types.ts';
+import {
+  connectDesktop,
+  DesktopNotReadyError,
+  DesktopUrlError,
+  isSessionLost,
+  resolveDesktopUrl,
+  sessionKey,
+  type DesktopPhase,
+} from './desktopConnect.ts';
 
 type TakeoverLeaseInfo = components['schemas']['TakeoverLeaseView'];
 
@@ -22,7 +31,33 @@ interface DesktopTakeoverModalProps {
   onReleased?: () => void;
 }
 
-const VNC_URL_STORAGE_KEY = 'vbot.desktopVncUrl.v1';
+/** 旧版让用户手填 noVNC 地址时存的键，现在由服务端签发，启动时清掉残留。 */
+const LEGACY_VNC_URL_KEY = 'vbot.desktopVncUrl.v1';
+
+type DesktopState =
+  | { phase: 'idle' }
+  | { phase: DesktopPhase }
+  | { phase: 'ready'; url: string }
+  | { phase: 'error'; message: string };
+
+function desktopErrorMessage(err: unknown, zh: boolean): string {
+  if (err instanceof DesktopNotReadyError) {
+    return zh ? '云电脑启动较慢，暂时还没准备好，请稍后重试。' : 'The cloud computer is taking a while to start. Please try again shortly.';
+  }
+  if (err instanceof DesktopUrlError) {
+    return zh ? '服务端返回的桌面地址无效，请联系管理员。' : 'The server returned an invalid desktop address. Contact your administrator.';
+  }
+  if (isApiError(err) && (err.isNotFound || err.isUnsupported)) {
+    return zh ? '当前服务端暂不支持云电脑桌面，请联系管理员升级服务端。' : 'This server does not support the cloud desktop yet. Ask your administrator to upgrade it.';
+  }
+  return errorMessageForUi(err);
+}
+
+const PHASE_TEXT: Record<DesktopPhase, { zh: string; en: string }> = {
+  checking: { zh: '正在检查云电脑状态…', en: 'Checking the cloud computer…' },
+  waking: { zh: '正在唤醒云电脑，首次可能需要一分钟左右…', en: 'Waking the cloud computer. This may take about a minute…' },
+  connecting: { zh: '正在连接云电脑画面…', en: 'Connecting to the cloud computer screen…' },
+};
 
 /**
  * Remote desktop of an employee's cloud computer. A takeover the employee asked
@@ -48,11 +83,12 @@ export function DesktopTakeoverModal({
   const [lease, setLease] = useState<TakeoverLeaseInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
-  const [vncUrl, setVncUrl] = useState<string>(() => {
-    if (typeof localStorage === 'undefined') return '';
-    return localStorage.getItem(VNC_URL_STORAGE_KEY) ?? '';
-  });
-  const [editingVnc, setEditingVnc] = useState(false);
+  const [desk, setDesk] = useState<DesktopState>({ phase: 'idle' });
+  const flowRef = useRef(0);
+  // 切换语言不应让画面重新连接，所以语言放在 ref 里，不进 connect 的依赖。
+  const zhRef = useRef(zh);
+  zhRef.current = zh;
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [releaseNote, setReleaseNote] = useState('');
 
   useEffect(() => {
@@ -60,9 +96,70 @@ export function DesktopTakeoverModal({
     setLease(null);
     setErrMsg(null);
     setReleaseNote('');
-    setEditingVnc(false);
     return () => { version.current++; };
   }, [open, botId]);
+
+  useEffect(() => {
+    try { localStorage.removeItem(LEGACY_VNC_URL_KEY); } catch { /* storage may be disabled */ }
+  }, []);
+
+  // 登录会话失效（401 / 断开 / 切换账号或服务端）：立刻卸载画面、清空租约、作废所有在途请求，并关闭弹窗。
+  // 不能留着旧 iframe 和“接管中”状态：它们属于已经失效的会话。
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const dropSession = useCallback(() => {
+    flowRef.current++;
+    version.current++;
+    setDesk({ phase: 'idle' });
+    setLease(null);
+    setBusy(false);
+    setErrMsg(null);
+    setReleaseNote('');
+    onCloseRef.current();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const baseline = sessionKey(controller.getSnapshot().config);
+    return controller.subscribe(() => {
+      if (isSessionLost(baseline, controller.getSnapshot())) dropSession();
+    });
+  }, [open, controller, dropSession]);
+
+  // 打开弹窗自动连接：必要时唤醒云电脑，再向服务端申请启动地址。
+  const connect = useCallback(async () => {
+    const flow = ++flowRef.current;
+    // 记下发起时的登录会话：中途换了账号或服务端，旧响应一律丢弃，也不能拿新服务端地址去拼旧票据。
+    const startSnap = controller.getSnapshot();
+    const baseline = sessionKey(startSnap.config);
+    const serverUrl = startSnap.config.serverUrl;
+    const cancelled = () => flow !== flowRef.current || isSessionLost(baseline, controller.getSnapshot());
+    setDesk({ phase: 'checking' });
+    try {
+      const vncUrl = await connectDesktop({
+        getStatus: async () => (await accountApi.getMachineStatus(controller.api)).machine?.status,
+        wake: async () => (await accountApi.wakeMachine(controller.api)).status,
+        createSession: async () => (await accountApi.createDesktopSession(controller.api)).vnc_url,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        isCancelled: cancelled,
+        onPhase: (phase) => { if (!cancelled()) setDesk({ phase }); },
+      });
+      if (vncUrl === undefined || cancelled()) return;
+      setDesk({ phase: 'ready', url: resolveDesktopUrl(serverUrl, vncUrl) });
+    } catch (e) {
+      if (cancelled()) return;
+      if (isApiError(e) && e.isUnauthorized) { dropSession(); return; }
+      setDesk({ phase: 'error', message: desktopErrorMessage(e, zhRef.current) });
+    }
+  }, [controller, dropSession]);
+
+  useEffect(() => {
+    // 先清掉上一次的画面，避免重新打开时旧 iframe 带着过期 ticket 闪一下。
+    setDesk({ phase: 'idle' });
+    if (!open || !botId) return;
+    void connect();
+    return () => { flowRef.current++; };
+  }, [open, botId, connect]);
 
   const isController = Boolean(lease?.active && lease.bot_id === botId && lease.conn_id === connIdRef.current);
   // This window took the latest lease: it can hand back even after the lease
@@ -70,16 +167,23 @@ export function DesktopTakeoverModal({
   const canHandBack = Boolean(lease && lease.bot_id === botId && lease.conn_id === connIdRef.current);
   const lapsed = canHandBack && !isController;
 
+  // 只读时让画面整体不可交互（pointer-events 只挡鼠标，inert 同时挡键盘焦点）。
+  useEffect(() => {
+    iframeRef.current?.toggleAttribute('inert', !isController);
+  }, [isController, desk.phase]);
+
   const fetchStatus = useCallback(async () => {
     if (!botId) return;
     const request = version.current;
     try {
       const res = await botsApi.getTakeoverStatus(controller.api, botId);
       if (request === version.current) setLease(res);
-    } catch {
-      // ignore transient poll error
+    } catch (e) {
+      // 登录失效不是“偶发轮询错误”：旧租约不能继续留着显示。
+      if (request === version.current && isApiError(e) && e.isUnauthorized) dropSession();
+      // 其余错误是偶发的，下一轮轮询会重试。
     }
-  }, [botId, controller]);
+  }, [botId, controller, dropSession]);
 
   const acquireControl = useCallback(async () => {
     if (!botId) return;
@@ -95,11 +199,13 @@ export function DesktopTakeoverModal({
       setLease(res);
       lastTouchRef.current = Date.now();
     } catch (e) {
-      if (request === version.current) setErrMsg(errorMessageForUi(e));
+      if (request !== version.current) return;
+      if (isApiError(e) && e.isUnauthorized) dropSession();
+      else setErrMsg(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
-  }, [botId, controller, initialTargetUrl]);
+  }, [botId, controller, dropSession, initialTargetUrl]);
 
   const releaseControl = useCallback(
     async () => {
@@ -130,12 +236,14 @@ export function DesktopTakeoverModal({
         onReleased?.();
         onClose();
       } catch (e) {
-        if (request === version.current) setErrMsg(errorMessageForUi(e));
+        if (request !== version.current) return;
+        if (isApiError(e) && e.isUnauthorized) dropSession();
+        else setErrMsg(errorMessageForUi(e));
       } finally {
         setBusy(false);
       }
     },
-    [botId, canHandBack, controller, fetchStatus, onClose, onReleased, releaseNote, zh],
+    [botId, canHandBack, controller, dropSession, fetchStatus, onClose, onReleased, releaseNote, zh],
   );
 
   useEffect(() => {
@@ -238,10 +346,13 @@ export function DesktopTakeoverModal({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setEditingVnc((v) => !v)}
-              className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={() => void connect()}
+              disabled={desk.phase === 'checking' || desk.phase === 'waking' || desk.phase === 'connecting'}
+              title={zh ? '画面卡住或断开时重新连接' : 'Reconnect if the screen is stuck or disconnected'}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
-              {zh ? '桌面连接设置' : 'Desktop connection settings'}
+              <RefreshCw className="size-3" />
+              {zh ? '重新连接' : 'Reconnect'}
             </button>
 
             {canHandBack && (
@@ -289,26 +400,6 @@ export function DesktopTakeoverModal({
           </div>
         </div>
 
-        {editingVnc && (
-          <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-5 py-2 text-xs">
-            <span className="text-muted-foreground">{zh ? '云电脑 noVNC Web 地址：' : 'Cloud computer noVNC web URL:'}</span>
-            <input
-              type="text"
-              value={vncUrl}
-              onChange={(e) => {
-                setVncUrl(e.target.value);
-                try {
-                  localStorage.setItem(VNC_URL_STORAGE_KEY, e.target.value.trim());
-                } catch {
-                  // ignore quota
-                }
-              }}
-              placeholder={`${zh ? '例如 ' : 'e.g. '}http://127.0.0.1:6080/vnc.html?autoconnect=true`}
-              className="flex-1 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs"
-            />
-          </div>
-        )}
-
         {errMsg && (
           <div className="mx-5 mt-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             {errMsg}
@@ -317,12 +408,13 @@ export function DesktopTakeoverModal({
 
         {/* Viewport Body */}
         <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-zinc-950 text-zinc-200">
-          {vncUrl.trim() ? (
+          {desk.phase === 'ready' ? (
             <div className="relative h-full w-full">
               <iframe
+                ref={iframeRef}
                 title={`${bot.name} remote desktop`}
-                src={vncUrl.trim()}
-                className={cn('h-full w-full border-0', !isController && 'pointer-events-none')}
+                src={desk.url}
+                className="h-full w-full border-0"
               />
               {!isController && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
@@ -337,15 +429,23 @@ export function DesktopTakeoverModal({
           ) : (
             <div className="max-w-lg space-y-4 p-8 text-center">
               <Monitor className="mx-auto size-10 text-zinc-400" />
-              <h3 className="m-0 text-base font-semibold text-white">
-                {zh ? '尚未连接到云电脑画面' : 'Not connected to the cloud computer screen'}
-              </h3>
-              <p className="m-0 text-xs leading-relaxed text-zinc-400">
-                {zh
-                  ? '请在「桌面连接设置」中填写云电脑的 noVNC 地址，在云电脑内完成登录或验证。也可以关闭窗口，稍后从待办继续。'
-                  : 'Enter the cloud computer\'s noVNC URL in "Desktop connection settings", then sign in or verify on the cloud computer. You can also close this window and continue later from your to-dos.'}
-              </p>
-              <Button size="sm" variant="secondary" onClick={() => setEditingVnc(true)}>{zh ? '设置桌面连接' : 'Set up desktop connection'}</Button>
+              {desk.phase === 'error' ? (
+                <>
+                  <h3 className="m-0 text-base font-semibold text-white">
+                    {zh ? '无法连接到云电脑画面' : 'Could not connect to the cloud computer screen'}
+                  </h3>
+                  <p role="alert" className="m-0 text-xs leading-relaxed text-zinc-400">{desk.message}</p>
+                  <Button size="sm" variant="secondary" onClick={() => void connect()}>
+                    <RefreshCw className="mr-1 size-3.5" />
+                    {zh ? '重试' : 'Retry'}
+                  </Button>
+                </>
+              ) : (
+                <p role="status" className="m-0 flex items-center justify-center gap-2 text-sm text-zinc-300">
+                  <Loader2 className="size-4 animate-spin" />
+                  {desk.phase === 'idle' ? '' : (zh ? PHASE_TEXT[desk.phase].zh : PHASE_TEXT[desk.phase].en)}
+                </p>
+              )}
               {targetPage && (
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-xs">
                   <div className="mb-1 text-zinc-400">{zh ? '云电脑中的目标页面' : 'Target page on the cloud computer'}</div>
