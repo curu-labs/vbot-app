@@ -1180,6 +1180,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machine/desktop/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 签发云电脑 noVNC 远程桌面启动会话 */
+        post: operations["createMachineDesktopSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machine/desktop/launch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 校验桌面启动票据、下发会话 Cookie 并重定向至 noVNC 页面 */
+        get: operations["launchMachineDesktop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sandboxes": {
         parameters: {
             query?: never;
@@ -5672,6 +5706,61 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SandboxInstance"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createMachineDesktopSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 短时效远程桌面 iframe 启动地址 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 相对路径形式的 noVNC 启动地址（含短时效 ticket） */
+                        vnc_url: string;
+                    };
+                };
+            };
+            /** @description 云电脑尚未就绪（code=machine_not_ready） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    launchMachineDesktop: {
+        parameters: {
+            query: {
+                /** @description 由 POST /api/v1/machine/desktop/session 签发的短时效桌面票据 */
+                ticket: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 下发 HttpOnly 会话 Cookie 并重定向至代理后的 noVNC 页面 */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

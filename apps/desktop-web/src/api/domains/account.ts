@@ -80,6 +80,12 @@ export const getMachineStatus = (api: ApiClient) => api.unwrap(api.GET('/api/v1/
 /** 唤醒云机器；冷启动较慢，超时策略见 policies.ts。 */
 export const wakeMachine = (api: ApiClient) => api.unwrap(api.POST('/api/v1/machine/wake'));
 
+/**
+ * 签发云电脑 noVNC 远程桌面的启动地址（相对路径，含 2 分钟有效的 ticket）。
+ * 云电脑未就绪时服务端返回 409 machine_not_ready。
+ */
+export const createDesktopSession = (api: ApiClient) => api.unwrap(api.POST('/api/v1/machine/desktop/session'));
+
 export const listSandboxes = (api: ApiClient) => api.unwrap(api.GET('/api/v1/sandboxes'));
 
 export const provisionSandbox = (api: ApiClient, body?: Schemas['ProvisionSandboxRequest']) =>
