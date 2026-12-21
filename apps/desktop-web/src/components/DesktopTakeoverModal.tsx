@@ -13,7 +13,9 @@ import {
   connectDesktop,
   DesktopNotReadyError,
   DesktopUrlError,
+  isSessionLost,
   resolveDesktopUrl,
+  sessionKey,
   type DesktopPhase,
 } from './desktopConnect.ts';
 
@@ -101,10 +103,37 @@ export function DesktopTakeoverModal({
     try { localStorage.removeItem(LEGACY_VNC_URL_KEY); } catch { /* storage may be disabled */ }
   }, []);
 
+  // 登录会话失效（401 / 断开 / 切换账号或服务端）：立刻卸载画面、清空租约、作废所有在途请求，并关闭弹窗。
+  // 不能留着旧 iframe 和“接管中”状态：它们属于已经失效的会话。
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const dropSession = useCallback(() => {
+    flowRef.current++;
+    version.current++;
+    setDesk({ phase: 'idle' });
+    setLease(null);
+    setBusy(false);
+    setErrMsg(null);
+    setReleaseNote('');
+    onCloseRef.current();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const baseline = sessionKey(controller.getSnapshot().config);
+    return controller.subscribe(() => {
+      if (isSessionLost(baseline, controller.getSnapshot())) dropSession();
+    });
+  }, [open, controller, dropSession]);
+
   // 打开弹窗自动连接：必要时唤醒云电脑，再向服务端申请启动地址。
   const connect = useCallback(async () => {
     const flow = ++flowRef.current;
-    const cancelled = () => flow !== flowRef.current;
+    // 记下发起时的登录会话：中途换了账号或服务端，旧响应一律丢弃，也不能拿新服务端地址去拼旧票据。
+    const startSnap = controller.getSnapshot();
+    const baseline = sessionKey(startSnap.config);
+    const serverUrl = startSnap.config.serverUrl;
+    const cancelled = () => flow !== flowRef.current || isSessionLost(baseline, controller.getSnapshot());
     setDesk({ phase: 'checking' });
     try {
       const vncUrl = await connectDesktop({
@@ -116,11 +145,13 @@ export function DesktopTakeoverModal({
         onPhase: (phase) => { if (!cancelled()) setDesk({ phase }); },
       });
       if (vncUrl === undefined || cancelled()) return;
-      setDesk({ phase: 'ready', url: resolveDesktopUrl(controller.getSnapshot().config.serverUrl, vncUrl) });
+      setDesk({ phase: 'ready', url: resolveDesktopUrl(serverUrl, vncUrl) });
     } catch (e) {
-      if (!cancelled()) setDesk({ phase: 'error', message: desktopErrorMessage(e, zhRef.current) });
+      if (cancelled()) return;
+      if (isApiError(e) && e.isUnauthorized) { dropSession(); return; }
+      setDesk({ phase: 'error', message: desktopErrorMessage(e, zhRef.current) });
     }
-  }, [controller]);
+  }, [controller, dropSession]);
 
   useEffect(() => {
     // 先清掉上一次的画面，避免重新打开时旧 iframe 带着过期 ticket 闪一下。
@@ -147,10 +178,12 @@ export function DesktopTakeoverModal({
     try {
       const res = await botsApi.getTakeoverStatus(controller.api, botId);
       if (request === version.current) setLease(res);
-    } catch {
-      // ignore transient poll error
+    } catch (e) {
+      // 登录失效不是“偶发轮询错误”：旧租约不能继续留着显示。
+      if (request === version.current && isApiError(e) && e.isUnauthorized) dropSession();
+      // 其余错误是偶发的，下一轮轮询会重试。
     }
-  }, [botId, controller]);
+  }, [botId, controller, dropSession]);
 
   const acquireControl = useCallback(async () => {
     if (!botId) return;
@@ -166,11 +199,13 @@ export function DesktopTakeoverModal({
       setLease(res);
       lastTouchRef.current = Date.now();
     } catch (e) {
-      if (request === version.current) setErrMsg(errorMessageForUi(e));
+      if (request !== version.current) return;
+      if (isApiError(e) && e.isUnauthorized) dropSession();
+      else setErrMsg(errorMessageForUi(e));
     } finally {
       setBusy(false);
     }
-  }, [botId, controller, initialTargetUrl]);
+  }, [botId, controller, dropSession, initialTargetUrl]);
 
   const releaseControl = useCallback(
     async () => {
@@ -201,12 +236,14 @@ export function DesktopTakeoverModal({
         onReleased?.();
         onClose();
       } catch (e) {
-        if (request === version.current) setErrMsg(errorMessageForUi(e));
+        if (request !== version.current) return;
+        if (isApiError(e) && e.isUnauthorized) dropSession();
+        else setErrMsg(errorMessageForUi(e));
       } finally {
         setBusy(false);
       }
     },
-    [botId, canHandBack, controller, fetchStatus, onClose, onReleased, releaseNote, zh],
+    [botId, canHandBack, controller, dropSession, fetchStatus, onClose, onReleased, releaseNote, zh],
   );
 
   useEffect(() => {

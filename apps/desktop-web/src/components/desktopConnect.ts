@@ -71,6 +71,28 @@ function isMachineNotReady(err: unknown): boolean {
   return isApiError(err) && (err.isConflict || err.code === 'machine_not_ready');
 }
 
+/** 识别登录会话所需的连接配置（只取服务端地址与令牌）。 */
+export interface SessionIdentity {
+  serverUrl: string;
+  authToken: string;
+}
+
+/** 登录会话标识：服务端或令牌任一变化（重新登录、切换账号 / 服务端）都视为另一个会话。 */
+export function sessionKey(config: SessionIdentity): string {
+  return JSON.stringify([config.serverUrl.trim(), config.authToken]);
+}
+
+/**
+ * 桌面画面与接管状态所属的登录会话是否已经失效：
+ * 已断开（含收到 401）或会话标识变了。`reconnecting` / `connecting` 只是网络抖动，不算失效。
+ */
+export function isSessionLost(
+  baselineKey: string,
+  snapshot: { connectionStatus: string; config: SessionIdentity },
+): boolean {
+  return snapshot.connectionStatus === 'disconnected' || sessionKey(snapshot.config) !== baselineKey;
+}
+
 /** 返回启动地址（相对路径）；被取消时返回 undefined。 */
 export async function connectDesktop(deps: ConnectDeps, options: ConnectOptions = {}): Promise<string | undefined> {
   const pollMs = options.pollMs ?? 3000;
