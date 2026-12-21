@@ -26,7 +26,7 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag '$TAG' must look like v1.2.3 (no pre-release suffix)"; exit 1; }
           VER="${TAG#v}"
           PKG=$(jq -r .version package.json)
-          CARGO=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version[[:space:]]*=/{gsub(/.*"|".*/,"");print;exit}' crates/Cargo.toml)
+          CARGO=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version[[:space:]]*=/{split($0,a,"\"");print a[2];exit}' crates/Cargo.toml)
           [ -n "$CARGO" ] || { echo "::error::cannot read [workspace.package] version from crates/Cargo.toml"; exit 1; }
           [ "$PKG" = "$VER" ]   || { echo "::error::package.json is $PKG but tag is $VER"; exit 1; }
           [ "$CARGO" = "$VER" ] || { echo "::error::crates/Cargo.toml is $CARGO but tag is $VER"; exit 1; }
