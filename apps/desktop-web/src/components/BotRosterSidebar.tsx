@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   BarChart3, CalendarClock, ChevronDown, ChevronRight, Crown, Ellipsis, FolderClosed,
   Inbox, KeyRound, Laptop, Moon, PanelLeftClose, PanelLeftOpen, Palette, Plug, PlugZap, Plus,
-  Search, Shield, SlidersHorizontal, Sun, Users,
+  RefreshCw, Search, Shield, SlidersHorizontal, Sun, Users,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { useThemeMode } from '@vbot/ui/hooks/useThemeMode';
@@ -46,6 +46,8 @@ export interface BotRosterSidebarProps {
   onOpenDeviceSettings?: () => void;
   onOpenAccountSettings?: () => void;
   onOpenAppearanceSettings?: () => void;
+  onOpenAboutSettings?: () => void;
+  updateBadge?: boolean;
   isAdmin?: boolean;
   onOpenAdminPanel?: () => void;
 }
@@ -57,7 +59,7 @@ export function BotRosterSidebar({
   connectedApps = [], authState, lastError, isBotUnread, onSelectBot, onOpenBotDetail,
   onOpenNewBot, onOpenPendingInbox, onOpenDeliverables, onOpenRoutines, onToggleTheme,
   onOpenCommandPalette, onShowEcosystem, onOpenPlatformSettings, onOpenTeam, onOpenUsageSummary,
-  onOpenDeviceSettings, onOpenAccountSettings, onOpenAppearanceSettings, isAdmin = false, onOpenAdminPanel,
+  onOpenDeviceSettings, onOpenAccountSettings, onOpenAppearanceSettings, onOpenAboutSettings, updateBadge = false, isAdmin = false, onOpenAdminPanel,
 }: BotRosterSidebarProps) {
   const [teamOpen, setTeamOpen] = useState(true);
   const zh = useI18n().language.startsWith('zh');
@@ -338,6 +340,12 @@ export function BotRosterSidebar({
               {onOpenAppearanceSettings && (
                 <DropdownMenuItem onClick={onOpenAppearanceSettings}>
                   <Palette />{zh ? '外观与语言' : 'Appearance & language'}
+                </DropdownMenuItem>
+              )}
+              {onOpenAboutSettings && (
+                <DropdownMenuItem onClick={onOpenAboutSettings}>
+                  <RefreshCw />{zh ? '关于与更新' : 'About & updates'}
+                  {updateBadge && <span className="ml-auto size-1.5 rounded-full bg-primary" />}
                 </DropdownMenuItem>
               )}
               {isAdmin && onOpenAdminPanel && (

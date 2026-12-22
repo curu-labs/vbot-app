@@ -1,6 +1,7 @@
 import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
 import { useCallback, useEffect, useState } from 'react';
 import { DeviceSettings } from './AccessSettings.tsx';
+import { AboutSettings } from './AboutSettings.tsx';
 import { AppearanceSettings } from './AppearanceSettings.tsx';
 import { Laptop, BarChart3, Cpu, ExternalLink, KeyRound, Link2, Palette, RefreshCw, Shield } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
@@ -16,11 +17,13 @@ import type { components } from '../api/types.ts';
 import { AdminConsoleSection } from './AdminConsoleSection.tsx';
 import { FeishuPushPolicyControls } from './FeishuConciergeSection.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
+import type { useDesktopUpdate } from '../useDesktopUpdate.ts';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
 
 type Schemas = components['schemas'];
+type DesktopUpdateApi = ReturnType<typeof useDesktopUpdate>;
 
-export type PlatformSettingsTab = 'appearance' | 'byok' | 'devices' | 'account' | 'usage' | 'admin';
+export type PlatformSettingsTab = 'appearance' | 'byok' | 'devices' | 'account' | 'usage' | 'admin' | 'about';
 
 // 每个入口只打开自己的内容，不在弹窗里再切换。
 const TAB_TITLE: Record<PlatformSettingsTab, [string, string]> = {
@@ -30,8 +33,9 @@ const TAB_TITLE: Record<PlatformSettingsTab, [string, string]> = {
   devices: ['我的电脑', 'My computer'],
   usage: ['用量', 'Usage'],
   admin: ['管理后台', 'Admin console'],
+  about: ['关于与更新', 'About & updates'],
 };
-const TAB_ICON = { appearance: Palette, devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield };
+const TAB_ICON = { appearance: Palette, devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield, about: RefreshCw };
 
 type Notice = string | [string, string];
 
@@ -64,6 +68,7 @@ interface PlatformSettingsModalProps {
   bots?: BotSummary[];
   onClose: () => void;
   onTemplatesChanged?: () => void;
+  update?: DesktopUpdateApi;
 }
 
 export function PlatformSettingsModal({
@@ -73,6 +78,7 @@ export function PlatformSettingsModal({
   bots = [],
   onClose,
   onTemplatesChanged,
+  update,
 }: PlatformSettingsModalProps) {
   const zh = useI18n().language.startsWith('zh');
   const [tab, setTab] = useState<PlatformSettingsTab>(initialTab);
@@ -341,6 +347,8 @@ export function PlatformSettingsModal({
           )}
 
           {tab === 'appearance' && <AppearanceSettings />}
+
+          {tab === 'about' && update && <AboutSettings update={update} />}
 
           {tab === 'usage' &&<UserUsageSummarySection controller={controller} bots={bots} />}
 

@@ -1,6 +1,6 @@
 {
   "name": "vbot-app",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "VBot Tauri 2 Desktop Workbench & Embedded Local Rust Runner",
@@ -19,6 +19,7 @@
     "test": "pnpm -C apps/desktop-web test",
     "dev:web": "pnpm -C apps/desktop-web dev",
     "build:app": "node scripts/tauri-desktop.mjs build",
+    "bundle:app": "node scripts/tauri-desktop.mjs bundle",
     "dev:app": "node scripts/tauri-desktop.mjs dev",
     "start:app": "node scripts/tauri-desktop.mjs start"
   },

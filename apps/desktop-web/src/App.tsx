@@ -23,6 +23,10 @@ import { WindowControls } from './components/WindowControls';
 import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
+import { DesktopUpdateDialog } from './components/DesktopUpdateDialog.tsx';
+import { ContractTooNewBanner } from './components/ContractTooNewBanner.tsx';
+import { useDesktopUpdate } from './useDesktopUpdate.ts';
+import { buildViewModel } from './desktopUpdateModel.ts';
 import { PlatformSettingsModal, type PlatformSettingsTab } from './components/PlatformSettingsModal.tsx';
 import {
   AdminConsolePage,
@@ -163,6 +167,12 @@ function App() {
   } = useBotWorkspace();
   const paneOpen = inspectorTab !== null || (botDetailOpen && !!activeBot);
   const isDesktopHost = Boolean(cloudSnap.config.desktopMode);
+  const incompatibleContract = cloudSnap.contractVersion?.kind === 'incompatible';
+  const desktopUpdate = useDesktopUpdate(
+    { url: cloudSnap.config.localDesktopApiUrl, token: cloudSnap.config.localDesktopApiToken },
+    incompatibleContract,
+  );
+  const updateVm = buildViewModel(desktopUpdate.state, incompatibleContract);
 
   const closePanels = useCallback(() => {
     setInspectorTab(null);
@@ -417,6 +427,9 @@ function App() {
       canRunShellInTerminal={false}
       onQuickAction={executeDesktopAction}
     >
+      <ContractTooNewBanner
+        maxClient={cloudSnap.contractVersion?.kind === 'client_too_new' ? cloudSnap.contractVersion.maxClient : null}
+      />
       <div
         data-slot="desktop-app"
         className="flex h-full w-full flex-row overflow-hidden bg-background text-foreground [--vc-claude-content-max-width:900px] [--vc-content-gutter-x:clamp(12px,4cqw,28px)]"
@@ -511,6 +524,11 @@ function App() {
               setPlatformSettingsTab('appearance');
               setPlatformSettingsOpen(true);
             }}
+            onOpenAboutSettings={() => {
+              setPlatformSettingsTab('about');
+              setPlatformSettingsOpen(true);
+            }}
+            updateBadge={updateVm.badge}
             isAdmin={isAdmin}
             onOpenAdminPanel={() => navigateAdmin('overview')}
           />
@@ -805,11 +823,23 @@ function App() {
           initialTab={platformSettingsTab}
           controller={controller}
           bots={bots}
+          update={desktopUpdate}
           onClose={() => setPlatformSettingsOpen(false)}
           onTemplatesChanged={() => {
             void refreshTemplates();
           }}
         />
+
+        {desktopUpdate.state && (
+          <DesktopUpdateDialog
+            state={desktopUpdate.state}
+            vm={updateVm}
+            incompatible={incompatibleContract}
+            error={desktopUpdate.error}
+            onInstall={(v) => void desktopUpdate.install(v)}
+            onPostpone={(v) => void desktopUpdate.dismiss(v)}
+          />
+        )}
 
         <DesktopCommandPalette
           controller={controller}
