@@ -588,7 +588,7 @@ export function AdminConsoleSection({
           <div className="min-w-0">
             <div className="font-medium text-foreground">{zh ? '外部 VBot Hub' : 'External VBot Hub'}</div>
             <div className="truncate font-mono text-2xs text-muted-foreground">
-              {hubVersionLabel(adminData.hub_status, zh)}
+              {hubVersionLabel(adminData.hub_status)}
               {adminData.hub_status.last_error ? ` · ${zh ? '错误' : 'Error'}: ${adminData.hub_status.last_error}` : ''}
             </div>
           </div>

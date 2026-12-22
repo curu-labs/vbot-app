@@ -185,14 +185,14 @@ test('hub card shows the live commit and last error from hub_status', async (t) 
   });
   t.after(() => vite.close());
   const { AdminHubCard, hubVersionLabel } = await vite.ssrLoadModule('/src/components/AdminHubCard.tsx') as typeof import('./AdminHubCard.tsx');
-  assert.equal(hubVersionLabel({ configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 }, true), '尚未同步');
+  assert.equal(hubVersionLabel({ configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 }), 'Not synced yet');
   const status = {
     configured: true, templates_updated: 1, skills_updated: 2, apps_updated: 3,
     synced_repo: 'curu-labs/vbot-hub', synced_ref: 'main', synced_commit: '3e01202355c866b0', synced_at_ms: 1,
     last_synced_at_ms: 2, last_error: '校验未通过: x',
   };
   const html = renderToStaticMarkup(createElement(AdminHubCard, {
-    api: createFakeApi({}).api, status, busy: false, zh: true, run() {},
+    api: createFakeApi({}).api, status, busy: false, run() {},
   }));
   assert.match(html, /href="https:\/\/github.com\/curu-labs\/vbot-hub\/commit\/3e01202355c866b0"/);
   assert.match(html, /curu-labs\/vbot-hub@main · 3e01202/);

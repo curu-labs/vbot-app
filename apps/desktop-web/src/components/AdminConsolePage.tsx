@@ -755,7 +755,7 @@ export function AdminConsolePage({
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-xs">
                     <div className="min-w-0">
                       <span className="font-medium text-foreground">{zh ? '外部 VBot Hub：' : 'External Hub: '}</span>
-                      <span className="font-mono text-muted-foreground">{hubVersionLabel(hubStatus, zh)}</span>
+                      <span className="font-mono text-muted-foreground">{hubVersionLabel(hubStatus)}</span>
                       {(hubStatus.last_error || hubStatus.last_check_error) && (
                         <span className="ml-2 text-destructive">{hubStatus.last_error || hubStatus.last_check_error}</span>
                       )}
@@ -1067,7 +1067,6 @@ export function AdminConsolePage({
                 api={controller.api}
                 status={hubStatus}
                 busy={busy}
-                zh={zh}
                 run={(fn) => void runAction(fn)}
                 onSynced={onTemplatesChanged}
               />
