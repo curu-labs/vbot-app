@@ -14,13 +14,27 @@ export function withToolMode(grant: BotGrantViewItem, tool: string, mode: ToolMo
   return { ...grant.tool_perms, [tool]: mode };
 }
 
+/**
+ * 这条连接有没有 MCP 工具，规则与服务端 AppConnection.HasMCP 一致：mcp_http 都有；
+ * github/gitea 的地址填的是 MCP 服务（路径里有 /mcp 段）时也有，同时保留内置的代码平台工具。
+ */
+export function hasMcpTools(connection: Pick<AppConnectionItem, 'kind' | 'endpoint_url'>): boolean {
+  if (connection.kind === 'mcp_http') return true;
+  if (connection.kind !== 'github' && connection.kind !== 'gitea') return false;
+  try {
+    return `${new URL(connection.endpoint_url).pathname.replace(/\/+$/, '')}/`.includes('/mcp/');
+  } catch {
+    return false;
+  }
+}
+
 export function connectionIssue(connection: AppConnectionItem, zh: boolean): string {
   if (connection.status === 'ok') return '';
   if (connection.status === 'expired') {
     return zh ? '凭据已失效，请重新连接。更换凭据后需要重新授权同事。'
       : 'Credentials expired. Reconnect and grant teammates access again after changing credentials.';
   }
-  if (connection.kind === 'mcp_http' && connection.status === 'error') {
+  if (hasMcpTools(connection) && connection.status === 'error') {
     return zh ? '工具服务暂不可用，可刷新工具权限重试。' : 'Tool service unavailable. Refresh the tool permissions to retry.';
   }
   return zh ? '连接状态待核对。' : 'Check connection status.';

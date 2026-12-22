@@ -24,7 +24,7 @@ import { DeliverableActions, DeliverableIcon, deliverableAction } from './Delive
 import { deliverableHost } from './deliverablePreview';
 import { AppMark } from './AppMark';
 import { ConfirmAction } from './ConfirmAction';
-import { connectionIssue, effectiveToolMode, grantConfirmation, grantPayload, withToolMode } from './appPermissions.ts';
+import { connectionIssue, effectiveToolMode, grantConfirmation, grantPayload, hasMcpTools, withToolMode } from './appPermissions.ts';
 import type { RoutineSeed } from './routines.ts';
 import { BotAvatar, BotAvatarPicker } from './BotAvatar.tsx';
 import { botRoleLabel, seaAvatar } from './botIdentity.ts';
@@ -905,7 +905,7 @@ export function BotDetailDrawer({
                         {grants.map((g) => {
                           const c = g.connection;
                           const ok = c.status === 'ok';
-                          const canSetTools = c.kind === 'mcp_http';
+                          const canSetTools = hasMcpTools(c);
                           return (
                             <div
                               key={c.connection_id}
