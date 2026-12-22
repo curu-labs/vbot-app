@@ -956,6 +956,7 @@ fn handle_update_request(
             }
             Err(_) => json_error(400, "version required"),
         },
+        ("POST", "/api/desktop/update/release-notes/claim") => json_ok(&controller.claim_release_notes()),
         ("POST", "/api/desktop/update/preferences") => {
             match serde_json::from_slice::<PrefReq>(body) {
                 Ok(req) => {
@@ -1350,6 +1351,9 @@ mod tests {
         }
         fn set_auto_update(&self, _on: bool) {}
         fn dismiss(&self, _version: &str) {}
+        fn claim_release_notes(&self) -> Option<update::PendingNotes> {
+            Some(update::PendingNotes { version: "2.0.0".into(), notes: "- hi".into() })
+        }
     }
 
     fn update_call(sup: &DesktopBotSupervisor, method: &str, path: &str, body: &[u8]) -> HttpResponseData {
@@ -1377,6 +1381,17 @@ mod tests {
         let ok = update_call(&sup, "POST", "/api/desktop/update/install", br#"{"version":"2.0.0"}"#);
         assert_eq!(ok.status_code, 200);
         assert!(fake.stopped.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn update_release_notes_claim_endpoint_returns_notes() {
+        let ws = TempDir::new().unwrap();
+        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
+        sup.set_update_controller(Arc::new(FakeUpdater { status: "idle", stopped: AtomicBool::new(false), fail_preflight: false }));
+        let resp = update_call(&sup, "POST", "/api/desktop/update/release-notes/claim", &[]);
+        let v: Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(v["version"], "2.0.0");
+        assert_eq!(v["notes"], "- hi");
     }
 
     #[test]

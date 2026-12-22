@@ -6,6 +6,8 @@ export interface DesktopUpdateState {
   status: UpdateStatus;
   currentVersion: string;
   newVersion: string | null;
+  /** newVersion 的 Release body（中英双段，见 pickReleaseNotes）。 */
+  notes: string | null;
   progress: { downloaded: number; total: number | null };
   runningTerminals: number;
   autoUpdate: boolean;
@@ -24,6 +26,24 @@ export const RELEASES_URL = 'https://github.com/curu-labs/vbot-app/releases/late
 export function openReleases(event: { preventDefault(): void }) {
   event.preventDefault();
   window.open(RELEASES_URL, '_blank', 'noopener,noreferrer');
+}
+
+export interface ReleaseNotes {
+  version: string;
+  notes: string;
+}
+
+/**
+ * Release body 约定为 `## 中文` + `## English` 两段（见 release-notes/）。按界面语言取一段，取不到就给全文。
+ * shortcut: 只认这两个固定标题，加第三种语言时在此扩展，并同步 scripts/check-release-notes.mjs。
+ */
+export function pickReleaseNotes(body: string, zh: boolean): string {
+  const parts = body.split(/^## (中文|English)[ \t]*$/m); // [前言, 标题, 正文, 标题, 正文…]
+  const want = zh ? '中文' : 'English';
+  for (let i = 1; i < parts.length; i += 2) {
+    if (parts[i] === want && parts[i + 1].trim()) return parts[i + 1].trim();
+  }
+  return body.trim();
 }
 
 export interface UpdateViewModel {

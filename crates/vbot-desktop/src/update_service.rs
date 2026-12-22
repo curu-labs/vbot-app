@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
-use vbot_desktop::update::{classify_chain, ensure_install_target, UpdateController, UpdateError, UpdateProgress, UpdateState};
+use vbot_desktop::update::{
+    classify_chain, ensure_install_target, take_notes, PendingNotes, UpdateController, UpdateError, UpdateProgress, UpdateState,
+};
 
 pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
@@ -21,6 +23,7 @@ struct Inner {
     update: Option<Update>,
     bytes: Option<Arc<Vec<u8>>>,
     auto_update: bool,
+    pending_notes: Option<PendingNotes>,
 }
 
 pub struct TauriUpdateController {
@@ -63,6 +66,7 @@ impl TauriUpdateController {
             auto_update: prefs["autoUpdate"].as_bool().unwrap_or(true),
             last_error: prefs["lastUpdateError"].as_str().map(str::to_string),
             last_error_kind: prefs["lastUpdateErrorKind"].as_str().map(str::to_string),
+            pending_notes: serde_json::from_value(prefs["pendingNotes"].clone()).ok(),
             ..Default::default()
         };
         Arc::new(Self { app, inner: Mutex::new(inner), prefs_file, log_file })
@@ -108,6 +112,7 @@ impl TauriUpdateController {
             "autoUpdate": inner.auto_update,
             "lastUpdateError": inner.last_error,
             "lastUpdateErrorKind": inner.last_error_kind,
+            "pendingNotes": inner.pending_notes,
         });
         let _ = std::fs::write(path, serde_json::to_string_pretty(&raw).unwrap_or_default());
     }
@@ -243,6 +248,7 @@ impl UpdateController for TauriUpdateController {
             status: g.status.clone(),
             current_version: self.app.package_info().version.to_string(),
             new_version: g.new_version.clone(),
+            notes: g.update.as_ref().and_then(|u| u.body.clone()),
             progress: g.progress.clone(),
             running_terminals: 0,
             auto_update: g.auto_update,
@@ -288,6 +294,9 @@ impl UpdateController for TauriUpdateController {
                 return Err(UpdateError::conflict("not_downloaded", "update has not been downloaded"));
             }
             g.status = "installing".into();
+            // Saved before install: the new version reads it after the restart (Windows relaunches via NSIS).
+            g.pending_notes = update.body.clone().map(|notes| PendingNotes { version: update.version.clone(), notes });
+            self.save_prefs(&g);
             (update, bytes)
         };
         // Step 2: stop() is irreversible, so any failure below must restart the whole app.
@@ -303,6 +312,7 @@ impl UpdateController for TauriUpdateController {
                 Ok(())
             }
             Err(error) => {
+                self.inner.lock().unwrap().pending_notes = None; // still on the old version; fail() saves
                 self.fail(format!("install error: {}", error_chain(&error)), "install");
                 self.app.restart();
             }
@@ -317,5 +327,15 @@ impl UpdateController for TauriUpdateController {
 
     fn dismiss(&self, version: &str) {
         self.inner.lock().unwrap().prompted = Some(version.to_string());
+    }
+
+    fn claim_release_notes(&self) -> Option<PendingNotes> {
+        let mut g = self.inner.lock().unwrap();
+        if g.pending_notes.is_none() {
+            return None;
+        }
+        let claimed = take_notes(&mut g.pending_notes, &self.app.package_info().version.to_string());
+        self.save_prefs(&g); // cleared before the dialog shows, so it can only show once
+        claimed
     }
 }

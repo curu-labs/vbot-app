@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { nextIncompatibleAction, pollIntervalMs, POLL_DOWNLOADING_MS, type DesktopUpdateState } from './desktopUpdateModel.ts';
+import { nextIncompatibleAction, pollIntervalMs, POLL_DOWNLOADING_MS, type DesktopUpdateState, type ReleaseNotes } from './desktopUpdateModel.ts';
 
 interface LocalApi {
   url?: string;
   token?: string;
 }
 
-async function call(api: LocalApi, path: string, body?: unknown): Promise<DesktopUpdateState> {
+async function call<T = DesktopUpdateState>(api: LocalApi, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${api.url}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json', 'X-VCoder-Desktop-Token': api.token ?? '' },
@@ -16,15 +16,24 @@ async function call(api: LocalApi, path: string, body?: unknown): Promise<Deskto
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error ?? `HTTP ${res.status}`);
   }
-  return (await res.json()) as DesktopUpdateState;
+  return (await res.json()) as T;
 }
 
 /** 轮询 Rust 侧更新状态（下载中 1s，其余 30s），并在 incompatible 时联动检查/下载。 */
 export function useDesktopUpdate(api: LocalApi, incompatible: boolean) {
   const [state, setState] = useState<DesktopUpdateState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [releaseNotes, setReleaseNotes] = useState<ReleaseNotes | null>(null);
   const lastCheckAt = useRef<number | null>(null);
   const enabled = Boolean(api.url && api.token);
+
+  // 更新后首次启动：Rust 侧读取即清除，所以只会弹一次；无控制器时返回的是 UpdateState（没有 notes），一并忽略。
+  useEffect(() => {
+    if (!enabled) return;
+    call<ReleaseNotes | null>(api, '/api/desktop/update/release-notes/claim', {})
+      .then((r) => { if (r?.version && r.notes) setReleaseNotes(r); })
+      .catch(() => { /* 浏览器开发或主机暂不可用 */ });
+  }, [api.url, api.token, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = useCallback(
     async (path: string, body?: unknown) => {
@@ -76,6 +85,8 @@ export function useDesktopUpdate(api: LocalApi, incompatible: boolean) {
   return {
     state,
     error,
+    releaseNotes,
+    closeReleaseNotes: () => setReleaseNotes(null),
     check: () => run('/api/desktop/update/check', {}),
     download: () => run('/api/desktop/update/download', {}),
     dismiss: (version: string) => run('/api/desktop/update/dismiss', { version }),

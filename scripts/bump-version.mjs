@@ -10,9 +10,10 @@
  *   node scripts/bump-version.mjs v0.1.2 --dry-run # 只显示将做的修改
  *   node scripts/bump-version.mjs --check          # 只检查三处是否一致
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { notesPath, TEMPLATE } from './check-release-notes.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const files = {
@@ -68,5 +69,11 @@ for (const [i, [label, file, re]] of rules.entries()) {
 if (dryRun) {
   console.log('（dry-run，未写入）');
 } else {
-  console.log(`\n下一步：\n  git add package.json crates/Cargo.toml crates/Cargo.lock\n  git commit -m "chore: release v${version}"\n  git tag v${version} && git push origin v${version}`);
+  const notes = notesPath(version);
+  if (!existsSync(notes)) {
+    mkdirSync(dirname(notes), { recursive: true });
+    writeFileSync(notes, TEMPLATE);
+    console.log(`已创建更新内容模板 release-notes/v${version}.md：请把中英文两段的 TODO 改成真实内容，否则发版会失败`);
+  }
+  console.log(`\n下一步：\n  git add package.json crates/Cargo.toml crates/Cargo.lock release-notes/v${version}.md\n  git commit -m "chore: release v${version}"\n  git tag v${version} && git push origin v${version}`);
 }

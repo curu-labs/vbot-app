@@ -35,6 +35,7 @@ jobs:
           jq -e '[.plugins.updater.endpoints[] | startswith("https://")] | all' "$CONF" >/dev/null || { echo "::error::updater endpoints must all be https://"; exit 1; }
           jq -e '(.plugins.updater.dangerousInsecureTransportProtocol // false) == false' "$CONF" >/dev/null || { echo "::error::dangerousInsecureTransportProtocol must be false/absent in release config"; exit 1; }
           jq -e '.plugins.updater.pubkey | test("^[A-Za-z0-9+/=]{20,}$")' "$CONF" >/dev/null || { echo "::error::updater pubkey is not set"; exit 1; }
+          node scripts/check-release-notes.mjs "$VER"
 
   verify:
     name: Verify Frontend & C2 Contract
@@ -119,6 +120,13 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
+      - name: Load release notes
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          { echo 'body<<NOTES_EOF'; cat "release-notes/${GITHUB_REF_NAME}.md"; echo; echo 'NOTES_EOF'; } >> "$GITHUB_OUTPUT"
+
       - name: Build and upload Tauri release artifacts
         uses: tauri-apps/tauri-action@v0
         env:
@@ -129,7 +137,8 @@ jobs:
           projectPath: crates/vbot-desktop
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: VBot ${{ github.ref_name }}
-          releaseBody: "See the assets below to download and install VBot for macOS or Windows."
+          # 手动触发（无 tag）时没有 release-notes 文件，退回占位文案。
+          releaseBody: ${{ steps.notes.outputs.body || 'See the assets below to download and install VBot for macOS or Windows.' }}
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
@@ -156,6 +165,7 @@ jobs:
           VER="${TAG#v}"
           [ "$(jq -r .version latest.json)" = "$VER" ] || { echo "::error::latest.json version != $VER"; exit 1; }
           [ -n "$(jq -r '.notes // ""' latest.json)" ] || { echo "::error::latest.json notes is empty"; exit 1; }
+          jq -e '.notes | test("(?m)^## 中文") and test("(?m)^## English")' latest.json >/dev/null || { echo "::error::latest.json notes must have ## 中文 and ## English sections"; exit 1; }
           for P in darwin-aarch64 darwin-x86_64 windows-x86_64; do
             URL=$(jq -r --arg p "$P" '.platforms[$p].url // ""' latest.json)
             SIG=$(jq -r --arg p "$P" '.platforms[$p].signature // ""' latest.json)

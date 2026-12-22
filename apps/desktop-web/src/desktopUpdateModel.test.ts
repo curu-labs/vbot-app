@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { aboutRow, updateErrorText, buildViewModel, nextIncompatibleAction, INCOMPATIBLE_RECHECK_MS, type DesktopUpdateState } from './desktopUpdateModel.ts';
+import { aboutRow, updateErrorText, buildViewModel, nextIncompatibleAction, pickReleaseNotes, INCOMPATIBLE_RECHECK_MS, type DesktopUpdateState } from './desktopUpdateModel.ts';
 
 const base: DesktopUpdateState = {
-  supported: true, status: 'downloaded', currentVersion: '0.1.2', newVersion: '0.1.3',
+  supported: true, status: 'downloaded', currentVersion: '0.1.2', newVersion: '0.1.3', notes: null,
   progress: { downloaded: 0, total: null }, runningTerminals: 0, autoUpdate: true, shouldPrompt: true, lastError: null, lastErrorKind: null,
 };
+
+describe('pickReleaseNotes', () => {
+  const body = '## 中文\r\n- 修复崩溃\r\n\r\n## English\r\n- Fix crash\r\n';
+  it('按界面语言取对应段落（含 CRLF）', () => {
+    assert.equal(pickReleaseNotes(body, true), '- 修复崩溃');
+    assert.equal(pickReleaseNotes(body, false), '- Fix crash');
+  });
+  it('没有标题或目标段为空时给全文', () => {
+    assert.equal(pickReleaseNotes('- plain\n', true), '- plain');
+    assert.equal(pickReleaseNotes('## 中文\n\n## English\n- only en\n', true), '## 中文\n\n## English\n- only en');
+  });
+});
 
 describe('buildViewModel', () => {
   it('不支持时不显示任何 UI', () => {

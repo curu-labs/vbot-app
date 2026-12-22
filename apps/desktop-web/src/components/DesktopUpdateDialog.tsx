@@ -1,7 +1,8 @@
 import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
 import { Button } from '@vbot/ui/components/button';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
-import { openReleases, RELEASES_URL, updateErrorText, type DesktopUpdateState, type UpdateViewModel } from '../desktopUpdateModel.ts';
+import { MarkdownContent } from '@vbot/ui/components/MarkdownContent';
+import { openReleases, pickReleaseNotes, RELEASES_URL, updateErrorText, type DesktopUpdateState, type UpdateViewModel } from '../desktopUpdateModel.ts';
 
 interface Props {
   state: DesktopUpdateState;
@@ -39,6 +40,11 @@ export function DesktopUpdateDialog({ state, vm, incompatible, error, onInstall,
             </p>
           )}
           {message && <p role="alert" className="text-destructive">{message}</p>}
+          {state.notes && (
+            <div className="max-h-[40vh] overflow-y-auto text-foreground">
+              <MarkdownContent content={pickReleaseNotes(state.notes, zh)} />
+            </div>
+          )}
           <a href={RELEASES_URL} onClick={openReleases} className="underline">
             {vm.showManualDownload ? (zh ? '下载失败？手动下载安装包' : 'Download failed? Get the installer manually') : (zh ? '查看更新内容' : 'View release notes')}
           </a>

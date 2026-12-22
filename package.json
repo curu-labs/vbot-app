@@ -1,6 +1,6 @@
 {
   "name": "vbot-app",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "VBot Tauri 2 Desktop Workbench & Embedded Local Rust Runner",

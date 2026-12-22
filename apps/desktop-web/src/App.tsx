@@ -24,6 +24,7 @@ import { DesktopCommandPalette } from './components/DesktopCommandPalette';
 import { DesktopTakeoverModal } from './components/DesktopTakeoverModal.tsx';
 import { PendingInboxModal } from './components/PendingInboxModal.tsx';
 import { DesktopUpdateDialog } from './components/DesktopUpdateDialog.tsx';
+import { ReleaseNotesDialog } from './components/ReleaseNotesDialog.tsx';
 import { ContractTooNewBanner } from './components/ContractTooNewBanner.tsx';
 import { useDesktopUpdate } from './useDesktopUpdate.ts';
 import { buildViewModel } from './desktopUpdateModel.ts';
@@ -840,6 +841,8 @@ function App() {
             onPostpone={(v) => void desktopUpdate.dismiss(v)}
           />
         )}
+
+        <ReleaseNotesDialog release={desktopUpdate.releaseNotes} onClose={desktopUpdate.closeReleaseNotes} />
 
         <DesktopCommandPalette
           controller={controller}
