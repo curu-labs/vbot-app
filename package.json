@@ -20,6 +20,7 @@
     "dev:web": "pnpm -C apps/desktop-web dev",
     "build:app": "node scripts/tauri-desktop.mjs build",
     "bundle:app": "node scripts/tauri-desktop.mjs bundle",
+    "bump": "node scripts/bump-version.mjs",
     "dev:app": "node scripts/tauri-desktop.mjs dev",
     "start:app": "node scripts/tauri-desktop.mjs start"
   },
