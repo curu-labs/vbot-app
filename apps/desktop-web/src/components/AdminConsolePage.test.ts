@@ -184,13 +184,19 @@ test('hub card shows the live commit and last error from hub_status', async (t) 
     optimizeDeps: { noDiscovery: true },
   });
   t.after(() => vite.close());
-  const { AdminHubCard, hubVersionLabel } = await vite.ssrLoadModule('/src/components/AdminHubCard.tsx') as typeof import('./AdminHubCard.tsx');
+  const { AdminHubCard, hubVersionLabel, hubAutoPullPaused } = await vite.ssrLoadModule('/src/components/AdminHubCard.tsx') as typeof import('./AdminHubCard.tsx');
   assert.equal(hubVersionLabel({ configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 }), 'Not synced yet');
   const status = {
     configured: true, templates_updated: 1, skills_updated: 2, apps_updated: 3,
     synced_repo: 'curu-labs/vbot-hub', synced_ref: 'main', synced_commit: '3e01202355c866b0', synced_at_ms: 1,
     last_synced_at_ms: 2, last_error: '校验未通过: x',
   };
+  // 已保存的仓库+分支与线上版本一致才自动拉取；换了分支但没手动同步过则暂停；间隔为 0 不算暂停。
+  const settings = { repo: 'curu-labs/vbot-hub', ref: 'main', poll_interval_sec: 60, token_configured: false };
+  assert.equal(hubAutoPullPaused(settings, status), false);
+  assert.equal(hubAutoPullPaused({ ...settings, ref: 'core/syf' }, status), true);
+  assert.equal(hubAutoPullPaused({ ...settings, ref: 'core/syf', poll_interval_sec: 0 }, status), false);
+  assert.equal(hubAutoPullPaused({ ...settings, repo: '' }, undefined), false);
   const html = renderToStaticMarkup(createElement(AdminHubCard, {
     api: createFakeApi({}).api, status, busy: false, run() {},
   }));

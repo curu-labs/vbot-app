@@ -23,6 +23,15 @@ export function hubVersionLabel(st: HubSyncStatusInfo | undefined): string {
   return `${st.synced_repo}@${st.synced_ref || 'main'} · ${(st.synced_commit || '').slice(0, 7) || '—'}`;
 }
 
+/**
+ * 自动拉取是否因"新仓库/分支还没手动同步过"而暂停，条件与服务端定时器一致
+ * （docs/design/hub-remote-sync.md §6.4）。间隔为 0 时本来就不自动拉，不算暂停。
+ */
+export function hubAutoPullPaused(saved: HubSettingsInfo | null, status: HubSyncStatusInfo | undefined): boolean {
+  if (!saved?.repo || saved.poll_interval_sec <= 0) return false;
+  return status?.synced_repo !== saved.repo || status?.synced_ref !== saved.ref;
+}
+
 export interface AdminHubCardProps {
   api: ApiClient;
   /** 来自概览接口的 hub_status，父组件在每次操作后刷新。 */
@@ -108,6 +117,15 @@ export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardP
   const expiresMs = status?.token_expires_at ? Date.parse(status.token_expires_at) : NaN;
   const tokenExpiring = Number.isFinite(expiresMs) && expiresMs - Date.now() < TOKEN_WARN_MS;
   const tokenWillClear = saved?.token_configured && !token.trim();
+  // 与服务端定时器的条件一致：已保存的仓库+分支必须手动同步成功过一次，才会自动拉取。
+  const paused = hubAutoPullPaused(saved, status);
+  const autoPull = !saved?.repo
+    ? t('AdminHub.AutoPullOff')
+    : saved.poll_interval_sec === 0
+      ? t('AdminHub.AutoPullManual')
+      : paused
+        ? t('AdminHub.AutoPullPaused')
+        : t('AdminHub.AutoPullEvery', [saved.poll_interval_sec]);
   const row = 'flex justify-between gap-4 border-b border-border/60 pb-2';
 
   return (
@@ -118,6 +136,11 @@ export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardP
           <p className="m-0 mt-1 text-xs text-muted-foreground">{t('AdminHub.Desc')}</p>
         </div>
         {loadErr && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{loadErr}</div>}
+        {paused && saved && (
+          <div role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+            {t('AdminHub.PausedHint', [`${saved.repo}@${saved.ref}`])}
+          </div>
+        )}
         <label className="block space-y-1 text-xs">
           <span className="font-medium text-foreground">{t('AdminHub.Repo')}</span>
           <Input value={repo} placeholder="curu-labs/vbot-hub" disabled={busy || !saved} onChange={(e) => setRepo(e.target.value)} className="font-mono text-xs" />
@@ -182,6 +205,10 @@ export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardP
             ) : null}
             {status?.last_error && <div className="text-destructive">{status.last_error}</div>}
           </dd>
+        </div>
+        <div className={row}>
+          <dt className="text-muted-foreground">{t('AdminHub.AutoPull')}</dt>
+          <dd className={paused ? 'm-0 text-right text-warning' : 'm-0 text-right'}>{autoPull}</dd>
         </div>
         <div className={row}>
           <dt className="text-muted-foreground">{t('AdminHub.LastCheck')}</dt>
