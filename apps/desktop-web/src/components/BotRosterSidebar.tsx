@@ -303,8 +303,13 @@ export function BotRosterSidebar({
             {theme === 'dark' ? <Sun /> : <Moon />}
           </button>
           <DropdownMenu>
-            <DropdownMenuTrigger className={iconButton} title={userLabel} aria-label={zh ? '个人菜单' : 'Account menu'}>
+            <DropdownMenuTrigger
+              className={cn(iconButton, 'relative')}
+              title={userLabel}
+              aria-label={(zh ? '个人菜单' : 'Account menu') + (updateBadge ? (zh ? '（有可用更新）' : ' (update available)') : '')}
+            >
               {collapsed ? userAvatar : <Ellipsis />}
+              {updateBadge && <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary ring-2 ring-sidebar" aria-hidden />}
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-64 rounded-xl p-1">
               <div className="flex items-baseline justify-between gap-2 px-2.5 pt-1.5 pb-2">

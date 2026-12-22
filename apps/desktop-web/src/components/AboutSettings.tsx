@@ -6,6 +6,7 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { aboutRow, openReleases, RELEASES_URL, updateErrorText } from '../desktopUpdateModel.ts';
 import type { useDesktopUpdate } from '../useDesktopUpdate.ts';
 import { Card, Row } from './AppearanceSettings.tsx';
+import appIcon from '../../../../crates/vbot-desktop/icons/source/app.svg'; // 与桌面壳图标同一份母版
 
 /** 参考 DS Bot 的「关于」页：版本名片、更新行（说明 + 唯一主操作）、自动更新开关、链接。 */
 export function AboutSettings({ update }: { update: ReturnType<typeof useDesktopUpdate> }) {
@@ -31,7 +32,7 @@ export function AboutSettings({ update }: { update: ReturnType<typeof useDesktop
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3.5 rounded-xl border border-border bg-card p-4">
-        <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-xl bg-primary text-xl font-semibold text-primary-foreground">V</span>
+        <img src={appIcon} alt="" aria-hidden className="size-14 shrink-0" />
         <div className="min-w-0">
           <div className="text-base font-semibold leading-snug">VBot</div>
           <div className="text-xs tabular-nums text-muted-foreground">

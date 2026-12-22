@@ -5,12 +5,14 @@
  *   crates/Cargo.toml               [workspace.package] version
  *   crates/Cargo.lock               name = "vbot-desktop" 条目的 version（构建使用 --locked）
  *
+ * 同时创建 release-notes/vX.Y.Z.md 模板，并删除 release-notes/ 里其他版本的文件。
+ *
  * 用法：
  *   node scripts/bump-version.mjs 0.1.2            # 修改
  *   node scripts/bump-version.mjs v0.1.2 --dry-run # 只显示将做的修改
  *   node scripts/bump-version.mjs --check          # 只检查三处是否一致
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { notesPath, TEMPLATE } from './check-release-notes.mjs';
@@ -66,14 +68,25 @@ for (const [i, [label, file, re]] of rules.entries()) {
   if (!dryRun) writeFileSync(file, text.replace(re, `$1${version}$3`));
 }
 
+// 只留本次发版的更新内容：其他版本的内容已在各自的 GitHub Release 和 git 历史里。
+const notes = notesPath(version);
+const notesDir = dirname(notes);
+const stale = existsSync(notesDir)
+  ? readdirSync(notesDir).filter((f) => /^v\d+\.\d+\.\d+\.md$/.test(f) && f !== `v${version}.md`)
+  : [];
+
 if (dryRun) {
+  for (const f of stale) console.log(`将删除 release-notes/${f}`);
   console.log('（dry-run，未写入）');
 } else {
-  const notes = notesPath(version);
   if (!existsSync(notes)) {
-    mkdirSync(dirname(notes), { recursive: true });
+    mkdirSync(notesDir, { recursive: true });
     writeFileSync(notes, TEMPLATE);
     console.log(`已创建更新内容模板 release-notes/v${version}.md：请把中英文两段的 TODO 改成真实内容，否则发版会失败`);
   }
-  console.log(`\n下一步：\n  git add package.json crates/Cargo.toml crates/Cargo.lock release-notes/v${version}.md\n  git commit -m "chore: release v${version}"\n  git tag v${version} && git push origin v${version}`);
+  for (const f of stale) {
+    rmSync(resolve(notesDir, f));
+    console.log(`已删除 release-notes/${f}`);
+  }
+  console.log(`\n下一步：\n  git add package.json crates/Cargo.toml crates/Cargo.lock release-notes\n  git commit -m "chore: release v${version}"\n  git tag v${version} && git push origin v${version}`);
 }
