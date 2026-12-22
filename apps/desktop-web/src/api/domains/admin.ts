@@ -18,6 +18,12 @@ export const getAdminHubStatus = (api: ApiClient) => api.unwrap(api.GET('/api/v1
 
 export const syncAdminHub = (api: ApiClient) => api.unwrap(api.POST('/api/v1/admin/hub/sync'));
 
+/** Hub 远程同步设置；令牌只写不读，响应里只有 token_configured。 */
+export const getAdminHubSettings = (api: ApiClient) => api.unwrap(api.GET('/api/v1/admin/hub/settings'));
+
+export const saveAdminHubSettings = (api: ApiClient, body: Schemas['SaveHubSettingsRequest']) =>
+  api.unwrap(api.PUT('/api/v1/admin/hub/settings', { body }));
+
 // ---- 用户 ----
 
 export const createAdminUser = (api: ApiClient, body: Schemas['AdminCreateUserRequest']) =>

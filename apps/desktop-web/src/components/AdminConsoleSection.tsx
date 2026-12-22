@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { BotAvatar } from './BotAvatar.tsx';
+import { hubVersionLabel } from './AdminHubCard.tsx';
 import { Button } from '@vbot/ui/components/button';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
@@ -585,9 +586,9 @@ export function AdminConsoleSection({
       {!controlledSection && adminData.hub_status?.configured && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs">
           <div className="min-w-0">
-            <div className="font-medium text-foreground">{zh ? '外部 VBot Hub 热同步目录' : 'External VBot Hub hot-sync directory'}</div>
+            <div className="font-medium text-foreground">{zh ? '外部 VBot Hub' : 'External VBot Hub'}</div>
             <div className="truncate font-mono text-2xs text-muted-foreground">
-              {adminData.hub_status.hub_dir || (zh ? '已配置外部 Hub 目录' : 'External hub directory configured')}
+              {hubVersionLabel(adminData.hub_status, zh)}
               {adminData.hub_status.last_error ? ` · ${zh ? '错误' : 'Error'}: ${adminData.hub_status.last_error}` : ''}
             </div>
           </div>

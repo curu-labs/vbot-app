@@ -36,6 +36,8 @@ export const POLICIES: PolicyTable = {
   '/api/v1/market/templates/{id}/import': { post: { timeoutMs: COLD_START_TIMEOUT_MS } },
   '/api/v1/imports/grok/import': { post: { timeoutMs: COLD_START_TIMEOUT_MS } },
   '/api/v1/bots/{botID}/upload': { post: { timeoutMs: UPLOAD_TIMEOUT_MS } },
+  // 服务端要从 GitHub 下载（最长 60 秒）再写库。
+  '/api/v1/admin/hub/sync': { post: { timeoutMs: 120_000 } },
   // 发消息带 client_message_id，服务端按它去重（DeliverFromUser 的 DedupeKey），重发不会产生重复消息。
   '/api/v1/sessions/{id}/turns': { post: { retry: true } },
   // 事件流由 sessionStream 自己负责退避重连，客户端层不再叠加重试。
