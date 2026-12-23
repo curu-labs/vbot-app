@@ -5,6 +5,7 @@
 pub mod pty_service;
 pub mod workspace_ops;
 pub mod connection_config;
+pub mod update;
 
 use connection_config::{DesktopConnectionConfig, persist_connection};
 use pty_service::{DesktopPtyBroker, PtyCreateRequest};
@@ -121,6 +122,7 @@ pub struct DesktopBotSupervisor {
     bot_enabled: Arc<AtomicBool>,
     connected: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
+    update_controller: Arc<RwLock<Option<Arc<dyn update::UpdateController>>>>,
 }
 
 impl DesktopBotSupervisor {
@@ -160,6 +162,7 @@ impl DesktopBotSupervisor {
             bot_enabled,
             connected: Arc::new(AtomicBool::new(false)),
             shutdown: Arc::new(AtomicBool::new(false)),
+            update_controller: Arc::new(RwLock::new(None)),
         })
     }
 
@@ -174,6 +177,15 @@ impl DesktopBotSupervisor {
 
     pub fn state_store(&self) -> &DesktopStateStore {
         &self.state_store
+    }
+
+    /// Installed by the Tauri shell; browser/headless hosts leave it unset (updates unsupported).
+    pub fn set_update_controller(&self, controller: Arc<dyn update::UpdateController>) {
+        *self.update_controller.write().unwrap() = Some(controller);
+    }
+
+    fn update_controller(&self) -> Option<Arc<dyn update::UpdateController>> {
+        self.update_controller.read().unwrap().clone()
     }
 
     pub fn pty_broker(&self) -> &DesktopPtyBroker {
@@ -752,6 +764,11 @@ pub fn handle_desktop_http_request(
             json_ok(&json!({ "items": items }))
         }
 
+        // ── Auto update (controller injected by the Tauri shell) ─────────────
+        (_, p) if p.starts_with("/api/desktop/update/") => {
+            handle_update_request(method, p, body, supervisor)
+        }
+
         // ── Static Desktop Workbench / Web Bot Assets ────────────────────────
         ("GET", _) => serve_ui_asset(path, supervisor),
         _ => json_error(405, "method not allowed"),
@@ -891,6 +908,86 @@ fn mime_for_path(path: &Path) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "wasm" => "application/wasm",
         _ => "application/octet-stream",
+    }
+}
+
+fn update_state_json(
+    supervisor: &DesktopBotSupervisor,
+    controller: &dyn update::UpdateController,
+) -> update::UpdateState {
+    let mut state = controller.state();
+    state.running_terminals = supervisor.pty_broker().count() + supervisor.status().active_executions;
+    state
+}
+
+fn handle_update_request(
+    method: &str,
+    path: &str,
+    body: &[u8],
+    supervisor: &DesktopBotSupervisor,
+) -> HttpResponseData {
+    let Some(controller) = supervisor.update_controller() else {
+        return json_ok(&update::UpdateState::unsupported());
+    };
+    let controller = controller.as_ref();
+    #[derive(Deserialize)]
+    struct VersionReq {
+        version: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PrefReq {
+        auto_update: bool,
+    }
+    match (method, path) {
+        ("GET", "/api/desktop/update/state") => json_ok(&update_state_json(supervisor, controller)),
+        ("POST", "/api/desktop/update/check") => {
+            controller.check();
+            json_ok(&update_state_json(supervisor, controller))
+        }
+        ("POST", "/api/desktop/update/download") => {
+            controller.download();
+            json_ok(&update_state_json(supervisor, controller))
+        }
+        ("POST", "/api/desktop/update/dismiss") => match serde_json::from_slice::<VersionReq>(body) {
+            Ok(req) => {
+                controller.dismiss(&req.version);
+                json_ok(&update_state_json(supervisor, controller))
+            }
+            Err(_) => json_error(400, "version required"),
+        },
+        ("POST", "/api/desktop/update/release-notes/claim") => json_ok(&controller.claim_release_notes()),
+        ("POST", "/api/desktop/update/preferences") => {
+            match serde_json::from_slice::<PrefReq>(body) {
+                Ok(req) => {
+                    controller.set_auto_update(req.auto_update);
+                    json_ok(&update_state_json(supervisor, controller))
+                }
+                Err(_) => json_error(400, "autoUpdate required"),
+            }
+        }
+        ("POST", "/api/desktop/update/install") => {
+            let Ok(req) = serde_json::from_slice::<VersionReq>(body) else {
+                return json_error(400, "version required");
+            };
+            let state = controller.state();
+            if !state.supported
+                || state.status != "downloaded"
+                || state.new_version.as_deref() != Some(req.version.as_str())
+            {
+                return json_error(409, "no downloaded update matches the requested version");
+            }
+            match controller.install_and_restart(&|| supervisor.stop()) {
+                Ok(()) => json_ok(&json!({ "ok": true })),
+                Err(error) => HttpResponseData {
+                    status_code: error.status_code,
+                    content_type: "application/json",
+                    body: serde_json::to_vec(&json!({ "error": error.message, "code": error.code }))
+                        .unwrap_or_default(),
+                },
+            }
+        }
+        _ => json_error(404, "unknown update endpoint"),
     }
 }
 
@@ -1226,6 +1323,86 @@ mod tests {
             web_dist_dir: None,
             state_config_file: None,
         }).unwrap()
+    }
+
+    struct FakeUpdater {
+        status: &'static str,
+        stopped: std::sync::atomic::AtomicBool,
+        fail_preflight: bool,
+    }
+
+    impl update::UpdateController for FakeUpdater {
+        fn state(&self) -> update::UpdateState {
+            let mut s = update::UpdateState::unsupported();
+            s.supported = true;
+            s.status = self.status.into();
+            s.new_version = Some("2.0.0".into());
+            s
+        }
+        fn check(&self) {}
+        fn download(&self) {}
+        fn install_and_restart(&self, stop: &dyn Fn()) -> Result<(), update::UpdateError> {
+            if self.fail_preflight {
+                return Err(update::UpdateError::conflict("install_target_readonly", "ro"));
+            }
+            stop();
+            self.stopped.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        fn set_auto_update(&self, _on: bool) {}
+        fn dismiss(&self, _version: &str) {}
+        fn claim_release_notes(&self) -> Option<update::PendingNotes> {
+            Some(update::PendingNotes { version: "2.0.0".into(), notes: "- hi".into() })
+        }
+    }
+
+    fn update_call(sup: &DesktopBotSupervisor, method: &str, path: &str, body: &[u8]) -> HttpResponseData {
+        handle_desktop_http_request(method, path, body, sup, "http://127.0.0.1:1")
+    }
+
+    #[test]
+    fn update_endpoints_unsupported_without_controller() {
+        let ws = TempDir::new().unwrap();
+        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
+        let resp = update_call(&sup, "GET", "/api/desktop/update/state", &[]);
+        let v: Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(v["supported"], false);
+    }
+
+    #[test]
+    fn update_install_requires_matching_downloaded_version() {
+        let ws = TempDir::new().unwrap();
+        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
+        let fake = Arc::new(FakeUpdater { status: "downloaded", stopped: AtomicBool::new(false), fail_preflight: false });
+        sup.set_update_controller(fake.clone());
+        let wrong = update_call(&sup, "POST", "/api/desktop/update/install", br#"{"version":"1.0.0"}"#);
+        assert_eq!(wrong.status_code, 409);
+        assert!(!fake.stopped.load(Ordering::Relaxed));
+        let ok = update_call(&sup, "POST", "/api/desktop/update/install", br#"{"version":"2.0.0"}"#);
+        assert_eq!(ok.status_code, 200);
+        assert!(fake.stopped.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn update_release_notes_claim_endpoint_returns_notes() {
+        let ws = TempDir::new().unwrap();
+        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
+        sup.set_update_controller(Arc::new(FakeUpdater { status: "idle", stopped: AtomicBool::new(false), fail_preflight: false }));
+        let resp = update_call(&sup, "POST", "/api/desktop/update/release-notes/claim", &[]);
+        let v: Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(v["version"], "2.0.0");
+        assert_eq!(v["notes"], "- hi");
+    }
+
+    #[test]
+    fn update_install_preflight_failure_does_not_stop_host() {
+        let ws = TempDir::new().unwrap();
+        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
+        let fake = Arc::new(FakeUpdater { status: "downloaded", stopped: AtomicBool::new(false), fail_preflight: true });
+        sup.set_update_controller(fake.clone());
+        let resp = update_call(&sup, "POST", "/api/desktop/update/install", br#"{"version":"2.0.0"}"#);
+        assert_eq!(resp.status_code, 409);
+        assert!(!sup.shutdown.load(Ordering::Relaxed));
     }
 
     #[test]
