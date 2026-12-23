@@ -1043,8 +1043,8 @@ export function AdminConsoleSection({
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   >
                     <option value="mcp_http">Streamable HTTP MCP (mcp_http)</option>
-                    <option value="github">GitHub (github)</option>
-                    <option value="gitea">Gitea (gitea)</option>
+                    <option value="github">GitHub API (github)</option>
+                    <option value="gitea">Gitea API (gitea)</option>
                   </select>
                 </div>
               </div>
@@ -1058,8 +1058,7 @@ export function AdminConsoleSection({
                     type="text"
                     value={appDraft.endpoint_url}
                     onChange={(e) => setAppDraft({ ...appDraft, endpoint_url: e.target.value })}
-                    placeholder={appDraft.kind === 'github' ? 'https://api.githubcopilot.com/mcp/'
-                      : appDraft.kind === 'gitea' ? 'https://gitea.example.com/mcp' : 'https://mcp.example.com/mcp'}
+                    placeholder="https://mcp.example.com/mcp"
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                   />
                 </div>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AppConnectionItem, BotGrantViewItem, BotSummary, RemoteMcpToolItem } from '../botClient.ts';
-import { connectionAccess, connectionIssue, connectionPayload, effectiveToolMode, grantConfirmation, grantPayload, hasMcpTools, withToolMode } from './appPermissions.ts';
+import { connectionAccess, connectionIssue, connectionPayload, effectiveToolMode, grantConfirmation, grantPayload, withToolMode } from './appPermissions.ts';
 
 const bots = ['whale', 'turtle', 'shark'].map((bot_id) => ({ bot_id, name: bot_id } as BotSummary));
 // 测试只关心与权限判断相关的字段，其余契约必填字段省略。
@@ -74,16 +74,4 @@ test('a failed discovery suggests refresh, expired credentials suggest reconnect
   assert.doesNotMatch(connectionIssue({ ...connection, status: 'error' }, true), /重新连接/);
   assert.match(connectionIssue({ ...connection, status: 'expired' }, false), /Reconnect/);
   assert.equal(connectionIssue(connection, true), '');
-});
-
-test('GitHub/Gitea connections on an MCP address expose MCP tools, legacy REST addresses do not', () => {
-  const has = (kind: AppConnectionItem['kind'], endpoint_url: string) => hasMcpTools({ kind, endpoint_url });
-  assert.equal(has('mcp_http', 'https://tracker.example.com/rpc'), true);
-  assert.equal(has('github', 'https://api.githubcopilot.com/mcp/'), true);
-  assert.equal(has('github', 'https://api.githubcopilot.com/mcp/readonly'), true);
-  assert.equal(has('gitea', 'https://gitea.example.com/mcp'), true);
-  assert.equal(has('github', 'https://api.github.com'), false);
-  assert.equal(has('gitea', 'https://gitea.example.com/mcpx'), false);
-  assert.equal(has('coder', 'https://coder.example.com/mcp'), false);
-  assert.equal(has('gitea', ''), false);
 });

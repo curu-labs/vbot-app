@@ -2148,7 +2148,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 立即从 GitHub 拉取 Hub 并同步（内容未变化也会执行；另一次同步进行中返回 409，未配置仓库返回 400） */
+        /** 立即从 GitHub 拉取 Hub 并同步（内容未变化也会执行；另一次同步进行中或设置在同步期间被修改返回 409，未配置仓库返回 400） */
         post: operations["syncAdminHub"];
         delete?: never;
         options?: never;
@@ -3262,11 +3262,6 @@ export interface components {
             slug?: string;
             /** @enum {string} */
             kind?: "mcp_http" | "github" | "gitea" | "coder";
-            /**
-             * @description github/gitea 填平台的 MCP 地址（路径含 `/mcp`，如 `https://api.githubcopilot.com/mcp/`、`https://gitea.example.com/mcp`）时，
-             *     同一连接同时提供 MCP 工具和内置代码平台工具（REST 地址自动推出：GitHub 为 `https://api.github.com`，Gitea 为站点地址加 `/api/v1`）；
-             *     填 REST 地址则只提供内置代码平台工具。
-             */
             endpoint_url?: string;
             auth_header?: string;
             auth_prefix?: string;

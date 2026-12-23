@@ -18,7 +18,7 @@ import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel } from './botIdentity.ts';
 import { ConfirmAction } from './ConfirmAction';
 import { CustomMcpDialog } from './CustomMcpDialog.tsx';
-import { connectionAccess, connectionIssue, effectiveToolMode, grantConfirmation, hasMcpTools, type GrantsByBot } from './appPermissions.ts';
+import { connectionAccess, connectionIssue, effectiveToolMode, grantConfirmation, type GrantsByBot } from './appPermissions.ts';
 import { ToolPermDialog } from './ToolPermRow.tsx';
 
 interface AppsModalProps {
@@ -464,7 +464,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
           ))}
         </div>
       </section>
-      {!view.choose && hasMcpTools(connection) && connection.status !== 'expired' && (
+      {!view.choose && connection.kind === 'mcp_http' && connection.status !== 'expired' && (
         <section>
           <Button variant="link" className="px-0" size="sm" disabled={busy} onClick={() => { setToolsOpen(true); void loadTools(connection.connection_id); }}>
             {zh ? '查看工具权限' : 'View tool permissions'}{tools ? ` (${tools.length})` : ''}

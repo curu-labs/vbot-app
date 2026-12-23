@@ -3,4 +3,4 @@
  * 重新生成：pnpm gen:api
  */
 /** 本客户端构建时所依据的 C2 契约版本（openapi.yaml 的 info.version）。 */
-export const CONTRACT_VERSION = '3.2.0';
+export const CONTRACT_VERSION = '3.3.0';
