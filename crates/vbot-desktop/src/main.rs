@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::process::Command;
 #[cfg(feature = "tauri-shell")]
 mod tauri_shell;
+#[cfg(feature = "tauri-shell")]
+mod update_service;
 use vbot_desktop::{
     serve_local_desktop_http, DesktopBotSupervisor, DesktopShellConfig,
 };
