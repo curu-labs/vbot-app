@@ -109,12 +109,17 @@ function main() {
   }
 
   try {
-    if (!['build', 'start', 'dev'].includes(mode)) throw new Error('Expected build, start, or dev');
+    if (!['build', 'bundle', 'start', 'dev'].includes(mode)) throw new Error('Expected build, bundle, start, or dev');
     // dev：首次构建与后续 watch 都带上自动刷新标记，窗口才能在第一次改动时就刷新。
     if (mode === 'dev') process.env.VBOT_LIVE_RELOAD = '1';
     runPnpm(['run', 'build']);
     if (mode === 'build') {
       runPnpm(['exec', 'tauri', 'build', '--features', 'tauri-shell,custom-protocol', '--no-bundle', ...args, '--', '--locked'], desktop);
+    } else if (mode === 'bundle') {
+      // 出安装包（NSIS/dmg/app）。createUpdaterArtifacts 需要签名私钥；本地没有时自动关掉，只产出安装包。
+      const needsKey = !process.env.TAURI_SIGNING_PRIVATE_KEY && !process.env.TAURI_SIGNING_PRIVATE_KEY_PATH;
+      const extra = needsKey ? ['--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } })] : [];
+      runPnpm(['exec', 'tauri', 'build', '--features', 'tauri-shell,custom-protocol', ...extra, ...args, '--', '--locked'], desktop);
     } else if (mode === 'start') {
       runBin('cargo', ['build', '--locked', '--manifest-path', 'crates/Cargo.toml', '-p', 'vbot-desktop', '--features', 'tauri-shell']);
       const executable = resolve(root, 'crates/target/debug', process.platform === 'win32' ? 'vbot-desktop.exe' : 'vbot-desktop');

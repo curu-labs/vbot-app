@@ -10,8 +10,37 @@ permissions:
   contents: write
 
 jobs:
+  check-version:
+    name: Check tag matches package version
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tag, versions, signing secrets and updater config
+        env:
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag '$TAG' must look like v1.2.3 (no pre-release suffix)"; exit 1; }
+          VER="${TAG#v}"
+          PKG=$(jq -r .version package.json)
+          CARGO=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version[[:space:]]*=/{split($0,a,"\"");print a[2];exit}' crates/Cargo.toml)
+          [ -n "$CARGO" ] || { echo "::error::cannot read [workspace.package] version from crates/Cargo.toml"; exit 1; }
+          [ "$PKG" = "$VER" ]   || { echo "::error::package.json is $PKG but tag is $VER"; exit 1; }
+          [ "$CARGO" = "$VER" ] || { echo "::error::crates/Cargo.toml is $CARGO but tag is $VER"; exit 1; }
+          [ -n "$SIGNING_KEY" ] && [ -n "$SIGNING_PASSWORD" ] || { echo "::error::updater signing secrets are missing"; exit 1; }
+          CONF=crates/vbot-desktop/tauri.conf.json
+          jq -e '[.plugins.updater.endpoints[] | startswith("https://")] | all' "$CONF" >/dev/null || { echo "::error::updater endpoints must all be https://"; exit 1; }
+          jq -e '(.plugins.updater.dangerousInsecureTransportProtocol // false) == false' "$CONF" >/dev/null || { echo "::error::dangerousInsecureTransportProtocol must be false/absent in release config"; exit 1; }
+          jq -e '.plugins.updater.pubkey | test("^[A-Za-z0-9+/=]{20,}$")' "$CONF" >/dev/null || { echo "::error::updater pubkey is not set"; exit 1; }
+          node scripts/check-release-notes.mjs "$VER"
+
   verify:
     name: Verify Frontend & C2 Contract
+    needs: check-version
+    if: ${{ !cancelled() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,7 +78,8 @@ jobs:
 
   publish-tauri:
     name: Build Tauri (${{ matrix.platform }})
-    needs: verify
+    needs: [check-version, verify]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,22 +90,12 @@ jobs:
           - platform: macos-x64
             runner: macos-latest
             target: x86_64-apple-darwin
-          - platform: linux-x64
-            runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
           - platform: windows-x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Linux Tauri system libraries
-        if: matrix.runner == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - uses: pnpm/action-setup@v4
         with:
@@ -100,15 +120,56 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
+      - name: Load release notes
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          { echo 'body<<NOTES_EOF'; cat "release-notes/${GITHUB_REF_NAME}.md"; echo; echo 'NOTES_EOF'; } >> "$GITHUB_OUTPUT"
+
       - name: Build and upload Tauri release artifacts
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: crates/vbot-desktop
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: VBot ${{ github.ref_name }}
-          releaseBody: "See the assets below to download and install VBot for macOS, Windows, or Linux."
+          # 手动触发（无 tag）时没有 release-notes 文件，退回占位文案。
+          releaseBody: ${{ steps.notes.outputs.body || 'See the assets below to download and install VBot for macOS or Windows.' }}
           releaseDraft: true
           prerelease: false
+          includeUpdaterJson: true
           args: --target ${{ matrix.target }} --features tauri-shell,custom-protocol -- --locked
+
+  verify-updater-manifest:
+    name: Verify latest.json in draft release
+    needs: publish-tauri
+    if: ${{ !cancelled() && needs.publish-tauri.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check latest.json platforms, signatures and assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          REL=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" | jq -s --arg t "$TAG" 'add | map(select(.tag_name==$t and .draft==true)) | first')
+          [ "$REL" != "null" ] || { echo "::error::draft release for $TAG not found"; exit 1; }
+          ASSET_ID=$(echo "$REL" | jq -r '.assets[] | select(.name=="latest.json") | .id')
+          [ -n "$ASSET_ID" ] || { echo "::error::latest.json missing from release"; exit 1; }
+          gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}" > latest.json
+          echo "$REL" | jq -r '.assets[].name' > assets.txt
+          VER="${TAG#v}"
+          [ "$(jq -r .version latest.json)" = "$VER" ] || { echo "::error::latest.json version != $VER"; exit 1; }
+          [ -n "$(jq -r '.notes // ""' latest.json)" ] || { echo "::error::latest.json notes is empty"; exit 1; }
+          jq -e '.notes | test("(?m)^## 中文") and test("(?m)^## English")' latest.json >/dev/null || { echo "::error::latest.json notes must have ## 中文 and ## English sections"; exit 1; }
+          for P in darwin-aarch64 darwin-x86_64 windows-x86_64; do
+            URL=$(jq -r --arg p "$P" '.platforms[$p].url // ""' latest.json)
+            SIG=$(jq -r --arg p "$P" '.platforms[$p].signature // ""' latest.json)
+            [ -n "$URL" ] && [ -n "$SIG" ] || { echo "::error::platform $P missing url/signature in latest.json"; exit 1; }
+            NAME=$(basename "$URL")
+            grep -Fxq "$NAME" assets.txt || { echo "::error::asset $NAME for $P not in release assets"; exit 1; }
+          done
