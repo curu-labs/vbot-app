@@ -253,6 +253,10 @@ impl DesktopPtyBroker {
         }
     }
 
+    pub fn count(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
     pub fn kill_all(&self) {
         let ids: Vec<String> = self.sessions.lock().unwrap().keys().cloned().collect();
         for id in ids {
