@@ -19,7 +19,7 @@ const MAX_LISTED = 80;
 // 仅 Chromium 系 webview（如 Windows WebView2）提供；不可用时只保留预设和手填。
 type FontQuery = { queryLocalFonts?: () => Promise<{ family: string }[]> };
 
-function Card({ title, children }: { title?: string; children: ReactNode }) {
+export function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <section className="space-y-1.5">
       {title && <h3 className="px-1 text-xs font-medium text-muted-foreground">{title}</h3>}
@@ -28,7 +28,7 @@ function Card({ title, children }: { title?: string; children: ReactNode }) {
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Row({ label, hint, children }: { label: string; hint?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-2.5">
       <div className="min-w-0">
