@@ -2129,7 +2129,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 获取 Hub 目录同步状态 */
+        /** 获取 Hub 远程同步状态 */
         get: operations["getAdminHubStatus"];
         put?: never;
         post?: never;
@@ -2148,8 +2148,26 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 触发 Hub 目录同步 */
+        /** 立即从 GitHub 拉取 Hub 并同步（内容未变化也会执行；另一次同步进行中或设置在同步期间被修改返回 409，未配置仓库返回 400） */
         post: operations["syncAdminHub"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/hub/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取 Hub 远程同步设置（令牌只返回是否已配置） */
+        get: operations["getAdminHubSettings"];
+        /** 保存 Hub 远程同步设置（立即生效；更换仓库时自动清除旧令牌） */
+        put: operations["saveAdminHubSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2437,6 +2455,16 @@ export interface components {
             provider_name: string;
             auth_required: boolean;
             sandbox_pool_ready: boolean;
+            /**
+             * @description 服务端接受的最低客户端契约版本；客户端内置契约版本低于它时必须升级；未设置时不返回该字段，客户端跳过版本检查。
+             * @example 3.0.0
+             */
+            min_client_contract?: string;
+            /**
+             * @description 仅在服务端回滚等应急场景下设置的最高客户端契约版本；未设置表示不设上限。客户端高于它时需等待服务端恢复，升级客户端无效。
+             * @example 3.1.0
+             */
+            max_client_contract?: string;
         };
         LocalLoginRequest: {
             org_id?: string;
@@ -3497,12 +3525,33 @@ export interface components {
             model?: string;
             forge_repo?: string;
         };
+        HubSettings: {
+            /** @description GitHub 仓库 owner/name，空表示未启用 */
+            repo: string;
+            /** @description 分支或版本号 */
+            ref: string;
+            /** @description 自动拉取间隔（秒），0 表示只能手动同步 */
+            poll_interval_sec: number;
+            token_configured: boolean;
+        };
+        SaveHubSettingsRequest: {
+            /** @description owner/name，空表示停用 */
+            repo?: string;
+            /** @description 空表示 main */
+            ref?: string;
+            /** @description 0 或 60..86400 */
+            poll_interval_sec?: number;
+            /** @description GitHub 只读令牌（只写不读）；非空表示更换，空表示不变 */
+            token?: string;
+            clear_token?: boolean;
+        };
         HubSyncStatus: {
             configured: boolean;
-            hub_dir?: string;
-            bots_dir?: string;
-            skills_dir?: string;
-            mcp_dir?: string;
+            /** @description 最近一次同步使用的仓库 */
+            repo?: string;
+            ref?: string;
+            /** @description 最近一次同步下载到的提交编号 */
+            commit?: string;
             /** Format: int64 */
             last_synced_at_ms?: number;
             templates_updated: number;
@@ -3513,6 +3562,21 @@ export interface components {
             apps_removed?: number;
             digest?: string;
             last_error?: string;
+            /** @description 线上当前内容来自的仓库（最近一次成功同步） */
+            synced_repo?: string;
+            synced_ref?: string;
+            synced_commit?: string;
+            /** Format: int64 */
+            synced_at_ms?: number;
+            /**
+             * Format: int64
+             * @description 当前 controld 最近一次下载检查的时间
+             */
+            last_check_at_ms?: number;
+            /** @description 当前 controld 最近一次下载失败的原因 */
+            last_check_error?: string;
+            /** @description GitHub 返回的令牌过期时间 */
+            token_expires_at?: string;
         };
         LocalAccount: {
             org_id: string;
@@ -3617,7 +3681,6 @@ export interface components {
             websearch_enabled: boolean;
             allow_private_mcp: boolean;
             web_hosted: boolean;
-            hub_dir: string;
             hub_status?: components["schemas"]["HubSyncStatus"];
         };
         AdminMetricsInfo: {
@@ -7606,6 +7669,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HubSyncStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminHubSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hub 设置；从未保存时返回建议默认值 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    saveAdminHubSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveHubSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description 保存后的 Hub 设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubSettings"];
                 };
             };
             default: components["responses"]["Error"];

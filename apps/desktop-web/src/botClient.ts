@@ -309,15 +309,8 @@ export interface CursorStatusInfo {
 
 export type GrokLinkPreviewInfo = Schemas['GrokPreviewResponse'];
 
-export interface HubSyncStatusInfo {
-  configured: boolean;
-  hub_dir?: string;
-  last_synced_at_ms?: number;
-  templates_updated: number;
-  skills_updated: number;
-  apps_updated: number;
-  last_error?: string;
-}
+export type HubSyncStatusInfo = Schemas['HubSyncStatus'];
+export type HubSettingsInfo = Schemas['HubSettings'];
 
 export interface AdminOverviewInfo {
   self_org_id?: string;
@@ -350,7 +343,6 @@ export interface AdminRuntimeInfo {
   websearch_enabled: boolean;
   allow_private_mcp: boolean;
   web_hosted: boolean;
-  hub_dir: string;
   hub_status?: HubSyncStatusInfo;
 }
 

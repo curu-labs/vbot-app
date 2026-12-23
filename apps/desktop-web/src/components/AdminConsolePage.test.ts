@@ -107,7 +107,7 @@ test('admin data loader loads every section and isolates a failing one', async (
     sandbox_idle_ttl_sec: 600, max_sandboxes_per_user: 1, provider_kind: 'openai', llm_base_url: '',
     default_model: 'm', compact_model: 'm', memory_model: 'm', catalog_models: [],
     oidc_enabled: false, oidc_provider_name: '', dev_sso: false, single_org_id: '',
-    websearch_enabled: false, allow_private_mcp: false, web_hosted: false, hub_dir: '',
+    websearch_enabled: false, allow_private_mcp: false, web_hosted: false,
   };
   const fake = createFakeApi({
     'GET /api/v1/admin/overview': () => ({
@@ -175,4 +175,36 @@ test('admin data loader keeps other sections when one section fails', async (t) 
   }
   assert.equal(data.systemStatus, null);
   assert.deepEqual(data.auditLogs, []);
+});
+
+test('hub card shows the live commit and last error from hub_status', async (t) => {
+  const vite = await createServer({
+    root: fileURLToPath(new URL('../..', import.meta.url)),
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => vite.close());
+  const { AdminHubCard, hubVersionLabel, hubAutoPullPaused, isValidHubRepo } = await vite.ssrLoadModule('/src/components/AdminHubCard.tsx') as typeof import('./AdminHubCard.tsx');
+  // 仓库必须是 组织/仓库：只填仓库名、多段路径、带空格都不合法。
+  assert.equal(isValidHubRepo('curu-labs/vbot-hub'), true);
+  for (const bad of ['vbot-hub', 'curu-labs/', '/vbot-hub', 'a/b/c', 'curu labs/vbot-hub', '']) assert.equal(isValidHubRepo(bad), false, bad);
+  assert.equal(hubVersionLabel({ configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 }), 'Not synced yet');
+  const status = {
+    configured: true, templates_updated: 1, skills_updated: 2, apps_updated: 3,
+    synced_repo: 'curu-labs/vbot-hub', synced_ref: 'main', synced_commit: '3e01202355c866b0', synced_at_ms: 1,
+    last_synced_at_ms: 2, last_error: '校验未通过: x',
+  };
+  // 已保存的仓库+分支与线上版本一致才自动拉取；换了分支但没手动同步过则暂停；间隔为 0 不算暂停。
+  const settings = { repo: 'curu-labs/vbot-hub', ref: 'main', poll_interval_sec: 60, token_configured: false };
+  assert.equal(hubAutoPullPaused(settings, status), false);
+  assert.equal(hubAutoPullPaused({ ...settings, ref: 'core/syf' }, status), true);
+  assert.equal(hubAutoPullPaused({ ...settings, ref: 'core/syf', poll_interval_sec: 0 }, status), false);
+  assert.equal(hubAutoPullPaused({ ...settings, repo: '' }, undefined), false);
+  const html = renderToStaticMarkup(createElement(AdminHubCard, {
+    api: createFakeApi({}).api, status, busy: false, run() {},
+  }));
+  assert.match(html, /href="https:\/\/github.com\/curu-labs\/vbot-hub\/commit\/3e01202355c866b0"/);
+  assert.match(html, /curu-labs\/vbot-hub@main · 3e01202/);
+  assert.match(html, /校验未通过: x/);
+  assert.match(html, /type="password"/);
 });
