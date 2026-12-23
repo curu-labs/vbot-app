@@ -1719,6 +1719,7 @@ export default {
     Ref: "Branch or tag",
     PollInterval: "Auto-pull interval (seconds, 0 = manual only)",
     PollIntervalInvalid: "Interval must be 0 (manual only) or 60–86400 seconds",
+    RepoInvalid: "Use the form owner/repo, e.g. curu-labs/vbot-hub",
     Token: "GitHub read-only token (private repos only)",
     TokenKeep: "Configured; leave empty to keep",
     TokenNone: "Not configured",

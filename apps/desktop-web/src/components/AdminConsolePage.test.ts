@@ -184,7 +184,10 @@ test('hub card shows the live commit and last error from hub_status', async (t) 
     optimizeDeps: { noDiscovery: true },
   });
   t.after(() => vite.close());
-  const { AdminHubCard, hubVersionLabel, hubAutoPullPaused } = await vite.ssrLoadModule('/src/components/AdminHubCard.tsx') as typeof import('./AdminHubCard.tsx');
+  const { AdminHubCard, hubVersionLabel, hubAutoPullPaused, isValidHubRepo } = await vite.ssrLoadModule('/src/components/AdminHubCard.tsx') as typeof import('./AdminHubCard.tsx');
+  // 仓库必须是 组织/仓库：只填仓库名、多段路径、带空格都不合法。
+  assert.equal(isValidHubRepo('curu-labs/vbot-hub'), true);
+  for (const bad of ['vbot-hub', 'curu-labs/', '/vbot-hub', 'a/b/c', 'curu labs/vbot-hub', '']) assert.equal(isValidHubRepo(bad), false, bad);
   assert.equal(hubVersionLabel({ configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 }), 'Not synced yet');
   const status = {
     configured: true, templates_updated: 1, skills_updated: 2, apps_updated: 3,

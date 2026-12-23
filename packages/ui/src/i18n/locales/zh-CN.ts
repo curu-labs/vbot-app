@@ -1665,6 +1665,7 @@ export default {
     Ref: "分支或版本号",
     PollInterval: "自动拉取间隔（秒，0 表示只手动同步）",
     PollIntervalInvalid: "自动拉取间隔需为 0（只手动同步）或 60～86400 秒",
+    RepoInvalid: "仓库需写成「组织/仓库」，例如 curu-labs/vbot-hub",
     Token: "GitHub 只读令牌（私有仓库才需要）",
     TokenKeep: "已配置，留空保持不变",
     TokenNone: "未配置",

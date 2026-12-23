@@ -12,6 +12,12 @@ import type { HubSettingsInfo, HubSyncStatusInfo } from '../botClient.ts';
 import { ConfirmAction } from './ConfirmAction.tsx';
 
 const TOKEN_WARN_MS = 30 * 24 * 3600 * 1000;
+// 与服务端一致（hub_settings.go 的 hubRepoRE）：必须是 组织/仓库，重名仓库靠组织区分。
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+export function isValidHubRepo(repo: string): boolean {
+  return REPO_RE.test(repo);
+}
 
 function formatTime(ms?: number): string {
   return ms && ms > 0 ? new Date(ms).toLocaleString() : '—';
@@ -49,7 +55,7 @@ export interface AdminHubCardProps {
 export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardProps) {
   const { t } = useI18n();
   const [saved, setSaved] = useState<HubSettingsInfo | null>(null);
-  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState<string | null>(null);
   const [repo, setRepo] = useState('');
   const [ref, setRef] = useState('');
   const [pollSec, setPollSec] = useState('');
@@ -67,7 +73,7 @@ export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardP
   };
 
   useEffect(() => {
-    adminApi.getAdminHubSettings(api).then(hydrate, (e) => setLoadErr(errorMessageForUi(e)));
+    adminApi.getAdminHubSettings(api).then(hydrate, (e) => setFormErr(errorMessageForUi(e)));
   }, [api]);
 
   const nextRepo = repo.trim();
@@ -79,8 +85,12 @@ export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardP
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     if (!saved) return;
+    if (nextRepo && !isValidHubRepo(nextRepo)) {
+      setFormErr(t('AdminHub.RepoInvalid'));
+      return;
+    }
     if (!Number.isInteger(sec) || (sec !== 0 && (sec < 60 || sec > 86400))) {
-      setLoadErr(t('AdminHub.PollIntervalInvalid'));
+      setFormErr(t('AdminHub.PollIntervalInvalid'));
       return;
     }
     if (repoChanged && nextRepo) setConfirming(true);
@@ -90,28 +100,39 @@ export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardP
   const commit = () => {
     if (!saved) return;
     setConfirming(false);
-    setLoadErr(null);
+    setFormErr(null);
     run(async () => {
-      const v = await adminApi.saveAdminHubSettings(api, {
-        repo: nextRepo,
-        ref: nextRef,
-        poll_interval_sec: sec,
-        token: token.trim() || undefined,
-        clear_token: clearToken || undefined,
-      });
-      hydrate(v);
-      return t(v.repo && (repoChanged || nextRef !== saved.ref) ? 'AdminHub.SavedNeedSync' : 'AdminHub.Saved');
+      // 保存失败的原因显示在卡片内，不依赖页面顶部的横幅（卡片在页面下方，顶部提示容易看不到）。
+      try {
+        const v = await adminApi.saveAdminHubSettings(api, {
+          repo: nextRepo,
+          ref: nextRef,
+          poll_interval_sec: sec,
+          token: token.trim() || undefined,
+          clear_token: clearToken || undefined,
+        });
+        hydrate(v);
+        return t(v.repo && (repoChanged || nextRef !== saved.ref) ? 'AdminHub.SavedNeedSync' : 'AdminHub.Saved');
+      } catch (e) {
+        setFormErr(errorMessageForUi(e));
+      }
     });
   };
 
-  const sync = () =>
+  const sync = () => {
+    setFormErr(null);
     run(async () => {
-      const st = await adminApi.syncAdminHub(api);
-      onSynced?.();
-      return t('AdminHub.Synced', {
-        repo: st.repo, ref: st.ref, templates: st.templates_updated, skills: st.skills_updated, apps: st.apps_updated,
-      });
+      try {
+        const st = await adminApi.syncAdminHub(api);
+        onSynced?.();
+        return t('AdminHub.Synced', {
+          repo: st.repo, ref: st.ref, templates: st.templates_updated, skills: st.skills_updated, apps: st.apps_updated,
+        });
+      } catch (e) {
+        setFormErr(errorMessageForUi(e));
+      }
     });
+  };
 
   const removed = (status?.templates_removed ?? 0) + (status?.skills_removed ?? 0) + (status?.apps_removed ?? 0);
   const expiresMs = status?.token_expires_at ? Date.parse(status.token_expires_at) : NaN;
@@ -135,7 +156,7 @@ export function AdminHubCard({ api, status, busy, run, onSynced }: AdminHubCardP
           <h2 className="m-0 text-sm font-semibold">{t('AdminHub.Title')}</h2>
           <p className="m-0 mt-1 text-xs text-muted-foreground">{t('AdminHub.Desc')}</p>
         </div>
-        {loadErr && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{loadErr}</div>}
+        {formErr && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{formErr}</div>}
         {paused && saved && (
           <div role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
             {t('AdminHub.PausedHint', [`${saved.repo}@${saved.ref}`])}
