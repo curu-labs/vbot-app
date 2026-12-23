@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   BarChart3, CalendarClock, ChevronDown, ChevronRight, Crown, Ellipsis, FolderClosed,
   Inbox, KeyRound, Laptop, Moon, PanelLeftClose, PanelLeftOpen, Palette, Plug, PlugZap, Plus,
-  RefreshCw, Search, Shield, SlidersHorizontal, Sun, Users,
+  Search, Shield, SlidersHorizontal, Sun, Users,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { useThemeMode } from '@vbot/ui/hooks/useThemeMode';
@@ -46,8 +46,6 @@ export interface BotRosterSidebarProps {
   onOpenDeviceSettings?: () => void;
   onOpenAccountSettings?: () => void;
   onOpenAppearanceSettings?: () => void;
-  onOpenAboutSettings?: () => void;
-  updateBadge?: boolean;
   isAdmin?: boolean;
   onOpenAdminPanel?: () => void;
 }
@@ -59,7 +57,7 @@ export function BotRosterSidebar({
   connectedApps = [], authState, lastError, isBotUnread, onSelectBot, onOpenBotDetail,
   onOpenNewBot, onOpenPendingInbox, onOpenDeliverables, onOpenRoutines, onToggleTheme,
   onOpenCommandPalette, onShowEcosystem, onOpenPlatformSettings, onOpenTeam, onOpenUsageSummary,
-  onOpenDeviceSettings, onOpenAccountSettings, onOpenAppearanceSettings, onOpenAboutSettings, updateBadge = false, isAdmin = false, onOpenAdminPanel,
+  onOpenDeviceSettings, onOpenAccountSettings, onOpenAppearanceSettings, isAdmin = false, onOpenAdminPanel,
 }: BotRosterSidebarProps) {
   const [teamOpen, setTeamOpen] = useState(true);
   const zh = useI18n().language.startsWith('zh');
@@ -303,13 +301,8 @@ export function BotRosterSidebar({
             {theme === 'dark' ? <Sun /> : <Moon />}
           </button>
           <DropdownMenu>
-            <DropdownMenuTrigger
-              className={cn(iconButton, 'relative')}
-              title={userLabel}
-              aria-label={(zh ? '个人菜单' : 'Account menu') + (updateBadge ? (zh ? '（有可用更新）' : ' (update available)') : '')}
-            >
+            <DropdownMenuTrigger className={iconButton} title={userLabel} aria-label={zh ? '个人菜单' : 'Account menu'}>
               {collapsed ? userAvatar : <Ellipsis />}
-              {updateBadge && <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary ring-2 ring-sidebar" aria-hidden />}
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-64 rounded-xl p-1">
               <div className="flex items-baseline justify-between gap-2 px-2.5 pt-1.5 pb-2">
@@ -345,12 +338,6 @@ export function BotRosterSidebar({
               {onOpenAppearanceSettings && (
                 <DropdownMenuItem onClick={onOpenAppearanceSettings}>
                   <Palette />{zh ? '外观与语言' : 'Appearance & language'}
-                </DropdownMenuItem>
-              )}
-              {onOpenAboutSettings && (
-                <DropdownMenuItem onClick={onOpenAboutSettings}>
-                  <RefreshCw />{zh ? '关于与更新' : 'About & updates'}
-                  {updateBadge && <span className="ml-auto size-1.5 rounded-full bg-primary" />}
                 </DropdownMenuItem>
               )}
               {isAdmin && onOpenAdminPanel && (

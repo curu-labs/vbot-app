@@ -1,60 +1,50 @@
 /**
- * 契约版本协商：服务端在 GET /auth/config 下发 min_client_contract（最低客户端契约版本）和
- * 可选的 max_client_contract（仅回滚等应急场景设置的上限）。
+ * 契约版本协商：比较客户端构建所依据的契约版本与服务端版本（按语义化版本）。
  *
- * | 情况                                  | 结论           | 处理                               |
- * | 客户端低于 min_client_contract         | incompatible   | 阻止进入工作台，触发强制更新       |
- * | 客户端高于 max_client_contract         | client_too_new | 不阻止使用，界面显示可关闭提示；不触发更新 |
- * | 其余                                  | compatible     | 正常使用                           |
- * | 两个字段都未提供 / 格式非法 / 请求失败 | unknown        | 跳过检查                           |
+ * | 情况                       | 结论           | 处理                         |
+ * | 主版本不同                 | incompatible   | 阻止进入工作台               |
+ * | 主版本相同，服务端次版本高 | server_newer   | 正常使用，记日志             |
+ * | 主版本相同，服务端次版本低 | server_older   | 正常使用，界面给可关闭的提示 |
+ * | 服务端未提供 / 格式非法    | unknown        | 跳过检查                     |
  */
 import type { ApiClient } from './client.ts';
 import { CONTRACT_VERSION } from './generated/contract.ts';
 
 export type VersionVerdict =
-  | { kind: 'compatible'; client: string }
-  | { kind: 'incompatible'; client: string; minClient: string }
-  | { kind: 'client_too_new'; client: string; maxClient: string }
+  | { kind: 'compatible'; client: string; server: string }
+  | { kind: 'server_newer'; client: string; server: string }
+  | { kind: 'server_older'; client: string; server: string }
+  | { kind: 'incompatible'; client: string; server: string }
   | { kind: 'unknown'; client: string };
 
-type Triple = [number, number, number];
-
-function parse(version: string | undefined): Triple | undefined {
+function parse(version: string | undefined): [number, number, number] | undefined {
   const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? '');
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
 }
 
-function lessThan(a: Triple, b: Triple): boolean {
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
-  return false;
-}
-
-export function compareContractVersion(client: string, minClient?: string, maxClient?: string): VersionVerdict {
+export function compareContractVersion(client: string, server: string | undefined): VersionVerdict {
   const c = parse(client);
-  const min = parse(minClient);
-  const max = parse(maxClient);
-  if (!c || (!min && !max)) return { kind: 'unknown', client };
-  if (min && minClient !== undefined && lessThan(c, min)) return { kind: 'incompatible', client, minClient };
-  if (max && maxClient !== undefined && lessThan(max, c)) return { kind: 'client_too_new', client, maxClient };
-  return { kind: 'compatible', client };
+  const s = parse(server);
+  if (!c || !s || server === undefined) return { kind: 'unknown', client };
+  if (c[0] !== s[0]) return { kind: 'incompatible', client, server };
+  if (s[1] > c[1]) return { kind: 'server_newer', client, server };
+  if (s[1] < c[1]) return { kind: 'server_older', client, server };
+  return { kind: 'compatible', client, server };
 }
 
-/** 读取 GET /auth/config 的 min/max_client_contract；字段可选，请求失败也视为未知，不阻塞连接。 */
-export async function fetchContractBounds(api: ApiClient): Promise<{ minClient?: string; maxClient?: string }> {
+/**
+ * 读取服务端契约版本：GET /auth/config 的 c2_version 字段。
+ * 该字段尚未进入契约（待后端补充），因此按可选字段宽松读取；请求失败也视为未知，不阻塞连接。
+ */
+export async function fetchServerContractVersion(api: ApiClient): Promise<string | undefined> {
   try {
-    const cfg = (await api.unwrap(api.GET('/auth/config'))) as
-      | { min_client_contract?: unknown; max_client_contract?: unknown }
-      | undefined;
-    return {
-      minClient: typeof cfg?.min_client_contract === 'string' ? cfg.min_client_contract : undefined,
-      maxClient: typeof cfg?.max_client_contract === 'string' ? cfg.max_client_contract : undefined,
-    };
+    const cfg = (await api.unwrap(api.GET('/auth/config'))) as { c2_version?: unknown } | undefined;
+    return typeof cfg?.c2_version === 'string' ? cfg.c2_version : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
 export async function negotiateVersion(api: ApiClient): Promise<VersionVerdict> {
-  const { minClient, maxClient } = await fetchContractBounds(api);
-  return compareContractVersion(CONTRACT_VERSION, minClient, maxClient);
+  return compareContractVersion(CONTRACT_VERSION, await fetchServerContractVersion(api));
 }
