@@ -732,11 +732,12 @@ export class CloudBotBridgeController {
     if (version.kind === 'incompatible') {
       this.connectionStatus = 'disconnected';
       this.lastError = I18n.isZh()
-        ? `客户端与服务端版本不兼容（客户端契约 ${version.client}，服务端 ${version.server}），请升级客户端。`
-        : `This client (contract ${version.client}) is incompatible with the server (${version.server}). Please update the client.`;
+        ? `客户端版本过低（客户端契约 ${version.client}，服务端要求不低于 ${version.minClient}），请升级客户端。`
+        : `This client (contract ${version.client}) is older than the server requires (${version.minClient}). Please update the client.`;
       this.notifyListeners();
       return;
     }
+    // client_too_new 不阻止连接：界面据 contractVersion 显示可关闭提示，也不触发更新（升级无效）。
 
     let me: AuthMe;
     try {
