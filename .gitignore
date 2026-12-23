@@ -32,3 +32,4 @@ data/
 workspace/
 
 run.ps1
+build-windows.ps1
