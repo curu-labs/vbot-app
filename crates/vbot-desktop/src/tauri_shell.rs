@@ -8,7 +8,6 @@ use tauri::{
 #[cfg(target_os = "macos")]
 use tauri::menu::Submenu;
 use tauri_plugin_opener::OpenerExt;
-use crate::update_service::TauriUpdateController;
 use vbot_desktop::{serve_local_desktop_http, DesktopBotSupervisor};
 
 // Also clean up if setup fails before the event loop can emit Exit.
@@ -41,15 +40,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             show_workbench(app)
         }))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let (listener, supervisor, local_url) =
                 start_desktop_host(cli, Some(app.path().resource_dir()?))?;
             app.manage(DesktopHostLifetime(supervisor.clone()));
-            let updater = TauriUpdateController::new(app.handle().clone());
-            app.manage(updater.clone());
-            supervisor.set_update_controller(updater.clone());
-            updater.spawn_background_checks();
             std::thread::spawn(move || {
                 if let Err(error) = serve_local_desktop_http(listener, supervisor) {
                     eprintln!("[vbot-desktop] local host stopped: {error}");

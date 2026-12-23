@@ -11,7 +11,6 @@ default-run = "vbot-desktop"
 tauri = { version = "2", features = ["tray-icon", "image-png"], optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
 tauri-plugin-opener = { version = "2", optional = true }
-tauri-plugin-updater = { version = "2.11", optional = true }
 anyhow.workspace = true
 getrandom = "0.4.3"
 sha2 = "0.10.9"
@@ -31,7 +30,7 @@ vbot-search.workspace = true
 default = []
 custom-protocol = ["tauri?/custom-protocol"]
 # Keep Runner/library tests usable on machines without WebView development libraries.
-tauri-shell = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-opener", "dep:tauri-plugin-updater"]
+tauri-shell = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-opener"]
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true , features = [] }

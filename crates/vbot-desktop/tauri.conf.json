@@ -14,11 +14,12 @@
   },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
     "targets": [
       "app",
       "dmg",
-      "nsis"
+      "nsis",
+      "deb",
+      "appimage"
     ],
     "icon": [
       "icons/icon.png",
@@ -36,16 +37,5 @@
     },
     "category": "DeveloperTool",
     "shortDescription": "VBot desktop workbench and AI teammates"
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMxNzVCRUZGREUwNjBCRkEKUldUNkN3YmUvNzUxd1hEQW9hNkVqSmRmRTlPM2llVmFFeGM4aTR0SitKR3o0U2hqVTNUVmlHNEIK",
-      "endpoints": [
-        "https://github.com/curu-labs/vbot-app/releases/latest/download/latest.json"
-      ],
-      "windows": {
-        "installMode": "passive"
-      }
-    }
   }
 }
