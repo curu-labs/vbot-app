@@ -15,6 +15,14 @@ tauri-plugin-updater = { version = "2.11", optional = true }
 anyhow.workspace = true
 getrandom = "0.4.3"
 sha2 = "0.10.9"
+semver = "1"
+minisign-verify = "0.3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# zip's `deflate-flate2` does not pick a flate2 backend by itself.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+reqwest = { version = "0.13", default-features = false, features = ["stream", "rustls-no-provider", "system-proxy"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring"], optional = true }
+futures-util = { version = "0.3", optional = true }
 url = "2.5"
 base64.workspace = true
 clap.workspace = true
@@ -31,10 +39,13 @@ vbot-search.workspace = true
 default = []
 custom-protocol = ["tauri?/custom-protocol"]
 # Keep Runner/library tests usable on machines without WebView development libraries.
-tauri-shell = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-opener", "dep:tauri-plugin-updater"]
+tauri-shell = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-opener", "dep:tauri-plugin-updater", "dep:reqwest", "dep:rustls", "dep:futures-util"]
 
 [build-dependencies]
+sha2 = "0.10.9"
+serde_json.workspace = true
 tauri-build = { version = "2", optional = true , features = [] }
 
 [dev-dependencies]
 tempfile.workspace = true
+minisign = "0.10"

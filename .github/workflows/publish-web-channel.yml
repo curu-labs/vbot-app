@@ -1,0 +1,111 @@
+name: Publish Web Channel
+
+# 把已发布 Release 里的前端 web 包同步到滚动的 web-channel Release，客户端从那里读取 web.json
+# （见 docs/web-bundle-incremental-update.md）。
+#
+# 只在 Release 正式发布之后才执行：被丢弃的草稿不会进入 web 通道，用户也不会先于安装包看到新界面。
+# 如果 Release 是由使用 GITHUB_TOKEN 的自动化发布的，GitHub 不会触发本 workflow；
+# 此时请在 Actions 里手动 Run workflow 并填写 tag。
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布到 web 通道的 Release tag（vX.Y.Z）"
+        required: true
+
+permissions:
+  contents: write
+
+# 并发发布会互相覆盖 web.json，必须串行。
+concurrency:
+  group: web-channel
+  cancel-in-progress: false
+
+env:
+  CHANNEL: web-channel
+  KEEP_VERSIONS: "5"
+
+jobs:
+  publish:
+    name: Publish to web-channel
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync the web bundle to the web channel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+
+          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::notice::$TAG is not a stable vX.Y.Z release; nothing to publish"; exit 0; }
+          VER="${BASH_REMATCH[1]}"
+          if [ "${PRERELEASE:-false}" = "true" ]; then echo "::notice::$TAG is a pre-release; nothing to publish"; exit 0; fi
+
+          # 1. 取出这个 Release 里的 web 包
+          mkdir dl cur
+          if ! gh release download "$TAG" -D dl -p "web-${VER}.zip" -p "web-${VER}.zip.sig" -p web.json; then
+            echo "::warning::$TAG has no web bundle (released before the web channel, or the pack-web job failed); clients keep using the full installer update"
+            exit 0
+          fi
+          for F in "web-${VER}.zip" "web-${VER}.zip.sig" web.json; do
+            [ -s "dl/$F" ] || { echo "::error::$TAG is missing $F"; exit 1; }
+          done
+
+          # 2. 清单必须与这个版本、这个 zip 对得上
+          jq -e --arg v "$VER" '.version == $v and (.url | startswith("https://")) and (.url | endswith("/web-" + $v + ".zip"))' dl/web.json > /dev/null \
+            || { echo "::error::web.json does not describe web-${VER}.zip"; exit 1; }
+          [ "$(jq -r .signature dl/web.json)" = "$(tr -d '\r\n' < "dl/web-${VER}.zip.sig")" ] \
+            || { echo "::error::web.json signature does not match web-${VER}.zip.sig"; exit 1; }
+
+          # 3. web-channel 不能成为 "latest"，否则安装包更新端点 releases/latest/download/latest.json 会 404
+          if ! gh release view "$CHANNEL" > /dev/null 2>&1; then
+            gh release create "$CHANNEL" --target "$GITHUB_SHA" --title "VBot web channel" \
+              --notes "Rolling channel for front-end bundles (web.json + web-X.Y.Z.zip). This is not an installer release." \
+              --latest=false
+          fi
+          gh release edit "$CHANNEL" --latest=false
+
+          # 4. 不让旧 tag 的重跑把通道回退
+          OLD=0.0.0
+          if gh release download "$CHANNEL" -D cur -p web.json 2> /dev/null; then
+            OLD=$(jq -r '.version // "0.0.0"' cur/web.json)
+          fi
+          if [ "$OLD" != "$VER" ] && [ "$(printf '%s\n%s\n' "$OLD" "$VER" | sort -V | tail -n1)" = "$OLD" ]; then
+            echo "::warning::web channel already serves $OLD, which is newer than $VER; leaving it alone"
+            exit 0
+          fi
+
+          # 5. 先传 zip 和签名，最后才传 web.json，客户端不会读到指向不存在文件的清单
+          gh release upload "$CHANNEL" "dl/web-${VER}.zip" "dl/web-${VER}.zip.sig" --clobber
+          gh release upload "$CHANNEL" dl/web.json --clobber
+
+          # 6. 只保留最近 KEEP_VERSIONS 个版本的 zip
+          gh release view "$CHANNEL" --json assets --jq '.assets[].name' \
+            | sed -nE 's/^web-([0-9]+\.[0-9]+\.[0-9]+)\.zip$/\1/p' \
+            | sort -V | head -n "-${KEEP_VERSIONS}" \
+            | while read -r V; do
+                for N in "web-${V}.zip" "web-${V}.zip.sig"; do
+                  gh release delete-asset "$CHANNEL" "$N" -y || true
+                done
+              done
+
+          # 7. 通过公开地址读回（CDN 可能有延迟，只告警）
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${CHANNEL}/web.json"
+          GOT=""
+          for _ in 1 2 3 4 5 6; do
+            GOT=$(curl -fsSL "$URL" | jq -r .version 2> /dev/null || true)
+            [ "$GOT" = "$VER" ] && break
+            sleep 10
+          done
+          [ "$GOT" = "$VER" ] && echo "web channel now serves $VER" \
+            || echo "::warning::$URL still returns '${GOT:-nothing}' instead of $VER (CDN cache?)"
+
+          # 8. 最终保护：安装包更新通道不能被破坏
+          LATEST=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          [ "$LATEST" != "$CHANNEL" ] || { echo "::error::$CHANNEL became the latest release; installer updates would 404"; exit 1; }
+          gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '[.assets[].name] | index("latest.json") != null' | grep -qx true \
+            || { echo "::error::latest release $LATEST has no latest.json"; exit 1; }

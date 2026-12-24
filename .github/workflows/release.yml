@@ -173,3 +173,39 @@ jobs:
             NAME=$(basename "$URL")
             grep -Fxq "$NAME" assets.txt || { echo "::error::asset $NAME for $P not in release assets"; exit 1; }
           done
+
+  # 前端增量包：失败不影响安装包发布（客户端退回完整更新）。Release 发布后由 publish-web-channel.yml 同步到 web-channel。
+  pack-web:
+    name: Pack web bundle
+    needs: verify-updater-manifest
+    if: ${{ !cancelled() && needs.verify-updater-manifest.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.22.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+          key: pack-web
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Pack and sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/pack-web.mjs --version "${GITHUB_REF_NAME#v}" --out web-out
+      - name: Verify with the client code path
+        working-directory: crates
+        run: cargo run --locked -p vbot-desktop --example verify_web_bundle -- ../web-out/web.json "../web-out/web-${GITHUB_REF_NAME#v}.zip" --expect-version "${GITHUB_REF_NAME#v}" --conf vbot-desktop/tauri.conf.json
+      - name: Attach to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" web-out/web-*.zip web-out/web-*.zip.sig web-out/web.json --clobber

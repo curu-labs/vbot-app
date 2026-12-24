@@ -80,10 +80,17 @@ fn default_desktop_runner_id() -> String {
 
 fn resolve_default_web_dist(
     explicit: Option<PathBuf>,
+    web_channel_dir: Option<PathBuf>,
     resource_dir: Option<PathBuf>,
 ) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return p.join("index.html").is_file().then_some(p);
+    }
+    // A front-end bundle delivered by the web channel (already verified by `web_update::begin_launch`).
+    if let Some(p) = web_channel_dir {
+        if p.join("index.html").is_file() {
+            return Some(p);
+        }
     }
     if let Some(dir) = resource_dir {
         let bundled = dir.join("webview");
@@ -179,7 +186,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("GUI requires the tauri-shell feature; use pnpm start:app or --headless");
     }
     let browser = cli.browser;
-    let (listener, supervisor, local_url) = start_desktop_host(cli, None)?;
+    let (listener, supervisor, local_url) = start_desktop_host(cli, None, None)?;
     if browser {
         launch_browser_fallback(&local_url);
     }
@@ -189,9 +196,10 @@ fn main() -> anyhow::Result<()> {
 fn start_desktop_host(
     cli: Cli,
     resource_dir: Option<PathBuf>,
+    web_channel_dir: Option<PathBuf>,
 ) -> anyhow::Result<(TcpListener, DesktopBotSupervisor, String)> {
     let runner_id = cli.runner_id.unwrap_or_else(default_desktop_runner_id);
-    let web_dist_dir = resolve_default_web_dist(cli.web_dist, resource_dir);
+    let web_dist_dir = resolve_default_web_dist(cli.web_dist, web_channel_dir, resource_dir);
     anyhow::ensure!(
         cli.headless || web_dist_dir.is_some(),
         "Desktop web assets missing; run pnpm build:app or supply --web-dist"
@@ -293,5 +301,33 @@ fn fallback_port_stays_in_the_desktop_origin_list() -> anyhow::Result<()> {
     drop(bound);
     let next = bind_stable_loopback_listener(default, Some(&cfg))?;
     assert_eq!(next.local_addr()?.port(), port);
+    Ok(())
+}
+
+#[test]
+fn web_channel_bundle_outranks_the_builtin_one_but_not_an_explicit_dist() -> anyhow::Result<()> {
+    let make = |name: &str| -> anyhow::Result<tempfile::TempDir> {
+        let dir = tempfile::tempdir()?;
+        let _ = name;
+        std::fs::write(dir.path().join("index.html"), "<html></html>")?;
+        Ok(dir)
+    };
+    let (explicit, channel, resources) = (make("explicit")?, make("channel")?, tempfile::tempdir()?);
+    std::fs::create_dir_all(resources.path().join("webview"))?;
+    std::fs::write(resources.path().join("webview/index.html"), "<html></html>")?;
+
+    let pick = |e: Option<&tempfile::TempDir>, c: Option<&tempfile::TempDir>| {
+        resolve_default_web_dist(
+            e.map(|d| d.path().to_path_buf()),
+            c.map(|d| d.path().to_path_buf()),
+            Some(resources.path().to_path_buf()),
+        )
+    };
+    assert_eq!(pick(Some(&explicit), Some(&channel)), Some(explicit.path().to_path_buf()));
+    assert_eq!(pick(None, Some(&channel)), Some(channel.path().to_path_buf()));
+    assert_eq!(pick(None, None), Some(resources.path().join("webview")));
+    // A channel directory without index.html is ignored.
+    let empty = tempfile::tempdir()?;
+    assert_eq!(pick(None, Some(&empty)), Some(resources.path().join("webview")));
     Ok(())
 }

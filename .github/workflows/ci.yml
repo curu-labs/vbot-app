@@ -24,6 +24,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - name: Unit tests (release scripts)
+        run: node --test scripts/*.test.mjs
       - run: pnpm build
       # The C2 golden test reads the contract's vectors from vbot-controld (the
       # single source of the client API). A private repo needs a read token in
