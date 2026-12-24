@@ -35,6 +35,12 @@ export function useDesktopUpdate(api: LocalApi, incompatible: boolean) {
       .catch(() => { /* 浏览器开发或主机暂不可用 */ });
   }, [api.url, api.token, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 界面已挂载：告诉 Rust 这一版前端能正常运行。新装的前端包在超时（30 秒）内收不到这条会被自动回滚。
+  useEffect(() => {
+    if (!enabled) return;
+    call(api, '/api/desktop/update/web-ready', {}).catch(() => { /* 浏览器开发或主机暂不可用 */ });
+  }, [api.url, api.token, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const run = useCallback(
     async (path: string, body?: unknown) => {
       if (!enabled) return;

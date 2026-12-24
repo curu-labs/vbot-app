@@ -32,7 +32,12 @@ pub struct UpdateState {
     pub supported: bool,
     /// idle | checking | available | downloading | downloaded | installing | failed
     pub status: String,
+    /// What the user is effectively running: the newer of the shell and the active front-end bundle.
     pub current_version: String,
+    /// Installed shell (installer) version, for diagnostics.
+    pub shell_version: Option<String>,
+    /// Active front-end bundle delivered by the web channel; `None` when the built-in one is used.
+    pub web_version: Option<String>,
     pub new_version: Option<String>,
     /// Release notes (GitHub Release body) of `new_version`.
     pub notes: Option<String>,
@@ -53,6 +58,8 @@ impl UpdateState {
             supported: false,
             status: "idle".into(),
             current_version: String::new(),
+            shell_version: None,
+            web_version: None,
             new_version: None,
             notes: None,
             progress: UpdateProgress::default(),
@@ -114,6 +121,8 @@ pub trait UpdateController: Send + Sync {
     fn dismiss(&self, version: &str);
     /// Notes of the update just installed, once; `None` on later calls or when nothing applies.
     fn claim_release_notes(&self) -> Option<PendingNotes>;
+    /// The front-end finished mounting. Confirms a freshly installed web bundle; no-op otherwise.
+    fn web_ready(&self) {}
 }
 
 /// Checks that the running bundle can be replaced in place. Called before touching the Host.

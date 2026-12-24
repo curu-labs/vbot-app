@@ -4,7 +4,12 @@ export type UpdateStatus = 'idle' | 'checking' | 'available' | 'downloading' | '
 export interface DesktopUpdateState {
   supported: boolean;
   status: UpdateStatus;
+  /** 实际运行的版本：安装包版本与界面热更新包版本中较新的一个。 */
   currentVersion: string;
+  /** 安装包（壳）版本，排查用。 */
+  shellVersion?: string | null;
+  /** 通过 web 通道更新的界面包版本；使用内置界面时为 null。 */
+  webVersion?: string | null;
   newVersion: string | null;
   /** newVersion 的 Release body（中英双段，见 pickReleaseNotes）。 */
   notes: string | null;
@@ -13,7 +18,7 @@ export interface DesktopUpdateState {
   autoUpdate: boolean;
   shouldPrompt: boolean;
   lastError: string | null;
-  /** Rust 侧对 lastError 的分类：timeout | dns | tls | network | server | signature | install | unknown。 */
+  /** Rust 侧对 lastError 的分类：timeout | dns | tls | network | server | signature | install | web_rollback | unknown。 */
   lastErrorKind: string | null;
 }
 
@@ -82,6 +87,7 @@ const ERROR_TEXT: Record<string, [string, string]> = {
   network: ['无法连接更新服务器。请检查网络后重试。', 'Could not reach the update server. Check your network and try again.'],
   server: ['更新服务器没有返回可用的版本信息。请稍后重试；如果一直如此，说明新版本尚未发布。', 'The update server did not return version information. Try again later; if it keeps happening, the release may not be published yet.'],
   signature: ['更新包签名校验失败，已停止更新。请从发布页手动下载安装包。', 'The update package failed its signature check and was not installed. Download the installer from the releases page.'],
+  web_rollback: ['新的界面版本没能正常启动，已自动恢复到之前的版本。', 'The new interface version failed to start and was rolled back automatically.'],
   install: ['更新安装失败，已恢复为当前版本。请重试，或从发布页手动下载安装包。', 'The update could not be installed and the current version was restored. Try again or download the installer from the releases page.'],
 };
 

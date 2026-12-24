@@ -33,3 +33,4 @@ workspace/
 
 run.ps1
 build-windows.ps1
+web-out/

@@ -8,7 +8,8 @@ use tauri::{
 #[cfg(target_os = "macos")]
 use tauri::menu::Submenu;
 use tauri_plugin_opener::OpenerExt;
-use crate::update_service::TauriUpdateController;
+use crate::update_service::{self, TauriUpdateController};
+use vbot_desktop::web_update::{self, Launch, SHELL_FINGERPRINT};
 use vbot_desktop::{serve_local_desktop_http, DesktopBotSupervisor};
 
 // Also clean up if setup fails before the event loop can emit Exit.
@@ -43,13 +44,27 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
+            // Front-end delivered by the web channel (only in release builds on supported platforms,
+            // and never when an explicit --web-dist was given).
+            let web_root = (cli.web_dist.is_none() && update_service::is_supported())
+                .then(|| app.path().app_data_dir().ok().map(|dir| web_update::web_root(&dir)))
+                .flatten();
+            let web_launch = match &web_root {
+                Some(root) => web_update::begin_launch(root, &app.package_info().version.to_string(), SHELL_FINGERPRINT),
+                None => Launch::default(),
+            };
+            if let Some(message) = &web_launch.rolled_back {
+                eprintln!("[vbot-update] {message}");
+            }
             let (listener, supervisor, local_url) =
-                start_desktop_host(cli, Some(app.path().resource_dir()?))?;
+                start_desktop_host(cli, Some(app.path().resource_dir()?), web_launch.dir.clone())?;
             app.manage(DesktopHostLifetime(supervisor.clone()));
-            let updater = TauriUpdateController::new(app.handle().clone());
+            let updater = TauriUpdateController::new(app.handle().clone(), web_root, &web_launch);
             app.manage(updater.clone());
             supervisor.set_update_controller(updater.clone());
             updater.spawn_background_checks();
+            let watchdog_supervisor = supervisor.clone();
+            updater.spawn_web_watchdog(move || watchdog_supervisor.stop());
             std::thread::spawn(move || {
                 if let Err(error) = serve_local_desktop_http(listener, supervisor) {
                     eprintln!("[vbot-desktop] local host stopped: {error}");

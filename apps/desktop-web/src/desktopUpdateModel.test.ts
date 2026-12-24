@@ -69,6 +69,11 @@ describe('updateErrorText', () => {
     assert.match(updateErrorText(s, true)!, /超时/);
     assert.match(updateErrorText(s, false)!, /did not respond/);
   });
+  it('界面包回滚给出说明，不暴露英文原始错误', () => {
+    const s = { lastError: 'front-end 1.0.2 was rolled back: it did not become ready in time', lastErrorKind: 'web_rollback' };
+    assert.match(updateErrorText(s, true)!, /自动恢复/);
+    assert.match(updateErrorText(s, false)!, /rolled back automatically/);
+  });
   it('未知类别保留原文；无错误返回 null', () => {
     assert.equal(updateErrorText({ lastError: 'boom', lastErrorKind: 'unknown' }, true), 'boom');
     assert.equal(updateErrorText({ lastError: null, lastErrorKind: null }, true), null);

@@ -6,6 +6,7 @@ pub mod pty_service;
 pub mod workspace_ops;
 pub mod connection_config;
 pub mod update;
+pub mod web_update;
 
 use connection_config::{DesktopConnectionConfig, persist_connection};
 use pty_service::{DesktopPtyBroker, PtyCreateRequest};
@@ -957,6 +958,10 @@ fn handle_update_request(
             Err(_) => json_error(400, "version required"),
         },
         ("POST", "/api/desktop/update/release-notes/claim") => json_ok(&controller.claim_release_notes()),
+        ("POST", "/api/desktop/update/web-ready") => {
+            controller.web_ready();
+            json_ok(&json!({ "ok": true }))
+        }
         ("POST", "/api/desktop/update/preferences") => {
             match serde_json::from_slice::<PrefReq>(body) {
                 Ok(req) => {
@@ -1392,6 +1397,28 @@ mod tests {
         let v: Value = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(v["version"], "2.0.0");
         assert_eq!(v["notes"], "- hi");
+    }
+
+    #[test]
+    fn update_web_ready_endpoint_reaches_the_controller() {
+        struct ReadyProbe(AtomicBool);
+        impl update::UpdateController for ReadyProbe {
+            fn state(&self) -> update::UpdateState { update::UpdateState::unsupported() }
+            fn check(&self) {}
+            fn download(&self) {}
+            fn install_and_restart(&self, _stop: &dyn Fn()) -> Result<(), update::UpdateError> { Ok(()) }
+            fn set_auto_update(&self, _on: bool) {}
+            fn dismiss(&self, _version: &str) {}
+            fn claim_release_notes(&self) -> Option<update::PendingNotes> { None }
+            fn web_ready(&self) { self.0.store(true, Ordering::Relaxed); }
+        }
+        let ws = TempDir::new().unwrap();
+        let sup = regression_supervisor(ws.path(), "ws://127.0.0.1:1/ws/runner");
+        let probe = Arc::new(ReadyProbe(AtomicBool::new(false)));
+        sup.set_update_controller(probe.clone());
+        let resp = update_call(&sup, "POST", "/api/desktop/update/web-ready", b"{}");
+        assert_eq!(resp.status_code, 200);
+        assert!(probe.0.load(Ordering::Relaxed));
     }
 
     #[test]
