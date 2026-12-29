@@ -73,7 +73,7 @@ export function BotRosterSidebar({
     [bots],
   );
   const connected = connectionStatus === 'connected';
-  const userLabel = (authState?.displayName || authState?.userId || '').trim() || (zh ? '我' : 'Me');
+  const userLabel = (authState?.displayName || authState?.username || authState?.userId || '').trim() || (zh ? '我' : 'Me');
   const userInitial = Array.from(userLabel)[0]?.toUpperCase() || '?';
   const userAvatar = (
     <span aria-hidden className="grid size-[26px] shrink-0 place-items-center rounded-full bg-[var(--vc-user-avatar)] text-sm font-medium text-[var(--vc-user-avatar-foreground)]">

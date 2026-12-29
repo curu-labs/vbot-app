@@ -2449,9 +2449,6 @@ export interface components {
             sso_enabled: boolean;
             local_login_enabled: boolean;
             refresh_enabled: boolean;
-            default_local_org: string;
-            enterprise_org_id: string;
-            single_org_mode: boolean;
             provider_name: string;
             auth_required: boolean;
             sandbox_pool_ready: boolean;
@@ -2467,7 +2464,6 @@ export interface components {
             max_client_contract?: string;
         };
         LocalLoginRequest: {
-            org_id?: string;
             username: string;
             password: string;
         };
@@ -2476,7 +2472,6 @@ export interface components {
             refresh_token: string;
             /** Format: int64 */
             expires_at: number;
-            org_id: string;
             user_id: string;
             username: string;
             is_admin: boolean;
@@ -2489,8 +2484,8 @@ export interface components {
             refresh_token: string;
             /** Format: int64 */
             expires_at: number;
-            org_id: string;
             user_id: string;
+            username?: string;
             is_admin: boolean;
         };
         RevokeSessionsResponse: {
@@ -2499,11 +2494,9 @@ export interface components {
             revoked_sessions: number;
         };
         Principal: {
-            org_id: string;
             user_id: string;
             email?: string;
             name?: string;
-            dept?: string;
             sid?: string;
             runner_id?: string;
             /** Format: int64 */
@@ -2517,15 +2510,14 @@ export interface components {
             principal: components["schemas"]["Principal"];
         };
         AuthMeResponse: {
-            org_id: string;
             user_id: string;
+            username?: string;
             email: string;
             name: string;
             is_admin: boolean;
             has_local_password: boolean;
             auth_enabled: boolean;
             sandbox_pool_ready: boolean;
-            department?: string;
             auth_source?: string;
         };
         UserFact: {
@@ -2536,7 +2528,6 @@ export interface components {
         };
         UserLLMView: {
             context_window: number;
-            org_id: string;
             user_id: string;
             /** @enum {string} */
             provider_kind: "anthropic" | "openai";
@@ -2846,7 +2837,6 @@ export interface components {
         };
         Bot: {
             bot_id: string;
-            org_id: string;
             user_id: string;
             session_id: string;
             name: string;
@@ -2965,7 +2955,6 @@ export interface components {
         Schedule: {
             schedule_id: string;
             bot_id: string;
-            org_id: string;
             user_id: string;
             name: string;
             cron_expr?: string;
@@ -3161,7 +3150,6 @@ export interface components {
         };
         SandboxInstance: {
             sandbox_id: string;
-            org_id: string;
             owner_user_id: string;
             driver: string;
             /** @enum {string} */
@@ -3246,7 +3234,6 @@ export interface components {
         };
         AppConnection: {
             connection_id: string;
-            org_id: string;
             user_id: string;
             name: string;
             slug: string;
@@ -3365,7 +3352,6 @@ export interface components {
             skill_id: string;
             /** @enum {string} */
             scope: "public" | "user";
-            org_id: string;
             user_id: string;
             name: string;
             description: string;
@@ -3391,7 +3377,6 @@ export interface components {
             source?: string;
         };
         FeishuConfig: {
-            org_id: string;
             user_id: string;
             app_id: string;
             has_secret: boolean;
@@ -3475,7 +3460,6 @@ export interface components {
         };
         CloudTask: {
             task_id: string;
-            org_id: string;
             user_id: string;
             session_id: string;
             workspace_owner: string;
@@ -3579,7 +3563,8 @@ export interface components {
             token_expires_at?: string;
         };
         LocalAccount: {
-            org_id: string;
+            /** @description 不可变内部标识（UUIDv7），用于所有 user_id 路径参数与鉴权主体 */
+            user_id: string;
             username: string;
             is_admin: boolean;
             disabled: boolean;
@@ -3589,12 +3574,15 @@ export interface components {
             updated_at_ms: number;
         };
         AdminUserSummary: {
-            org_id: string;
             user_id: string;
             display_name?: string;
+            username?: string;
             email?: string;
-            department?: string;
-            auth_source?: string;
+            /**
+             * @description 由凭据表动态计算（user_passwords / user_identities），无本地密码与 SSO 绑定时为空
+             * @enum {string}
+             */
+            auth_source?: "local" | "sso" | "hybrid";
             bot_count: number;
             session_count: number;
             disabled: boolean;
@@ -3610,7 +3598,6 @@ export interface components {
             machine_status: string;
         };
         AdminOverviewResponse: {
-            self_org_id: string;
             self_user_id: string;
             users: components["schemas"]["AdminUserSummary"][];
             catalog_apps: components["schemas"]["CatalogApp"][];
@@ -3619,7 +3606,6 @@ export interface components {
             hub_status: components["schemas"]["HubSyncStatus"];
         };
         AdminCreateUserRequest: {
-            org_id?: string;
             username: string;
             password: string;
             is_admin?: boolean;
@@ -3649,7 +3635,7 @@ export interface components {
             }[];
         };
         AdminQuotasInfo: {
-            max_tpm_per_org: number;
+            max_tpm_global: number;
             max_tpm_per_user: number;
             max_turns_per_user: number;
             allow_private_mcp: boolean;
@@ -3677,7 +3663,6 @@ export interface components {
             oidc_enabled: boolean;
             oidc_provider_name: string;
             dev_sso: boolean;
-            single_org_id: string;
             websearch_enabled: boolean;
             allow_private_mcp: boolean;
             web_hosted: boolean;
@@ -3734,7 +3719,6 @@ export interface components {
         };
         AdminMachineItem: {
             sandbox_id: string;
-            org_id: string;
             owner_user_id: string;
             driver: string;
             status: string;
@@ -3750,7 +3734,6 @@ export interface components {
         };
         AdminRunnerItem: {
             runner_id: string;
-            org_id: string;
             owner_user_id: string;
             mode: string;
             hostname?: string;
@@ -3772,7 +3755,7 @@ export interface components {
             runtime: components["schemas"]["AdminRuntimeInfo"];
         };
         AdminSettingsSaveRequest: {
-            max_tpm_per_org: number;
+            max_tpm_global: number;
             max_tpm_per_user: number;
             max_turns_per_user: number;
             allow_private_mcp: boolean;
@@ -3825,7 +3808,6 @@ export interface components {
         };
         AdminAuditLogItem: {
             id: string;
-            org_id: string;
             actor_user_id: string;
             action: string;
             target_type: string;
@@ -7780,7 +7762,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    org_id?: string;
                     disabled?: boolean;
                     is_admin?: boolean;
                     password?: string;
@@ -7835,7 +7816,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    org_id?: string;
                     user_id?: string;
                     /** @enum {string} */
                     action: "start" | "stop";

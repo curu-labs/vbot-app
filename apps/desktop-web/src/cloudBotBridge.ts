@@ -89,7 +89,7 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'di
 export interface CloudBotConfig {
   /** Base HTTP(S) or WS(S) URL of `vbot-controld`, e.g. `http://127.0.0.1:8787` */
   serverUrl: string;
-  /** Enterprise user JWT (the server is fail-closed: `org:user` dev tokens are rejected). */
+  /** Enterprise user JWT (the server is fail-closed: dev tokens are rejected). */
   authToken: string;
   /** Default LLM model ID */
   defaultModel: string;
@@ -119,7 +119,6 @@ export type CloudSessionSummary = SessionView;
 /** The persistent cloud computer as `machine.status` reports it (`machine`). */
 export interface CloudSandboxSummary {
   sandbox_id: string;
-  org_id: string;
   owner_user_id: string;
   driver: string;
   status: 'provisioning' | 'ready' | 'stopped' | 'terminated';
@@ -140,8 +139,8 @@ export interface CloudAuthState {
   providerName: string;
   authRequired: boolean;
   sandboxPoolReady: boolean;
-  orgId: string | null;
   userId: string | null;
+  username: string | null;
   displayName: string | null;
   email: string | null;
 }
@@ -338,8 +337,8 @@ function emptyAuthState(): CloudAuthState {
     providerName: 'Enterprise SSO',
     authRequired: false,
     sandboxPoolReady: false,
-    orgId: null,
     userId: null,
+    username: null,
     displayName: null,
     email: null,
   };
@@ -653,8 +652,8 @@ export class CloudBotBridgeController {
     this.resetActiveSession();
     this.auth = {
       ...this.auth,
-      orgId: null,
       userId: null,
+      username: null,
       displayName: null,
       email: null,
     };
@@ -691,8 +690,8 @@ export class CloudBotBridgeController {
     if (generation !== this.connectionGeneration || this.disposed) return;
     this.auth = {
       ...this.auth,
-      orgId: me.org_id || null,
       userId: me.user_id || null,
+      username: me.username || null,
       displayName: me.name || null,
       email: me.email || null,
       sandboxPoolReady: Boolean(me.sandbox_pool_ready ?? this.auth.sandboxPoolReady),

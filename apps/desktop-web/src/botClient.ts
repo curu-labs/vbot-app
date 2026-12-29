@@ -272,7 +272,6 @@ export interface DeliverableContentInfo {
 }
 
 export interface UserLLMConfigInfo {
-  org_id: string;
   user_id: string;
   provider_kind: 'anthropic' | 'openai' | string;
   base_url: string;
@@ -286,8 +285,11 @@ export interface UserLLMConfigInfo {
 }
 
 export interface AdminUserInfo {
-  org_id: string;
   user_id: string;
+  username?: string;
+  display_name?: string;
+  email?: string;
+  auth_source?: 'local' | 'sso' | 'hybrid';
   bot_count: number;
   session_count: number;
   disabled: boolean;
@@ -296,6 +298,7 @@ export interface AdminUserInfo {
   has_byok?: boolean;
   has_byok_llm?: boolean;
   default_model?: string;
+  last_login_at_ms?: number;
   machine_id: string;
   machine_status: string;
 }
@@ -313,7 +316,6 @@ export type HubSyncStatusInfo = Schemas['HubSyncStatus'];
 export type HubSettingsInfo = Schemas['HubSettings'];
 
 export interface AdminOverviewInfo {
-  self_org_id?: string;
   self_user_id?: string;
   users: AdminUserInfo[];
   catalog_apps: CatalogAppItem[];
@@ -339,7 +341,6 @@ export interface AdminRuntimeInfo {
   oidc_enabled: boolean;
   oidc_provider_name: string;
   dev_sso: boolean;
-  single_org_id: string;
   websearch_enabled: boolean;
   allow_private_mcp: boolean;
   web_hosted: boolean;
@@ -347,7 +348,7 @@ export interface AdminRuntimeInfo {
 }
 
 export interface AdminQuotasInfo {
-  max_tpm_per_org: number;
+  max_tpm_global: number;
   max_tpm_per_user: number;
   max_turns_per_user: number;
   allow_private_mcp: boolean;
@@ -386,7 +387,6 @@ export interface AdminSystemStatusInfo {
 
 export interface AdminMachineItem {
   sandbox_id: string;
-  org_id: string;
   owner_user_id: string;
   driver: string;
   status: string;
@@ -400,7 +400,6 @@ export interface AdminMachineItem {
 
 export interface AdminRunnerItem {
   runner_id: string;
-  org_id: string;
   owner_user_id: string;
   mode: string;
   hostname?: string;
@@ -463,7 +462,6 @@ export interface AdminOperationsInfo {
 
 export interface AdminAuditLogItem {
   id: string;
-  org_id: string;
   actor_user_id: string;
   action: string;
   target_type: string;
@@ -513,7 +511,7 @@ function saveSeenSeqMap(map: Record<string, number>): void {
 }
 
 function lastBotKey(serverUrl: string, bot: BotSummary) {
-  return 'vbot.lastBot.' + JSON.stringify([serverUrl, bot.org_id, bot.user_id]);
+  return 'vbot.lastBot.' + JSON.stringify([serverUrl, bot.user_id]);
 }
 
 export function useBotWorkspace() {

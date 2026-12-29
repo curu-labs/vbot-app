@@ -102,8 +102,8 @@ export function PlatformSettingsModal({
 
   // Account (Local Password & Cursor Sign-In) state
   const [whoamiUser, setWhoamiUser] = useState<{
-    org_id: string;
     user_id: string;
+    username?: string;
     has_local_password: boolean;
   } | null>(null);
   const [oldPass, setOldPass] = useState('');
@@ -128,8 +128,8 @@ export function PlatformSettingsModal({
       const who = await accountApi.getAuthMe(controller.api);
       if (who.user_id) {
         setWhoamiUser({
-          org_id: who.org_id || 'local',
           user_id: who.user_id,
+          username: who.username,
           has_local_password: who.has_local_password,
         });
       }
@@ -436,8 +436,8 @@ export function PlatformSettingsModal({
                     <span>{zh ? '修改本地登录密码' : 'Change local password'}</span>
                   </div>
                   {whoamiUser && (
-                    <span className="font-mono text-2xs text-muted-foreground">
-                      {whoamiUser.user_id} ({whoamiUser.org_id})
+                    <span className="font-mono text-2xs text-muted-foreground" title={whoamiUser.user_id}>
+                      {whoamiUser.username || whoamiUser.user_id}
                     </span>
                   )}
                 </div>
