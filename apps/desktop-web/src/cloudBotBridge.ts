@@ -688,7 +688,8 @@ export class CloudBotBridgeController {
     this.auth = {
       ...this.auth,
       userId: me.user_id || null,
-      displayName: me.name || null,
+      // 用户名比内部 user_id（UUID）更适合展示：displayName → username → userId（界面兜底）。
+      displayName: me.name || me.username || null,
       email: me.email || null,
       sandboxPoolReady: Boolean(me.sandbox_pool_ready ?? this.auth.sandboxPoolReady),
     };

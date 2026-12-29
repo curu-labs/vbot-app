@@ -309,6 +309,12 @@ export interface UserLLMConfigInfo {
 
 export interface AdminUserInfo {
   user_id: string;
+  /** 登录用户名；#47 之后 user_id 是不可变内部标识（UUIDv7），界面上优先展示用户名。 */
+  username?: string;
+  display_name?: string;
+  email?: string;
+  /** local = 本地密码，sso = 企业单点登录，hybrid = 两者都有。 */
+  auth_source?: 'local' | 'sso' | 'hybrid' | string;
   bot_count: number;
   session_count: number;
   disabled: boolean;

@@ -108,6 +108,11 @@ const AUTH_LABELS: Record<string, [string, string]> = {
   oauth: ['OAuth 登录授权', 'OAuth authorization'],
 };
 
+/** 用户列表和提示里优先显示登录用户名，没有时退回内部 user_id。 */
+function userDisplay(u: { user_id: string; username?: string }): string {
+  return u.username || u.user_id;
+}
+
 function isHubSource(src?: string): boolean {
   if (!src) return false;
   return src === 'hub' || src === 'seed' || src.startsWith('hub:') || src.startsWith('seed:');
@@ -224,6 +229,9 @@ export function AdminConsoleSection({
     return adminData.users.filter(
       (u) =>
         u.user_id.toLowerCase().includes(q) ||
+        (u.username ?? '').toLowerCase().includes(q) ||
+        (u.display_name ?? '').toLowerCase().includes(q) ||
+        (u.email ?? '').toLowerCase().includes(q) ||
         (u.default_model ?? '').toLowerCase().includes(q),
     );
   }, [adminData.users, userQuery]);
@@ -773,13 +781,15 @@ export function AdminConsoleSection({
                   });
                   setResetPassTarget(null);
                   setResetPassValue('');
-                  return zh ? `已为 ${target.user_id} 设置新的本地登录密码` : `Set a new local password for ${target.user_id}`;
+                  return zh ? `已为 ${userDisplay(target)} 设置新的本地登录密码` : `Set a new local password for ${userDisplay(target)}`;
                 });
               }}
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3"
             >
               <span className="font-medium text-foreground">
-                {zh ? '为用户 ' : 'Set / reset local password for user '}<code>{resetPassTarget.user_id}</code>{zh ? ' 设置/重置本地密码：' : ':'}
+                {zh ? '为用户 ' : 'Set / reset local password for user '}<code>{userDisplay(resetPassTarget)}</code>
+                {resetPassTarget.username && <span className="text-2xs text-muted-foreground"> ({resetPassTarget.user_id})</span>}
+                {zh ? ' 设置/重置本地密码：' : ':'}
               </span>
               <div className="flex items-center gap-2">
                 <input
@@ -810,7 +820,8 @@ export function AdminConsoleSection({
           {deletingUser && (
             <div className="space-y-2.5 rounded-xl border border-destructive/45 bg-destructive-subtle p-3.5">
               <div className="font-semibold text-destructive">
-                {zh ? '永久删除已禁用用户：' : 'Permanently delete disabled user: '}{deletingUser.user_id}
+                {zh ? '永久删除已禁用用户：' : 'Permanently delete disabled user: '}{userDisplay(deletingUser)}
+                {deletingUser.username && <span className="font-mono text-2xs font-normal"> ({deletingUser.user_id})</span>}
               </div>
               <p className="m-0 text-2xs leading-relaxed text-muted-foreground">
                 {zh ? '该操作将彻底清除该用户名下的所有 Bot、会话记录、记忆、自建技能、外部应用连接、用量明细及云电脑实例，且不可恢复（平台公共技能与内置岗位模板不受影响）。' : 'This permanently removes all bots, sessions, memories, custom skills, external app connections, usage records and cloud machine. This cannot be undone (public skills and built-in role templates are not affected).'}
@@ -846,7 +857,7 @@ export function AdminConsoleSection({
                       await adminApi.deleteAdminUser(controller.api, target.user_id);
                       setDeletingUser(null);
                       setDeleteConfirmInput('');
-                      return zh ? `已永久删除用户 ${target.user_id}` : `Permanently deleted user ${target.user_id}`;
+                      return zh ? `已永久删除用户 ${userDisplay(target)}` : `Permanently deleted user ${userDisplay(target)}`;
                     })
                   }
                 >
@@ -875,7 +886,20 @@ export function AdminConsoleSection({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 font-mono font-medium">
-                      <span>{u.user_id}</span>
+                      <span data-slot="user-name">{userDisplay(u)}</span>
+                      {u.username && u.username !== u.user_id && (
+                        <span className="font-sans text-2xs text-muted-foreground">{u.user_id}</span>
+                      )}
+                      {(u.display_name || u.email) && (
+                        <span className="font-sans text-2xs text-muted-foreground">
+                          {[u.display_name, u.email].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                      {(u.auth_source === 'sso' || u.auth_source === 'hybrid') && (
+                        <span className="rounded bg-primary/15 px-1.5 py-0.5 font-sans text-2xs text-primary">
+                          {u.auth_source === 'hybrid' ? (zh ? '本地+SSO' : 'Local+SSO') : 'SSO'}
+                        </span>
+                      )}
                       {isSelf && (
                         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-sans text-2xs text-primary">
                           {zh ? '我' : 'Me'}
@@ -919,7 +943,7 @@ export function AdminConsoleSection({
                           await adminApi.updateAdminUser(controller.api, u.user_id, {
                             is_admin: nextAdmin,
                           });
-                          return zh ? `已将 ${u.user_id} 设为${nextAdmin ? '管理员' : '普通成员'}` : `Set ${u.user_id} as ${nextAdmin ? 'admin' : 'member'}`;
+                          return zh ? `已将 ${userDisplay(u)} 设为${nextAdmin ? '管理员' : '普通成员'}` : `Set ${userDisplay(u)} as ${nextAdmin ? 'admin' : 'member'}`;
                         });
                       }}
                       className="h-7 rounded-lg border border-input bg-background px-2 text-2xs"
@@ -956,8 +980,8 @@ export function AdminConsoleSection({
                             action: act,
                           });
                           return act === 'stop'
-                            ? (zh ? `已休眠 ${u.user_id} 的云电脑` : `Hibernated machine of ${u.user_id}`)
-                            : (zh ? `已唤醒 ${u.user_id} 的云电脑` : `Woke machine of ${u.user_id}`);
+                            ? (zh ? `已休眠 ${userDisplay(u)} 的云电脑` : `Hibernated machine of ${userDisplay(u)}`)
+                            : (zh ? `已唤醒 ${userDisplay(u)} 的云电脑` : `Woke machine of ${userDisplay(u)}`);
                         })
                       }
                     >
@@ -977,8 +1001,8 @@ export function AdminConsoleSection({
                                 disabled: !u.disabled,
                             });
                             return u.disabled
-                              ? (zh ? `已解封账号 ${u.user_id}` : `Enabled account ${u.user_id}`)
-                              : (zh ? `已禁用账号 ${u.user_id}` : `Disabled account ${u.user_id}`);
+                              ? (zh ? `已解封账号 ${userDisplay(u)}` : `Enabled account ${userDisplay(u)}`)
+                              : (zh ? `已禁用账号 ${userDisplay(u)}` : `Disabled account ${userDisplay(u)}`);
                           })
                         }
                       >

@@ -103,6 +103,7 @@ export function PlatformSettingsModal({
   // Account (Local Password & Cursor Sign-In) state
   const [whoamiUser, setWhoamiUser] = useState<{
     user_id: string;
+    username?: string;
     has_local_password: boolean;
   } | null>(null);
   const [oldPass, setOldPass] = useState('');
@@ -128,6 +129,7 @@ export function PlatformSettingsModal({
       if (who.user_id) {
         setWhoamiUser({
           user_id: who.user_id,
+          username: who.username,
           has_local_password: who.has_local_password,
         });
       }
@@ -435,7 +437,7 @@ export function PlatformSettingsModal({
                   </div>
                   {whoamiUser && (
                     <span className="font-mono text-2xs text-muted-foreground">
-                      {whoamiUser.user_id}
+                      {whoamiUser.username || whoamiUser.user_id}
                     </span>
                   )}
                 </div>
