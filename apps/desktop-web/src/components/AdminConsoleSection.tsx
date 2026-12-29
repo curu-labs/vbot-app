@@ -35,6 +35,11 @@ import type {
 type AdminOverview = components['schemas']['AdminOverviewResponse'];
 type AdminUser = components['schemas']['AdminUserSummary'];
 
+/** 展示用名字：优先 username，其次 display_name，最后回退到 user_id（UUID）。 */
+function userLabel(u: { user_id: string; username?: string; display_name?: string }): string {
+  return u.username || u.display_name || u.user_id;
+}
+
 export type AdminTab = 'users' | 'apps' | 'bots' | 'skills';
 
 interface AdminConsoleSectionProps {
@@ -216,7 +221,9 @@ export function AdminConsoleSection({
     return adminData.users.filter(
       (u) =>
         u.user_id.toLowerCase().includes(q) ||
-        u.org_id.toLowerCase().includes(q) ||
+        (u.username ?? '').toLowerCase().includes(q) ||
+        (u.display_name ?? '').toLowerCase().includes(q) ||
+        (u.email ?? '').toLowerCase().includes(q) ||
         (u.default_model ?? '').toLowerCase().includes(q),
     );
   }, [adminData.users, userQuery]);
@@ -630,7 +637,7 @@ export function AdminConsoleSection({
                   type="text"
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
-                  placeholder={zh ? '搜索用户 ID / 组织...' : 'Search user ID / org...'}
+                  placeholder={zh ? '搜索用户 ID...' : 'Search user ID...'}
                   className="w-full rounded-lg border border-input bg-background py-1.5 pr-2.5 pl-8 text-xs"
                 />
               </div>
@@ -728,18 +735,17 @@ export function AdminConsoleSection({
                 const pass = resetPassValue;
                 void runAdminAction(async () => {
                   await adminApi.updateAdminUser(controller.api, target.user_id, {
-                    org_id: target.org_id,
                     password: pass,
                   });
                   setResetPassTarget(null);
                   setResetPassValue('');
-                  return zh ? `已为 ${target.user_id} 设置新的本地登录密码` : `Set a new local password for ${target.user_id}`;
+                  return zh ? `已为 ${userLabel(target)} 设置新的本地登录密码` : `Set a new local password for ${userLabel(target)}`;
                 });
               }}
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3"
             >
               <span className="font-medium text-foreground">
-                {zh ? '为用户 ' : 'Set / reset local password for user '}<code>{resetPassTarget.user_id}</code>{zh ? ' 设置/重置本地密码：' : ':'}
+                {zh ? '为用户 ' : 'Set / reset local password for user '}<code>{userLabel(resetPassTarget)}</code>{zh ? ' 设置/重置本地密码：' : ':'}
               </span>
               <div className="flex items-center gap-2">
                 <input
@@ -770,7 +776,7 @@ export function AdminConsoleSection({
           {deletingUser && (
             <div className="space-y-2.5 rounded-xl border border-destructive/45 bg-destructive-subtle p-3.5">
               <div className="font-semibold text-destructive">
-                {zh ? '永久删除已禁用用户：' : 'Permanently delete disabled user: '}{deletingUser.user_id} ({deletingUser.org_id})
+                {zh ? '永久删除已禁用用户：' : 'Permanently delete disabled user: '}{userLabel(deletingUser)}
               </div>
               <p className="m-0 text-2xs leading-relaxed text-muted-foreground">
                 {zh ? '该操作将彻底清除该用户名下的所有 Bot、会话记录、记忆、自建技能、外部应用连接、用量明细及云电脑实例，且不可恢复（平台公共技能与内置岗位模板不受影响）。' : 'This permanently removes all bots, sessions, memories, custom skills, external app connections, usage records and cloud machine. This cannot be undone (public skills and built-in role templates are not affected).'}
@@ -780,7 +786,7 @@ export function AdminConsoleSection({
                   type="text"
                   value={deleteConfirmInput}
                   onChange={(e) => setDeleteConfirmInput(e.target.value)}
-                  placeholder={zh ? `输入 ${deletingUser.user_id} 确认永久删除` : `Type ${deletingUser.user_id} to confirm permanent deletion`}
+                  placeholder={zh ? `输入 ${userLabel(deletingUser)} 确认永久删除` : `Type ${userLabel(deletingUser)} to confirm permanent deletion`}
                   className="flex-1 rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                 />
                 <Button
@@ -799,14 +805,14 @@ export function AdminConsoleSection({
                   type="button"
                   size="sm"
                   variant="destructive"
-                  disabled={busy || deleteConfirmInput.trim() !== deletingUser.user_id}
+                  disabled={busy || deleteConfirmInput.trim() !== userLabel(deletingUser)}
                   onClick={() =>
                     void runAdminAction(async () => {
                       const target = deletingUser;
                       await adminApi.deleteAdminUser(controller.api, target.user_id);
                       setDeletingUser(null);
                       setDeleteConfirmInput('');
-                      return zh ? `已永久删除用户 ${target.user_id}` : `Permanently deleted user ${target.user_id}`;
+                      return zh ? `已永久删除用户 ${userLabel(target)}` : `Permanently deleted user ${userLabel(target)}`;
                     })
                   }
                 >
@@ -823,13 +829,11 @@ export function AdminConsoleSection({
               </div>
             )}
             {filteredUsers.map((u) => {
-              const isSelf =
-                u.user_id === adminData.self_user_id &&
-                (!adminData.self_org_id || u.org_id === adminData.self_org_id);
+              const isSelf = u.user_id === adminData.self_user_id;
               const hasByok = Boolean(u.has_byok);
               return (
                 <div
-                  key={`${u.org_id}:${u.user_id}`}
+                  key={u.user_id}
                   className={cn(
                     'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3.5 py-2.5',
                     u.disabled && 'opacity-70',
@@ -837,8 +841,7 @@ export function AdminConsoleSection({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 font-mono font-medium">
-                      <span>{u.user_id}</span>
-                      <span className="text-2xs text-muted-foreground">({u.org_id})</span>
+                      <span title={u.user_id}>{userLabel(u)}</span>
                       {isSelf && (
                         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-sans text-2xs text-primary">
                           {zh ? '我' : 'Me'}
@@ -880,10 +883,9 @@ export function AdminConsoleSection({
                         const nextAdmin = e.target.value === 'admin';
                         void runAdminAction(async () => {
                           await adminApi.updateAdminUser(controller.api, u.user_id, {
-                            org_id: u.org_id,
                             is_admin: nextAdmin,
                           });
-                          return zh ? `已将 ${u.user_id} 设为${nextAdmin ? '管理员' : '普通成员'}` : `Set ${u.user_id} as ${nextAdmin ? 'admin' : 'member'}`;
+                          return zh ? `已将 ${userLabel(u)} 设为${nextAdmin ? '管理员' : '普通成员'}` : `Set ${userLabel(u)} as ${nextAdmin ? 'admin' : 'member'}`;
                         });
                       }}
                       className="h-7 rounded-lg border border-input bg-background px-2 text-2xs"
@@ -916,13 +918,12 @@ export function AdminConsoleSection({
                         void runAdminAction(async () => {
                           const act = u.machine_status === 'ready' ? 'stop' : 'start';
                           await adminApi.controlAdminMachine(controller.api, u.machine_id, {
-                            org_id: u.org_id,
                             user_id: u.user_id,
                             action: act,
                           });
                           return act === 'stop'
-                            ? (zh ? `已休眠 ${u.user_id} 的云电脑` : `Hibernated machine of ${u.user_id}`)
-                            : (zh ? `已唤醒 ${u.user_id} 的云电脑` : `Woke machine of ${u.user_id}`);
+                            ? (zh ? `已休眠 ${userLabel(u)} 的云电脑` : `Hibernated machine of ${userLabel(u)}`)
+                            : (zh ? `已唤醒 ${userLabel(u)} 的云电脑` : `Woke machine of ${userLabel(u)}`);
                         })
                       }
                     >
@@ -939,12 +940,11 @@ export function AdminConsoleSection({
                         onClick={() =>
                           void runAdminAction(async () => {
                             await adminApi.updateAdminUser(controller.api, u.user_id, {
-                              org_id: u.org_id,
                               disabled: !u.disabled,
                             });
                             return u.disabled
-                              ? (zh ? `已解封账号 ${u.user_id}` : `Enabled account ${u.user_id}`)
-                              : (zh ? `已禁用账号 ${u.user_id}` : `Disabled account ${u.user_id}`);
+                              ? (zh ? `已解封账号 ${userLabel(u)}` : `Enabled account ${userLabel(u)}`)
+                              : (zh ? `已禁用账号 ${userLabel(u)}` : `Disabled account ${userLabel(u)}`);
                           })
                         }
                       >

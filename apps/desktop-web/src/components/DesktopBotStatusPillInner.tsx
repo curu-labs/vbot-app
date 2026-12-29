@@ -268,8 +268,8 @@ export default function DesktopBotStatusPillInner() {
                 ) : null}
               </FieldGroup>
               <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-xs text-muted-foreground" title={snap.auth.displayName || snap.auth.userId || undefined}>
-                  {snap.auth.displayName || snap.auth.userId}
+                <span className="min-w-0 truncate text-xs text-muted-foreground" title={snap.auth.displayName || snap.auth.username || snap.auth.userId || undefined}>
+                  {snap.auth.displayName || snap.auth.username || snap.auth.userId}
                 </span>
                 {(snap.auth.ssoEnabled || snap.auth.devLoginEnabled) && !snap.config.authToken ? (
                   <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => void controller.startDesktopSso(draftUrl)}>

@@ -6,7 +6,7 @@ import { conversations, resumeTeammate } from './conversations.ts';
 
 function bot(id: string, extra: Partial<BotSummary> = {}): BotSummary {
   return {
-    bot_id: id, org_id: 'org', user_id: 'user', session_id: `session-${id}`,
+    bot_id: id, user_id: 'user', session_id: `session-${id}`,
     name: id, role: 'general', avatar: '', runner_id: 'cloud', instructions: '',
     tools_allowlist: [], require_rules: [], allow_rules: [], is_primary: false,
     last_finished_seq: 0, last_quiet_seq: 0, created_at_ms: 1, updated_at_ms: 1,
