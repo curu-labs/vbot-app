@@ -47,7 +47,7 @@ interface Entry {
 export function DesktopCommandPalette(props: DesktopCommandPaletteProps) {
   if (!props.open) return null;
   const { config, auth, connectionStatus } = props.controller.getSnapshot();
-  const scope = JSON.stringify([config.serverUrl, auth.orgId, auth.userId, connectionStatus, props.bots[0]?.org_id, props.bots[0]?.user_id]);
+  const scope = JSON.stringify([config.serverUrl, auth.userId, connectionStatus, props.bots[0]?.user_id]);
   return <SearchDialog key={scope} {...props} />;
 }
 

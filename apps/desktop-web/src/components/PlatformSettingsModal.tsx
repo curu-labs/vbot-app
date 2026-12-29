@@ -102,7 +102,6 @@ export function PlatformSettingsModal({
 
   // Account (Local Password & Cursor Sign-In) state
   const [whoamiUser, setWhoamiUser] = useState<{
-    org_id: string;
     user_id: string;
     has_local_password: boolean;
   } | null>(null);
@@ -128,7 +127,6 @@ export function PlatformSettingsModal({
       const who = await accountApi.getAuthMe(controller.api);
       if (who.user_id) {
         setWhoamiUser({
-          org_id: who.org_id || 'local',
           user_id: who.user_id,
           has_local_password: who.has_local_password,
         });
@@ -437,7 +435,7 @@ export function PlatformSettingsModal({
                   </div>
                   {whoamiUser && (
                     <span className="font-mono text-2xs text-muted-foreground">
-                      {whoamiUser.user_id} ({whoamiUser.org_id})
+                      {whoamiUser.user_id}
                     </span>
                   )}
                 </div>

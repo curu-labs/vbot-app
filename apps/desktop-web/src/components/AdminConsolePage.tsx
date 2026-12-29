@@ -211,7 +211,7 @@ export function AdminConsolePage({
   const [machineQuery, setMachineQuery] = useState('');
 
   // Settings form state
-  const [orgTPM, setOrgTPM] = useState('');
+  const [globalTPM, setGlobalTPM] = useState('');
   const [userTPM, setUserTPM] = useState('');
   const [maxTurns, setMaxTurns] = useState('');
   const [allowPrivateMCP, setAllowPrivateMCP] = useState(false);
@@ -251,7 +251,7 @@ export function AdminConsolePage({
   };
 
   const hydrateSettingsForm = useCallback((st: AdminSettingsInfo) => {
-    setOrgTPM(String(st.quotas.max_tpm_per_org));
+    setGlobalTPM(String(st.quotas.max_tpm_global));
     setUserTPM(String(st.quotas.max_tpm_per_user));
     setMaxTurns(String(st.quotas.max_turns_per_user));
     setAllowPrivateMCP(Boolean(st.quotas.allow_private_mcp));
@@ -301,7 +301,6 @@ export function AdminConsolePage({
   const controlMachine = (m: AdminMachineItem, action: 'start' | 'stop') =>
     void runAction(async () => {
       await adminApi.controlAdminMachine(controller.api, m.sandbox_id, {
-        org_id: m.org_id,
         user_id: m.owner_user_id,
         action,
       });
@@ -313,11 +312,11 @@ export function AdminConsolePage({
   const saveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     if (!SETTINGS_SAVE_SUPPORTED) return;
-    const parsedOrg = Number(orgTPM.trim());
+    const parsedGlobal = Number(globalTPM.trim());
     const parsedUser = Number(userTPM.trim());
     const parsedTurns = Number(maxTurns.trim());
-    if (!Number.isInteger(parsedOrg) || parsedOrg < 1000) {
-      setErr(zh ? '单组织 TPM 必须是 ≥ 1000 的整数' : 'Org TPM must be an integer >= 1000');
+    if (!Number.isInteger(parsedGlobal) || parsedGlobal < 1000) {
+      setErr(zh ? '全局 TPM 必须是 ≥ 1000 的整数' : 'Global TPM must be an integer >= 1000');
       return;
     }
     if (!Number.isInteger(parsedUser) || parsedUser < 1000) {
@@ -330,7 +329,7 @@ export function AdminConsolePage({
     }
     void runAction(async () => {
       await adminApi.saveAdminSettings(controller.api, {
-        max_tpm_per_org: parsedOrg,
+        max_tpm_global: parsedGlobal,
         max_tpm_per_user: parsedUser,
         max_turns_per_user: parsedTurns,
         allow_private_mcp: allowPrivateMCP,
@@ -550,7 +549,7 @@ export function AdminConsolePage({
           </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{zh ? 'VBot 管理后台' : 'VBot Admin'}</div>
-            <div className="truncate font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">controld · {rt?.single_org_id || overview?.self_org_id || 'default'}</div>
+            <div className="truncate font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">controld</div>
           </div>
         </div>
 
@@ -962,8 +961,8 @@ export function AdminConsolePage({
 
                   <div className="space-y-3">
                     <label className="block space-y-1 text-xs">
-                      <span className="font-medium text-foreground">{zh ? '单组织每分钟 Token 上限 (TPM)' : 'Org Tokens per Minute (TPM)'}</span>
-                      <Input type="number" min={1000} step={1000} value={orgTPM} disabled={busy} onChange={(e) => setOrgTPM(e.target.value)} className="font-mono text-xs" />
+                      <span className="font-medium text-foreground">{zh ? '全局每分钟 Token 上限 (TPM)' : 'Global Tokens per Minute (TPM)'}</span>
+                      <Input type="number" min={1000} step={1000} value={globalTPM} disabled={busy} onChange={(e) => setGlobalTPM(e.target.value)} className="font-mono text-xs" />
                     </label>
                     <label className="block space-y-1 text-xs">
                       <span className="font-medium text-foreground">{zh ? '单用户每分钟 Token 上限 (TPM)' : 'User Tokens per Minute (TPM)'}</span>
@@ -1020,10 +1019,6 @@ export function AdminConsolePage({
                   </div>
                   {rt && (
                     <dl className="m-0 space-y-2.5 text-xs">
-                      <div className="flex justify-between gap-4 border-b border-border/60 pb-2">
-                        <dt className="text-muted-foreground">{zh ? '单组织 ID' : 'Single Org ID'}</dt>
-                        <dd className="m-0 font-mono">{rt.single_org_id || 'default'}</dd>
-                      </div>
                       <div className="flex justify-between gap-4 border-b border-border/60 pb-2">
                         <dt className="text-muted-foreground">{zh ? '平台 LLM 提供商' : 'LLM Provider'}</dt>
                         <dd className="m-0 font-mono">{rt.provider_kind || '—'}</dd>

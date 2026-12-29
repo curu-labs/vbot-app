@@ -216,7 +216,7 @@ function App() {
   const [connectedApps, setConnectedApps] = useState<Array<{ id: string; slug: string; name: string; ok: boolean }>>([]);
   const cloudConnected = cloudSnap.connectionStatus === 'connected';
   const scope = cloudConnected && bots.length
-    ? JSON.stringify([cloudSnap.config.serverUrl, bots[0].org_id, bots[0].user_id]) : '';
+    ? JSON.stringify([cloudSnap.config.serverUrl, bots[0].user_id]) : '';
   const period = useReturnWindow(scope);
   const deliveries = useDeliveryHistory(controller, scope, activeBot, pendingItems);
   useEffect(() => {

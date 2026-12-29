@@ -95,23 +95,23 @@ test('admin data loader loads every section and isolates a failing one', async (
   t.after(() => vite.close());
   const { loadAdminConsoleData } = await vite.ssrLoadModule('/src/components/AdminConsolePage.tsx') as typeof import('./AdminConsolePage.tsx');
   const user = {
-    org_id: 'o1', user_id: 'alice', bot_count: 1, session_count: 2, disabled: false, is_admin: false,
+    user_id: 'alice', bot_count: 1, session_count: 2, disabled: false, is_admin: false,
     has_byok: false, updated_at_ms: 1, machine_id: 'sbx-1', machine_status: 'ready',
   };
   const quotas = {
-    max_tpm_per_org: 100000, max_tpm_per_user: 20000, max_turns_per_user: 4,
+    max_tpm_global: 100000, max_tpm_per_user: 20000, max_turns_per_user: 4,
     allow_private_mcp: false, updated_by: 'root', updated_at_ms: 5,
   };
   const runtime = {
     started_at_ms: 1, uptime_sec: 60, db_driver: 'sqlite', redis_enabled: false, sandbox_driver: 'docker',
     sandbox_idle_ttl_sec: 600, max_sandboxes_per_user: 1, provider_kind: 'openai', llm_base_url: '',
     default_model: 'm', compact_model: 'm', memory_model: 'm', catalog_models: [],
-    oidc_enabled: false, oidc_provider_name: '', dev_sso: false, single_org_id: '',
+    oidc_enabled: false, oidc_provider_name: '', dev_sso: false,
     websearch_enabled: false, allow_private_mcp: false, web_hosted: false,
   };
   const fake = createFakeApi({
     'GET /api/v1/admin/overview': () => ({
-      self_org_id: 'o1', self_user_id: 'root', users: [user], catalog_apps: [], public_skills: [], market: [],
+      self_user_id: 'root', users: [user], catalog_apps: [], public_skills: [], market: [],
       hub_status: { configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 },
     }),
     'GET /api/v1/admin/system/status': () => ({
@@ -127,8 +127,8 @@ test('admin data loader loads every section and isolates a failing one', async (
     'GET /api/v1/admin/operations': () => ({ schedules: [], tasks: [], pending_actions: [] }),
     'GET /api/v1/admin/audit-logs': () => ({
       logs: [{
-        id: 'a1', org_id: 'o1', actor_user_id: 'root', action: 'admin.settings.save',
-        target_type: 'settings', target_id: 'o1', detail: {}, created_at_ms: 9,
+        id: 'a1', actor_user_id: 'root', action: 'admin.settings.save',
+        target_type: 'settings', target_id: 'settings', detail: {}, created_at_ms: 9,
       }],
     }),
   });
@@ -141,7 +141,7 @@ test('admin data loader loads every section and isolates a failing one', async (
   assert.deepEqual(data.errors, {});
   assert.equal(data.systemStatus?.quotas.max_turns_per_user, 4);
   assert.equal(data.machines?.driver, 'docker');
-  assert.equal(data.settings?.quotas.max_tpm_per_org, 100000);
+  assert.equal(data.settings?.quotas.max_tpm_global, 100000);
   assert.deepEqual(data.operations?.tasks, []);
   assert.equal(data.auditLogs[0]?.action, 'admin.settings.save');
   // 审计日志请求带上 limit=150。
@@ -161,7 +161,7 @@ test('admin data loader keeps other sections when one section fails', async (t) 
   // 只提供概览，其余接口没有 handler，会各自失败，但不影响概览。
   const fake = createFakeApi({
     'GET /api/v1/admin/overview': () => ({
-      self_org_id: 'o1', self_user_id: 'root', users: [], catalog_apps: [], public_skills: [], market: [],
+      self_user_id: 'root', users: [], catalog_apps: [], public_skills: [], market: [],
       hub_status: { configured: false, templates_updated: 0, skills_updated: 0, apps_updated: 0 },
     }),
   });

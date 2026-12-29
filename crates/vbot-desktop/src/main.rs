@@ -26,7 +26,7 @@ struct Cli {
     #[arg(long)]
     cloud_url: Option<String>,
 
-    /// Optional tenant/device JWT or dev token (`org:user`)
+    /// Optional device/user JWT
     #[arg(long)]
     token: Option<String>,
 
