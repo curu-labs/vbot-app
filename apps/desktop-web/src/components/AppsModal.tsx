@@ -60,6 +60,7 @@ function ConnectForm({ controller, app, onConnected, zh }: {
   zh: boolean;
 }) {
   const [endpoint, setEndpoint] = useState(app.endpoint_url || '');
+  const [toolServiceUrl, setToolServiceUrl] = useState(app.plugin?.tool_service_url || '');
   const [token, setToken] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
@@ -109,6 +110,8 @@ function ConnectForm({ controller, app, onConnected, zh }: {
     // 不传 botId：带 bot_id 连接会静默授权该同事，这里只连接账号。
     const result = await integrationsApi.connectCatalogApp(controller.api, app.slug, {
       endpointUrl: endpoint.trim(), token: token.trim(),
+      // 插件连接才需要工具服务地址；与目录默认值相同时服务端会存空，以后跟着声明走。
+      ...(app.plugin ? { toolServiceUrl: toolServiceUrl.trim() } : {}),
     });
     if (!result.connection_id) throw new Error(zh ? '未收到账号连接结果，请刷新。' : 'No connection ID returned. Refresh to check.');
     onConnected(result.connection_id);
@@ -166,6 +169,22 @@ function ConnectForm({ controller, app, onConnected, zh }: {
             {app.token_hint && <FieldDescription>{app.token_hint}</FieldDescription>}
           </Field>
         )}
+        {app.plugin && (
+          <details className="rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground">
+            <summary className="cursor-pointer list-none select-none font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {zh ? '高级设置' : 'Advanced settings'}
+            </summary>
+            <Field className="mt-2">
+              <FieldLabel htmlFor="app-tool-service-url">{zh ? 'MCP 服务地址' : 'MCP service URL'}</FieldLabel>
+              <Input id="app-tool-service-url" value={toolServiceUrl} onChange={(e) => setToolServiceUrl(e.target.value)}
+                disabled={busy} autoComplete="off" spellCheck={false} placeholder={app.plugin.tool_service_url} />
+              <FieldDescription>
+                {zh ? '默认由平台提供，一般不用改；自建部署或调试时可指向自己的工具服务。'
+                  : 'Provided by the platform by default. Change it only for self-hosted or debugging setups.'}
+              </FieldDescription>
+            </Field>
+          </details>
+        )}
       </FieldGroup>
       {devicePending && (
         <Alert>
@@ -196,9 +215,12 @@ function ConnectForm({ controller, app, onConnected, zh }: {
         </Button>
       )}
       <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-        {app.slug === 'github' && (
+        {app.supports_device_flow && (
           <Button type="button" size="sm" variant="outline" disabled={busy || devicePending} onClick={() => void run(async () => {
-            const status = await integrationsApi.startAppDeviceFlow(controller.api, clientId.trim() ? { client_id: clientId.trim() } : {});
+            const status = await integrationsApi.startAppDeviceFlow(controller.api, {
+              slug: app.slug,
+              ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
+            });
             if (status.state === 'done') onConnected(status.connection_id);
             else if (status.state === 'pending') setDevice(status);
             else throw new Error(status.error || (zh ? '未收到设备码。' : 'Missing device code.'));
@@ -219,6 +241,30 @@ function ConnectForm({ controller, app, onConnected, zh }: {
   );
 }
 
+/** 同一平台的条目（family 相同）分成一组；没写 family 的单独一组。 */
+function groupByFamily(apps: CatalogApp[]) {
+  const groups = new Map<string, { key: string; family?: string; apps: CatalogApp[] }>();
+  for (const a of apps) {
+    const key = a.family ? `family:${a.family}` : `app:${a.slug}`;
+    const group = groups.get(key) ?? { key, family: a.family || undefined, apps: [] };
+    group.apps.push(a);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** 目录卡片上的说明标签：来源、能否派编程任务、写操作是否每次确认。 */
+function appTags(a: CatalogApp, zh: boolean) {
+  const tags: string[] = [];
+  if (a.provider === 'vbot') tags.push(zh ? '平台提供' : 'Platform');
+  else if (a.provider === 'official') tags.push(zh ? '官方' : 'Official');
+  if (a.provides?.includes('code_host')) tags.push(zh ? '支持编程任务派单' : 'Coding tasks');
+  if (a.plugin?.always_confirm?.length) tags.push(zh ? '写操作每次确认' : 'Confirms writes');
+  return tags;
+}
+
+const tagStyle = 'shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground';
+
 type View = { slug: string; id?: string; choose?: boolean; reconnect?: boolean };
 type Action = { type: 'grant'; bot: BotSummary; grant: BotGrantViewItem } | { type: 'disconnect' };
 type Directory = { apps: CatalogApp[]; connections: AppConnection[]; catalogError?: string };
@@ -237,6 +283,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   const [toolsOpen, setToolsOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [customOpen, setCustomOpen] = useState(false);
+  const [recommended, setRecommended] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -248,8 +295,13 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
     void Promise.allSettled([
       integrationsApi.listAppsCatalog(controller.api),
       integrationsApi.listEcosystemConnections(controller.api),
-    ]).then(([catalog, list]) => {
+      botsApi.listBotTemplates(controller.api),
+    ]).then(([catalog, list, tpls]) => {
       if (!current) return;
+      if (tpls.status === 'fulfilled' && Array.isArray(tpls.value?.templates)) {
+        // "推荐" = 被 hub 里的 Bot 模板 plugins 引用
+        setRecommended(new Set(tpls.value.templates.flatMap((t) => (t.plugins ?? []).map((p) => p.app))));
+      }
       if (list.status === 'rejected' || !Array.isArray(list.value?.connections)) {
         setError((zh ? '无法读取账号连接。' : 'Could not load account connections. ') +
           (list.status === 'rejected' ? errorMessageForUi(list.reason) : ''));
@@ -410,16 +462,40 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
       {available.length > 0 && (
         <section>
           <h3 className={section}>{zh ? '可连接' : 'Available'}</h3>
-          <div className={tileGrid}>
-            {available.map((a) => (
-              <button key={a.slug} type="button" className={tile} onClick={() => go({ slug: a.slug })}>
-                <AppMark name={a.title || a.slug} slug={a.slug} icon={a.icon} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-base font-semibold">{a.title || a.slug}</span>
-                  <span className="block truncate text-sm text-muted-foreground">{a.description || (zh ? '未连接' : 'Not connected')}</span>
-                </span>
-                <Plus className="size-4 shrink-0 text-muted-foreground" />
-              </button>
+          <div className="space-y-3">
+            {groupByFamily(available).map((group) => (
+              <div key={group.key}>
+                {group.family && (
+                  <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    <span className="uppercase">{group.family}</span>
+                    <span className="h-px flex-1 bg-border" aria-hidden />
+                  </div>
+                )}
+                {/* 同一平台的选项上下排列，方便对比；独立条目仍用两列网格 */}
+                <div className={group.family ? 'grid gap-2' : tileGrid}>
+                  {group.apps.map((a) => {
+                    const tags = [
+                      ...(recommended.has(a.slug) ? [zh ? '推荐' : 'Recommended'] : []),
+                      ...appTags(a, zh),
+                    ];
+                    return (
+                      <button key={a.slug} type="button" className={tile} onClick={() => go({ slug: a.slug })}>
+                        <AppMark name={a.title || a.slug} slug={a.slug} icon={a.icon} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-base font-semibold">{a.title || a.slug}</span>
+                          <span className="block truncate text-sm text-muted-foreground">{a.description || (zh ? '未连接' : 'Not connected')}</span>
+                          {tags.length > 0 && (
+                            <span className="mt-1 flex flex-wrap gap-1">
+                              {tags.map((tag) => <span key={tag} className={tagStyle}>{tag}</span>)}
+                            </span>
+                          )}
+                        </span>
+                        <Plus className="size-4 shrink-0 text-muted-foreground" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             ))}
           </div>
         </section>
@@ -464,7 +540,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
           ))}
         </div>
       </section>
-      {!view.choose && connection.kind === 'mcp_http' && connection.status !== 'expired' && (
+      {!view.choose && connection.kind !== 'coder' && connection.status !== 'expired' && (
         <section>
           <Button variant="link" className="px-0" size="sm" disabled={busy} onClick={() => { setToolsOpen(true); void loadTools(connection.connection_id); }}>
             {zh ? '查看工具权限' : 'View tool permissions'}{tools ? ` (${tools.length})` : ''}

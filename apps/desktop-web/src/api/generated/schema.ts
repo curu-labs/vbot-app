@@ -2485,6 +2485,7 @@ export interface components {
             /** Format: int64 */
             expires_at: number;
             user_id: string;
+            username?: string;
             is_admin: boolean;
         };
         RevokeSessionsResponse: {
@@ -2496,7 +2497,6 @@ export interface components {
             user_id: string;
             email?: string;
             name?: string;
-            dept?: string;
             sid?: string;
             runner_id?: string;
             /** Format: int64 */
@@ -2511,13 +2511,13 @@ export interface components {
         };
         AuthMeResponse: {
             user_id: string;
+            username?: string;
             email: string;
             name: string;
             is_admin: boolean;
             has_local_password: boolean;
             auth_enabled: boolean;
             sandbox_pool_ready: boolean;
-            department?: string;
             auth_source?: string;
         };
         UserFact: {
@@ -2862,6 +2862,12 @@ export interface components {
             preview?: string;
             has_pending?: boolean;
             has_unread?: boolean;
+            plugins?: components["schemas"]["BotPlugin"][];
+        };
+        /** @description Bot 模板声明要用的插件（hub 目录里的应用 slug + 开放的工具名） */
+        BotPlugin: {
+            app: string;
+            tools: string[];
         };
         CreateBotInput: {
             template_id?: string;
@@ -2875,6 +2881,8 @@ export interface components {
             require_rules?: string[];
             allow_rules?: string[];
             is_primary?: boolean;
+            /** @description 用户在创建页勾选的插件；不传表示全部接受模板声明，只能从模板声明里挑选 */
+            plugins?: components["schemas"]["BotPlugin"][];
         };
         UpdateBotInput: {
             name?: string;
@@ -2899,6 +2907,7 @@ export interface components {
             default_primary: boolean;
             getting_started?: string;
             suggested_schedule?: string;
+            plugins?: components["schemas"]["BotPlugin"][];
         };
         BotAuthorizationItem: {
             action_kind: string;
@@ -2912,15 +2921,17 @@ export interface components {
         BotGrantView: {
             connection: components["schemas"]["AppConnection"];
             enabled: boolean;
+            /** @description 工具名（或别名）→ 权限；键 "*" 是通配，没单独设置的工具按它处理 */
             tool_perms?: {
-                [key: string]: "allow" | "ask" | "deny";
+                [key: string]: "allow" | "ask" | "deny" | "default";
             };
         };
         SaveBotGrantInput: {
             connection_id: string;
             enabled: boolean;
+            /** @description 工具名（或别名）→ 权限；键 "*" 是通配，没单独设置的工具按它处理 */
             tool_perms?: {
-                [key: string]: "allow" | "ask" | "deny";
+                [key: string]: "allow" | "ask" | "deny" | "default";
             };
         };
         BotDailyUsage: {
@@ -3237,9 +3248,11 @@ export interface components {
             user_id: string;
             name: string;
             slug: string;
-            /** @enum {string} */
-            kind: "mcp_http" | "github" | "gitea" | "coder";
+            /** @description mcp_http / coder，或 hub 目录声明的插件类型 */
+            kind: string;
             endpoint_url: string;
+            /** @description 插件连接自定义的 MCP 工具服务地址；为空表示用目录声明的默认地址 */
+            tool_service_url?: string;
             auth_header: string;
             auth_prefix: string;
             headers?: {
@@ -3257,9 +3270,11 @@ export interface components {
             connection_id?: string;
             name?: string;
             slug?: string;
-            /** @enum {string} */
-            kind?: "mcp_http" | "github" | "gitea" | "coder";
+            /** @description mcp_http / coder，或 hub 目录声明的插件类型 */
+            kind?: string;
             endpoint_url?: string;
+            /** @description 插件连接自定义的 MCP 工具服务地址；传空字符串表示恢复默认 */
+            tool_service_url?: string;
             auth_header?: string;
             auth_prefix?: string;
             secret?: string;
@@ -3279,6 +3294,9 @@ export interface components {
             description: string;
             inputSchema?: components["schemas"]["JSONObject"];
             read_only: boolean;
+            destructive?: boolean;
+            /** @description 每次调用都必须由用户确认，不能"记住" */
+            always_confirm?: boolean;
             effective_mode: string;
         };
         CatalogApp: {
@@ -3287,8 +3305,8 @@ export interface components {
             title: string;
             icon?: string;
             description: string;
-            /** @enum {string} */
-            kind: "github" | "gitea" | "mcp_http";
+            /** @description mcp_http / coder，或插件类型（非内置类型必须声明 plugin） */
+            kind: string;
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             endpoint_url: string;
@@ -3312,6 +3330,31 @@ export interface components {
             /** Format: int64 */
             updated_at_ms: number;
             connected?: components["schemas"]["AppConnection"];
+            plugin?: components["schemas"]["PluginSpec"];
+            connection?: components["schemas"]["ConnectionSpec"];
+            provides?: string[];
+            provider?: string;
+            family?: string;
+        };
+        /** @description 插件声明：MCP 工具服务地址、工具别名、必须确认的工具 */
+        PluginSpec: {
+            /** @enum {integer} */
+            version: 1;
+            tool_service_url: string;
+            tool_aliases?: {
+                [key: string]: string;
+            };
+            always_confirm?: string[];
+        };
+        /** @description 建连接时的平台约定：接口路径、连通性检查路径、设备码登录 */
+        ConnectionSpec: {
+            api_path?: string;
+            probe_path?: string;
+            device_flow?: {
+                device_code_url: string;
+                token_url: string;
+                scope?: string;
+            };
         };
         SaveCatalogAppInput: {
             app_id?: string;
@@ -3319,8 +3362,8 @@ export interface components {
             title: string;
             icon?: string;
             description?: string;
-            /** @enum {string} */
-            kind: "github" | "gitea" | "mcp_http";
+            /** @description mcp_http / coder，或插件类型（非内置类型必须声明 plugin） */
+            kind: string;
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             endpoint_url: string;
@@ -3337,6 +3380,11 @@ export interface components {
             oauth_client_id?: string;
             oauth_client_secret?: string;
             enabled?: boolean;
+            plugin?: components["schemas"]["PluginSpec"];
+            connection?: components["schemas"]["ConnectionSpec"];
+            provides?: string[];
+            provider?: string;
+            family?: string;
         };
         DeviceFlowStatus: {
             state: string;
@@ -3563,6 +3611,8 @@ export interface components {
             token_expires_at?: string;
         };
         LocalAccount: {
+            /** @description 不可变内部标识（UUIDv7），用于所有 user_id 路径参数与鉴权主体 */
+            user_id: string;
             username: string;
             is_admin: boolean;
             disabled: boolean;
@@ -3574,9 +3624,13 @@ export interface components {
         AdminUserSummary: {
             user_id: string;
             display_name?: string;
+            username?: string;
             email?: string;
-            department?: string;
-            auth_source?: string;
+            /**
+             * @description 由凭据表动态计算（user_passwords / user_identities），无本地密码与 SSO 绑定时为空
+             * @enum {string}
+             */
+            auth_source?: "local" | "sso" | "hybrid";
             bot_count: number;
             session_count: number;
             disabled: boolean;
@@ -6683,6 +6737,8 @@ export interface operations {
                 "application/json": {
                     token?: string;
                     endpoint_url?: string;
+                    /** @description 插件连接自定义的 MCP 工具服务地址；留空用目录声明的默认地址 */
+                    tool_service_url?: string;
                     bot_id?: string;
                 };
             };
@@ -6743,6 +6799,8 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
+                    /** @description 声明了 connection.device_flow 的目录应用；不填时取唯一声明了设备码登录的应用 */
+                    slug?: string;
                     client_id?: string;
                 };
             };

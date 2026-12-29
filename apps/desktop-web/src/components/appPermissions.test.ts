@@ -60,6 +60,13 @@ test('MCP modes prefer the teammate grant, then the platform policy, never a rea
   assert.equal(effectiveToolMode({ ...tool, effective_mode: 'allow', read_only: false }), 'allow');
   assert.equal(effectiveToolMode({ ...tool, effective_mode: 'allow' }, active), 'ask');
   assert.equal(effectiveToolMode({ ...tool, name: 'remove', effective_mode: 'allow' }, active), 'deny');
+  // 通配 "*" 管没单独设置的工具；"default" 表示选中后按默认规则（只读放行、写操作询问）。
+  const picked = { ...active, tool_perms: { '*': 'deny' as const } };
+  assert.equal(effectiveToolMode({ ...tool, name: 'other' }, picked), 'deny');
+  assert.equal(effectiveToolMode({ ...tool, name: 'send' }, { ...active, tool_perms: { '*': 'deny', send: 'default' } }), 'ask');
+  assert.equal(effectiveToolMode({ ...tool, name: 'send', effective_mode: 'allow' }, { ...active, tool_perms: { '*': 'deny', send: 'default' } }), 'allow');
+  // 每次确认的工具即使被设成允许，也仍然要确认。
+  assert.equal(effectiveToolMode({ ...tool, name: 'send', always_confirm: true }, { ...active, tool_perms: { send: 'allow' } }), 'ask');
 });
 
 test('switching to ask is explicit and unrelated denials survive edits', () => {

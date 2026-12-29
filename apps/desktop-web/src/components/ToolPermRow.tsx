@@ -49,6 +49,11 @@ export function ToolPermRow({ tool, mode, zh, onMode, disabled }: {
           <span className={cn('shrink-0 rounded px-1.5 text-sm', tool.read_only ? 'text-muted-foreground' : 'bg-warning/10 text-warning')}>
             {tool.read_only ? (zh ? '标注只读' : 'Marked read-only') : (zh ? '可能修改数据' : 'May write data')}
           </span>
+          {tool.always_confirm && (
+            <span className="shrink-0 rounded bg-destructive/10 px-1.5 text-sm text-destructive">
+              {zh ? '每次确认' : 'Always confirm'}
+            </span>
+          )}
         </button>
         {onMode ? (
           <div role="radiogroup" aria-label={zh ? `${tool.name} 的权限` : `Permission for ${tool.name}`} className="flex shrink-0 rounded-lg bg-muted p-0.5">
@@ -154,8 +159,8 @@ export function ToolPermDialog({ open, onClose, title, description, hint, tools,
             </p>
           ) : (
             tools.map((t) => (
-              <ToolPermRow key={t.name} tool={t} zh={zh} mode={modeOf(t)} disabled={disabled}
-                onMode={onMode && ((mode) => onMode(t, mode))} />
+              <ToolPermRow key={t.name} tool={t} zh={zh} mode={modeOf(t)} disabled={disabled || !!t.always_confirm}
+                onMode={onMode && !t.always_confirm ? ((mode) => onMode(t, mode)) : undefined} />
             ))
           )}
         </div>

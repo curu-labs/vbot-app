@@ -2,9 +2,12 @@ import type { AppConnectionItem, BotGrantViewItem, BotSummary, RemoteMcpToolItem
 
 export type ToolMode = 'allow' | 'ask' | 'deny';
 
-// read_only is supplied by the remote server and makes no permission decision.
+// Tool permissions can carry a wildcard "*" and the value "default" (= selected, follow the
+// normal rule: read-only tools run, write tools ask). Tools marked always_confirm always ask.
 export function effectiveToolMode(tool: RemoteMcpToolItem, grant?: BotGrantViewItem): ToolMode {
-  const mode = grant?.tool_perms?.[tool.name] ?? tool.effective_mode;
+  if (tool.always_confirm) return 'ask';
+  const raw = grant?.tool_perms?.[tool.name] ?? grant?.tool_perms?.['*'];
+  const mode = (raw === 'default' ? undefined : raw) ?? tool.effective_mode;
   return mode === 'allow' || mode === 'deny' ? mode : 'ask';
 }
 

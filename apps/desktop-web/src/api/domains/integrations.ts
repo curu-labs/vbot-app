@@ -48,7 +48,7 @@ export const listAppsCatalog = (api: ApiClient) => api.unwrap(api.GET('/api/v1/a
 export const connectCatalogApp = (
   api: ApiClient,
   appId: string,
-  input: { token?: string; endpointUrl?: string; botId?: string } = {},
+  input: { token?: string; endpointUrl?: string; toolServiceUrl?: string; botId?: string } = {},
 ) =>
   api.unwrap(
     api.POST('/api/v1/apps/catalog/{appID}/connect', {
@@ -56,6 +56,7 @@ export const connectCatalogApp = (
       body: {
         ...(input.token ? { token: input.token } : {}),
         ...(input.endpointUrl ? { endpoint_url: input.endpointUrl } : {}),
+        ...(input.toolServiceUrl !== undefined ? { tool_service_url: input.toolServiceUrl } : {}),
         ...(input.botId ? { bot_id: input.botId } : {}),
       },
     }),

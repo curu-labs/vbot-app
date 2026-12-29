@@ -93,6 +93,8 @@ export function BotCreatorModal({
   const [selectedAvatar, setSelectedAvatar] = useState<SeaAnimal>();
   const [templateId, setTemplateId] = useState('');
   const template = templates.find((tpl) => tpl.template_id === templateId);
+  // 模板声明的插件默认全部勾选；用户取消的记在这里（按应用 slug）。
+  const [pluginOff, setPluginOff] = useState<Record<string, boolean>>({});
   const avatar = selectedAvatar ?? suggestAvatar(bots);
   const canImport = !!((controller && onImportGrokLink) || onImportShareCode || onImportSpec);
   const [instructions, setInstructions] = useState('');
@@ -183,15 +185,21 @@ export function BotCreatorModal({
     setErr(null);
     setBusy(true);
     try {
+      const templatePlugins = template?.plugins ?? [];
       await onCreate({
         template_id: template?.template_id,
         name: name.trim(),
         avatar,
         instructions: template ? undefined : instructions.trim(),
         is_primary: template?.default_primary || isPrimary,
+        // 只在模板声明了插件时传：用户取消勾选的插件不授权，工具范围不能被放大。
+        ...(templatePlugins.length > 0
+          ? { plugins: templatePlugins.filter((p) => !pluginOff[p.app]) }
+          : {}),
       });
       setName('');
       setTemplateId('');
+      setPluginOff({});
       setSelectedAvatar(undefined);
       setIsPrimary(false);
       setInstructions('');
@@ -250,7 +258,7 @@ export function BotCreatorModal({
                   <span>{zh ? '岗位' : 'Role'}</span>
                   <select
                     value={template?.template_id ?? ''}
-                    onChange={(event) => setTemplateId(event.target.value)}
+                    onChange={(event) => { setTemplateId(event.target.value); setPluginOff({}); }}
                     className="block h-9 w-full rounded-lg border border-input bg-background px-2 text-[length:calc(13px*var(--vc-font-scale,1))]"
                   >
                     <option value="">{zh ? '自定义岗位' : 'Custom role'}</option>
@@ -261,7 +269,35 @@ export function BotCreatorModal({
                 </label>
               )}
               {template ? (
-                <p className="text-xs leading-relaxed text-muted-foreground">{template.tagline || template.instructions}</p>
+                <>
+                  <p className="text-xs leading-relaxed text-muted-foreground">{template.tagline || template.instructions}</p>
+                  {(template.plugins?.length ?? 0) > 0 && (
+                    <fieldset className="space-y-1.5 rounded-lg border border-border p-2.5">
+                      <legend className="px-1 text-xs font-medium text-foreground">
+                        {zh ? '这个岗位会用到的插件' : 'Plugins this role uses'}
+                      </legend>
+                      {template.plugins?.map((p) => (
+                        <label key={p.app} className="flex items-start gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={!pluginOff[p.app]}
+                            onChange={(event) => setPluginOff((prev) => ({ ...prev, [p.app]: !event.target.checked }))}
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-medium text-foreground">{p.app}</span>
+                            <span className="block wrap-anywhere text-muted-foreground">{p.tools.join(zh ? '、' : ', ')}</span>
+                          </span>
+                        </label>
+                      ))}
+                      <p className="text-2xs leading-relaxed text-muted-foreground">
+                        {zh
+                          ? '已连接的账号会直接授权给这位同事，未连接的会在以后连上时自动授权；写操作仍然每次确认。'
+                          : 'Connected accounts are granted automatically; accounts connected later are granted on connect. Writes still confirm every time.'}
+                      </p>
+                    </fieldset>
+                  )}
+                </>
               ) : (
                 <label className="block space-y-1.5">
                   <span>{zh ? '岗位职责' : 'Responsibilities'}</span>

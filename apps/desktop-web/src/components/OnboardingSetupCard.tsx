@@ -634,7 +634,8 @@ function AppConnectCard({
   const needsClient =
     authType === 'oauth' &&
     (catalog ? (catalog.needs_user_client ?? !catalog.oauth_client_id) : Boolean(preview?.needs_user_client));
-  const supportsDevice = Boolean(catalog?.supports_device_flow || slug.toLowerCase() === 'github');
+  // 是否支持设备码登录完全由 hub 声明决定（supports_device_flow 来自 connection.device_flow）。
+  const supportsDevice = Boolean(catalog?.supports_device_flow);
   const devicePending = device?.state === 'pending';
 
   // GitHub Device Code 轮询
@@ -766,12 +767,13 @@ function AppConnectCard({
   };
 
   const startDeviceFlow = async () => {
-    if (busy) return;
+    if (busy || !slug) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const st = await integrationsApi.startAppDeviceFlow(controller.api, {
+        slug,
         ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
       });
       setDevice(st);

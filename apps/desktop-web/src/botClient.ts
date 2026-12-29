@@ -120,6 +120,10 @@ export interface RemoteMcpToolItem {
   exposed_name: string;
   description: string;
   read_only: boolean;
+  /** 工具服务明确标记为危险操作（destructiveHint: true）。 */
+  destructive?: boolean;
+  /** 每次调用都必须经用户确认（hub 声明强制或工具标记危险），不能"记住"。 */
+  always_confirm?: boolean;
   effective_mode?: string;
 }
 
@@ -184,6 +188,25 @@ export interface CatalogAppItem {
   has_client_secret?: boolean;
   needs_user_client?: boolean;
   supports_device_flow?: boolean;
+  /** 插件声明：MCP 工具服务地址、工具别名、必须确认的工具。 */
+  plugin?: {
+    version?: number;
+    tool_service_url?: string;
+    tool_aliases?: Record<string, string>;
+    always_confirm?: string[];
+  };
+  /** 建连接时的平台约定：接口路径、连通性检查路径、设备码登录。 */
+  connection?: {
+    api_path?: string;
+    probe_path?: string;
+    device_flow?: { device_code_url?: string; token_url?: string; scope?: string };
+  };
+  /** 这个应用能当什么用（如 code_host：支持 vcoder 编程任务派单）。 */
+  provides?: string[];
+  /** vbot = 平台自带工具服务（forge-mcp）；official = 平台官方 MCP。 */
+  provider?: 'vbot' | 'official' | string;
+  /** 同一平台的条目写同一个值，界面按它分组。 */
+  family?: string;
   source?: string;
   connection_count?: number;
   updated_at_ms?: number;

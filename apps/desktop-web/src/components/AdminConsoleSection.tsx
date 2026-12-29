@@ -50,8 +50,9 @@ interface AdminConsoleSectionProps {
   controlledSection?: AdminTab;
 }
 
-/** 目录应用的服务协议，取自契约（目录不支持 coder 类型）。 */
+/** 目录应用的服务协议，取自契约（内置 mcp_http / coder；其余类型由目录自己声明 plugin）。 */
 type CatalogAppKind = components['schemas']['SaveCatalogAppInput']['kind'];
+type SaveCatalogAppBody = components['schemas']['SaveCatalogAppInput'];
 
 interface AppEditorDraft {
   isNew: boolean;
@@ -74,6 +75,13 @@ interface AppEditorDraft {
   oauth_client_secret: string;
   has_client_secret: boolean;
   enabled: boolean;
+  /** 插件声明和平台约定的 JSON 文本；留空表示沿用原值（新建时为空）。 */
+  plugin_text: string;
+  connection_text: string;
+  /** 逗号分隔的能力列表，如 code_host。 */
+  provides_text: string;
+  provider: string;
+  family: string;
 }
 
 interface BotTemplateEditorDraft {
@@ -252,6 +260,11 @@ export function AdminConsoleSection({
       oauth_client_secret: '',
       has_client_secret: false,
       enabled: true,
+      plugin_text: '',
+      connection_text: '',
+      provides_text: '',
+      provider: '',
+      family: '',
     });
   };
 
@@ -264,7 +277,7 @@ export function AdminConsoleSection({
       slug: app.slug,
       title: app.title,
       description: app.description || '',
-      kind: app.kind === 'github' || app.kind === 'gitea' ? app.kind : 'mcp_http',
+      kind: app.kind || 'mcp_http',
       endpoint_url: app.endpoint_url || '',
       auth_type: authType,
       headers_text: JSON.stringify(app.headers ?? {}, null, 2),
@@ -279,6 +292,11 @@ export function AdminConsoleSection({
       oauth_client_secret: '',
       has_client_secret: Boolean(app.has_client_secret),
       enabled: app.enabled,
+      plugin_text: app.plugin ? JSON.stringify(app.plugin, null, 2) : '',
+      connection_text: app.connection ? JSON.stringify(app.connection, null, 2) : '',
+      provides_text: (app.provides ?? []).join(', '),
+      provider: app.provider || '',
+      family: app.family || '',
     });
   };
 
@@ -299,6 +317,25 @@ export function AdminConsoleSection({
         return;
       }
     }
+    let plugin: SaveCatalogAppBody['plugin'];
+    if (appDraft.plugin_text.trim()) {
+      try {
+        plugin = JSON.parse(appDraft.plugin_text) as SaveCatalogAppBody['plugin'];
+      } catch {
+        setErr(zh ? '插件声明必须是合法 JSON 对象' : 'Plugin declaration must be valid JSON');
+        return;
+      }
+    }
+    let connection: SaveCatalogAppBody['connection'];
+    if (appDraft.connection_text.trim()) {
+      try {
+        connection = JSON.parse(appDraft.connection_text) as SaveCatalogAppBody['connection'];
+      } catch {
+        setErr(zh ? '平台约定必须是合法 JSON 对象' : 'Connection declaration must be valid JSON');
+        return;
+      }
+    }
+    const provides = appDraft.provides_text.split(',').map((v) => v.trim()).filter(Boolean);
     await runAdminAction(async () => {
       await adminApi.saveAdminMcpCatalogItem(controller.api, {
         ...(appDraft.app_id ? { app_id: appDraft.app_id } : {}),
@@ -321,6 +358,11 @@ export function AdminConsoleSection({
           ? { oauth_client_secret: appDraft.oauth_client_secret.trim() }
           : {}),
         enabled: appDraft.enabled,
+        ...(plugin ? { plugin } : {}),
+        ...(connection ? { connection } : {}),
+        provides,
+        provider: appDraft.provider.trim(),
+        family: appDraft.family.trim(),
       });
       setAppDraft(null);
       return appDraft.isNew
@@ -1029,15 +1071,18 @@ export function AdminConsoleSection({
                   <label className="mb-1 block text-2xs font-medium text-muted-foreground">
                     {zh ? '服务协议类型' : 'Service protocol'}
                   </label>
-                  <select
+                  <input
+                    type="text"
+                    list="catalog-app-kinds"
                     value={appDraft.kind}
                     onChange={(e) => setAppDraft({ ...appDraft, kind: e.target.value as CatalogAppKind })}
-                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="mcp_http">Streamable HTTP MCP (mcp_http)</option>
-                    <option value="github">GitHub API (github)</option>
-                    <option value="gitea">Gitea API (gitea)</option>
-                  </select>
+                    placeholder="mcp_http / coder / 自定义类型"
+                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                  />
+                  <datalist id="catalog-app-kinds">
+                    <option value="mcp_http" />
+                    <option value="coder" />
+                  </datalist>
                 </div>
               </div>
 
@@ -1086,6 +1131,72 @@ export function AdminConsoleSection({
                   placeholder={zh ? '简要说明此应用提供的工具能力' : 'Briefly describe the tools this app provides'}
                   className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                 />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                    {zh ? '提供方（vbot / official）' : 'Provider (vbot / official)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={appDraft.provider}
+                    onChange={(e) => setAppDraft({ ...appDraft, provider: e.target.value })}
+                    placeholder="vbot"
+                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                    {zh ? '分组（family）' : 'Family'}
+                  </label>
+                  <input
+                    type="text"
+                    value={appDraft.family}
+                    onChange={(e) => setAppDraft({ ...appDraft, family: e.target.value })}
+                    placeholder="github"
+                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                    {zh ? '用途（provides，逗号分隔）' : 'Provides (comma separated)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={appDraft.provides_text}
+                    onChange={(e) => setAppDraft({ ...appDraft, provides_text: e.target.value })}
+                    placeholder="code_host"
+                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                    {zh ? '插件声明 plugin（JSON，可选）' : 'Plugin declaration (JSON, optional)'}
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={appDraft.plugin_text}
+                    onChange={(e) => setAppDraft({ ...appDraft, plugin_text: e.target.value })}
+                    placeholder='{"version":1,"tool_service_url":"http://forge-mcp/mcp"}'
+                    className="w-full rounded-lg border border-input bg-background p-2 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                    {zh ? '平台约定 connection（JSON，可选）' : 'Connection declaration (JSON, optional)'}
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={appDraft.connection_text}
+                    onChange={(e) => setAppDraft({ ...appDraft, connection_text: e.target.value })}
+                    placeholder='{"api_path":"/api/v1","probe_path":"/user"}'
+                    className="w-full rounded-lg border border-input bg-background p-2 font-mono text-xs"
+                  />
+                </div>
               </div>
 
               <div>
