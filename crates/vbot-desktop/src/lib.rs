@@ -908,6 +908,7 @@ fn mime_for_path(path: &Path) -> &'static str {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "wasm" => "application/wasm",
+        "mp4" => "video/mp4",
         _ => "application/octet-stream",
     }
 }
@@ -1132,7 +1133,7 @@ fn handle_tcp_connection(
         let conn_hdr = if want_keep_alive { "keep-alive" } else { "close" };
         write!(
             stream,
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: frame-ancestors 'none'\r\nConnection: {}\r\n\r\n",
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: frame-ancestors 'self'\r\nConnection: {}\r\n\r\n",
             resp.status_code,
             status_text,
             resp.content_type,

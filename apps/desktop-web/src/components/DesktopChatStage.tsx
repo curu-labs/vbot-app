@@ -308,7 +308,7 @@ export function DesktopChatStage({
               setSecretPasteWarn(true);
             }
           }}
-          className="mx-auto flex max-h-[75%] w-full max-w-[836px] shrink-0 flex-col overflow-y-auto pt-1.5 pb-3 [&>*]:shrink-0"
+          className="relative z-[2] mx-auto flex max-h-[75%] w-full max-w-[836px] shrink-0 flex-col overflow-y-auto pt-1.5 pb-3 [&>*]:shrink-0"
         >
           {activity && ready && !switching && (
             <button

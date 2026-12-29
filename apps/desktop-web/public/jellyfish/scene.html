@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<!-- Scene page for the empty-state background. Engine, assets and page structure: © 2026 @irunthesh0w · CC BY-NC 4.0 (see LICENSE). Changes: no webfonts, text/menu/chrome hidden, transparent water, mode from ?mode=, start scroll from ?y= (the engine is one jellyfish down four screens; scrolling brings the bell to the top so the tentacles show), js/jellyfish.min.js: the big blue halo round the bell (colors.ring gradient) and the 7% clip-frame wash are zeroed, because on a transparent page they show up as a hard rectangle at the iframe edge. ?q= scales the render resolution (V in vr()) so a shrunken iframe does not alias and twinkle. js/jellyfish.min.js: vt=[.33,.3] -> [0,0], the "loose" uniform that scatters faint stray characters around the body (the dim character cloud), so only the jellyfish itself is drawn. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII Jellyfish</title>
+<meta name="description" content="">
+<link rel="icon" href="data:,">
+<link href="css/style.css" rel="stylesheet">
+<link href="scene.css" rel="stylesheet">
+</head>
+<body class="day">
+<script src="config.js"></script>
+<script src="js/page.js"></script>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="round" x="-20%" y="-30%" width="140%" height="160%" color-interpolation-filters="sRGB">
+  <feGaussianBlur in="SourceAlpha" stdDeviation="11" result="near"/><feGaussianBlur in="SourceAlpha" stdDeviation="30" result="far"/>
+  <feComponentTransfer in="near" result="n"><feFuncA type="linear" slope="0.4"/></feComponentTransfer><feComponentTransfer in="far" result="f"><feFuncA type="linear" slope="0.8"/></feComponentTransfer>
+  <feMerge result="both"><feMergeNode in="f"/><feMergeNode in="n"/></feMerge><feFlood flood-color="rgb(146,200,246)"/><feComposite in2="both" operator="in" result="light"/><feComposite in="light" in2="SourceAlpha" operator="out"/>
+</filter></svg>
+
+<canvas class="water" aria-hidden="true"></canvas><canvas class="water" aria-hidden="true"></canvas>
+<canvas id="glow" aria-hidden="true"></canvas>
+
+<main>
+  <section id="home" aria-label="Home"></section>
+  <section id="about" aria-label="About">
+    <div class="name">
+      <div class="big"><div class="halo" aria-hidden="true"></div><h1></h1></div>
+      <p></p>
+    </div>
+  </section>
+  <section id="built" aria-label="Projects">
+    <div class="next"><h2></h2><p class="project"></p></div>
+  </section>
+  <section id="contact" aria-label="Contact">
+    <div class="next"><h2></h2><p class="links"></p></div>
+    <p class="notice"></p>
+  </section>
+</main>
+
+<canvas id="jelly" aria-hidden="true"></canvas>
+
+<nav class="chrome top-right" aria-label="Sections"></nav>
+<div class="chrome spine"></div>
+<div class="side">
+<button class="mode" type="button" aria-label="Switch to dark"><svg class="note sun" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="2.3"/></svg><svg class="note moon" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M11.9 8.7A5.3 5.3 0 1 1 5.6 1.9z"/></svg></button>
+</div>
+
+<script>fillPage();</script>
+<script src="js/jellyfish.min.js"></script>
+<script>addEventListener("load", function () { setTimeout(function () { scrollTo(0, +new URLSearchParams(location.search).get("y") || 0); }, 300); });</script>
+<script>
+// VBot: host posts {type:'jelly-mode', mode:'day'|'night'} to switch theme in place (engine's .mode button has a 0.6s animated transition) instead of reloading the iframe.
+addEventListener("message", function (e) {
+  var d = e.data || {};
+  if (d.type !== "jelly-mode" || (d.mode !== "day" && d.mode !== "night")) return;
+  var isNight = document.body.classList.contains("night");
+  if (isNight !== (d.mode === "night")) document.querySelector(".mode").click();
+  document.documentElement.style.colorScheme = d.mode === "night" ? "dark" : "light";
+});
+</script>
+</body>
+</html>

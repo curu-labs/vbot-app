@@ -1,0 +1,6 @@
+/* VBot: use the jellyfish as an empty-state background only. Transparent water so the app theme shows through; page chrome and text hidden but kept in layout (the engine measures them, e.g. the .water canvases need a height). */
+html, body.day, body.night { background: transparent !important; }
+.water, main, .chrome, .side { visibility: hidden !important; }
+/* The #glow canvas (mix-blend-mode: screen) now only holds the halo that jellyfish.min.js no longer draws, so it paints nothing. Hide it so the browser doesn't keep a full-viewport blended layer under a parent that changes opacity/transform every frame. visibility (not display) keeps its box, which the engine measures. */
+#glow { visibility: hidden !important; }
+html { overflow: hidden; scroll-behavior: auto; }   /* the page is 400vh tall; no scrollbar inside the background frame */

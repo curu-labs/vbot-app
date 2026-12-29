@@ -1,0 +1,86 @@
+/* One very large jellyfish down four screens: bell, name and arms, then tentacles only. Colours come from config.js, through js/page.js. */
+* { box-sizing: border-box; }
+/* The page is exactly four screens, whatever else is put into it: some browser extensions add a box of their own, which would show
+   as a blank screen after the last one. Such a box shares the page's place instead of following it, and body cuts off what sticks out. */
+html { scroll-behavior: smooth; overflow-x: hidden; display: grid; grid-template-columns: 100%; }
+html > * { grid-area: 1 / 1; align-self: start; }
+body {
+  position: relative; height: 400vh; min-height: 2240px; overflow: clip;
+  margin: 0;
+  color: #a9bcf5;
+  font-family: "IBM Plex Mono", monospace;
+  background: #02040b;
+}
+main { position: absolute; top: 0; left: 0; width: 100%; }
+/* The water: one gradient over the whole page with still grain. */
+.water { position: absolute; top: 0; left: 0; width: 100%; height: 400vh; min-height: 2240px; z-index: 0; image-rendering: pixelated; pointer-events: none; }
+.water + .water { opacity: 0; }                                /* the second one is dark mode's, over light mode's */
+/* The same water without its grain, there before the first picture is drawn. */
+body.day, body.night { background: var(--water); }
+#glow, #jelly { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+#glow { z-index: 0; mix-blend-mode: screen; }   /* only ever adds light, so the clip's black box leaves no trace */
+#jelly { z-index: 2; }
+
+section { position: relative; height: 100vh; min-height: 560px; }
+
+.name { position: absolute; left: clamp(24px, 7vw, 88px); bottom: clamp(56px, 12vh, 140px); }
+.big { position: relative; }
+.big .halo { position: absolute; left: 0; top: 0; opacity: 0; filter: url(#round); will-change: opacity; pointer-events: none; user-select: none; }   /* light round the letters, none inside them */
+.name h1, .halo {
+  position: relative; z-index: 1;   /* under the tentacles; the small text goes on top of them */
+  margin: 0; font-family: "Archivo", sans-serif; font-weight: 900;
+  font-size: clamp(84px, 15.3vw, 196px); line-height: 0.82; letter-spacing: -0.045em;
+  color: rgb(120 150 240); opacity: 0.45;                      /* on the whole name, so letters that touch show no darker seam */
+}
+.name p, .next { z-index: 3; }
+.name p { position: relative; margin: 24px 0 0; font-size: 13px; line-height: 1.7; letter-spacing: 0.06em; }
+/* --drop: how far down its own screen each heading starts. The same for both, so they stand one screen apart. */
+.next { --drop: 40%; position: absolute; left: clamp(24px, 7vw, 88px); top: var(--drop); }
+.next h2 { margin: 0 0 14px; font-family: "Archivo", sans-serif; font-weight: 900; font-size: 22px; letter-spacing: -0.02em; color: var(--heading); }
+.next p { margin: 0; font-size: 13px; line-height: 1.9; letter-spacing: 0.06em; color: var(--contactText); }
+#built .next p { color: var(--projectText); }
+
+.next a { position: relative; color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.next a::after { content: ""; position: absolute; inset: -3px -8px; }   /* a little more to click, short of the next line */
+.next a:hover { text-decoration-thickness: 2px; } .next a:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
+.project span { display: block; margin-top: 8px; width: calc(34 * (1ch + 0.06em)); max-width: calc(100vw - clamp(24px, 7vw, 88px) - 48px); }   /* 34 characters; on wide screens this ends before the nearest strand, on a phone before the icons */
+.notice { position: absolute; z-index: 3; left: clamp(24px, 7vw, 88px); bottom: calc(30px + env(safe-area-inset-bottom)); margin: 0; font-size: 11px; line-height: 1.6; letter-spacing: 0.06em; color: var(--notice); }
+@media (max-width: 700px), (pointer: coarse) { .links { margin-top: -10px; } .links br { display: none; } .next a { display: block; width: fit-content; line-height: 44px; } .next a::after { inset: 0 -8px; } .project span { margin-top: -2px; } }   /* each line 44 px to touch */
+
+/* Light mode (.day). How see-through the name is: the opacity. The water behind the two small lines is too deep for black alone, so it is a little lighter round them. */
+.day .name h1 { color: var(--name); opacity: 0.68; }
+.day .halo { opacity: 0.8; }
+.day .name p { color: var(--tagline); text-shadow: 0 0 3px rgb(var(--lightGlow, 146 200 246) / 0.9), 0 0 7px rgb(var(--lightGlow, 146 200 246) / 0.7), 0 0 14px rgb(var(--lightGlow, 146 200 246) / 0.55), 0 0 28px rgb(var(--lightGlow, 146 200 246) / 0.4); }
+/* Dark mode (.night): light words in the dark half, dark ones in the light half. */
+.night .name h1 { color: var(--name); opacity: 0.5; }
+.night .name p { color: var(--tagline); }
+.fading .name h1, .fading .halo, .fading .name p, .fading .next h2, .fading .next p, .fading .notice { transition: color 0.6s, opacity 0.6s, text-shadow 0.6s; }
+
+.chrome { position: fixed; z-index: 3; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: #5f7bd0; }
+.chrome a { color: #dfe9ff; text-shadow: 0 0 3px rgb(var(--deepGlow, 2 8 48) / 0.95), 0 0 8px rgb(var(--deepGlow, 2 8 48) / 0.8); text-decoration: none; margin-left: 22px; }
+.chrome a:hover { color: #d8e6ff; }
+.chrome a, .spine { transition: color 0.35s, text-shadow 0.35s; }
+.chrome a.on-light, .spine.on-light { color: #00030c; text-shadow: 0 0 3px rgb(var(--lightGlow, 140 196 240) / 0.7), 0 0 7px rgb(var(--lightGlow, 140 196 240) / 0.6); }
+.chrome a.on-mid, .spine.on-mid { color: #fff; text-shadow: 0 0 2px rgb(var(--deepGlow, 4 22 66) / 0.9), 0 0 5px rgb(var(--deepGlow, 4 22 66) / 0.8), 0 0 9px rgb(var(--deepGlow, 4 22 66) / 0.6); }
+.top-right { top: 22px; right: 52px; }
+/* The light/dark button, opposite the word on the left: the same middle, and as far from the right edge as that word is from the left. 44 px to touch. */
+.side { --in: 21px; position: fixed; z-index: 3; right: 0; top: 50%; transform: translateY(-50%); }
+.side button { position: relative; display: block; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.side button[hidden] { display: none; }
+.note { position: absolute; top: 15px; right: calc(var(--in) - 7px); color: #eaf1ff; filter: drop-shadow(0 0 2px rgb(var(--deepGlow, 2 8 48) / 0.9)); transition: color 0.35s; }
+.note.on-mid { color: #fff; filter: drop-shadow(0 0 2px rgb(var(--deepGlow, 4 22 66) / 0.9)) drop-shadow(0 0 4px rgb(var(--deepGlow, 4 22 66) / 0.7)); }
+.note.on-light { color: #00030c; filter: drop-shadow(0 0 2px rgb(var(--lightGlow, 140 196 240) / 0.7)); }
+.day .moon, .night .sun { display: none; }
+.side button:focus { outline: none; } .side button:focus-visible .note { outline: 1px solid currentColor; outline-offset: 7px; }
+/* The palettes, under the light/dark button. */
+.dots { position: absolute; top: 100%; right: 0; width: 44px; }
+.dots a { display: block; position: relative; height: 24px; }
+.dots span { position: absolute; top: 7px; right: calc(var(--in) - 5px); width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.75), 0 0 4px rgb(0 0 0 / 0.45); transition: transform 0.2s; }
+.dots a:hover span { transform: scale(1.3); }
+.dots [aria-current] span { box-shadow: 0 0 0 2px rgb(255 255 255 / 0.95), 0 0 0 3px rgb(0 0 0 / 0.55); }
+.dots a:focus { outline: none; } .dots a:focus-visible span { outline: 1px solid #fff; outline-offset: 5px; }
+.spine { color: #eaf1ff; text-shadow: 0 0 3px rgb(var(--deepGlow, 2 8 48) / 0.95), 0 0 8px rgb(var(--deepGlow, 2 8 48) / 0.8); top: 50%; left: 14px; transform: translateY(-50%); writing-mode: vertical-rl; letter-spacing: 0.2em; text-transform: none; }
+@media (max-width: 700px) {
+  .top-right { right: 22px; } .side { --in: 12px; } .chrome a { margin-left: 16px; } .spine { left: 5px; }
+  .name h1, .halo { font-size: 84px; } .name p { font-size: 12px; max-width: 250px; }
+}

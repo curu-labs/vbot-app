@@ -8,6 +8,17 @@
     background: radial-gradient(circle, var(--vc-ocean-dot) 1px, transparent 1.4px) 0 0 / 9px 9px;
     mask-image: linear-gradient(150deg, transparent 14%, #000 20%, transparent 27%, transparent 55%, #000 62%, transparent 72%);
   }
+  /* 浅色主题：暖沙水洗铺满整个 stage body（含底部输入区），只靠明度渐变做“暖空气感”，
+     不再只盖 #empty-state 那一块（否则底部 dock 区域会露出一整条纯背景色） */
+  .light [data-slot="desktop-stage-body"]:has(#empty-state) {
+    background-image: linear-gradient(
+      to bottom,
+      color-mix(in oklab, var(--vc-background) 90%, #ded6c9) 0%,
+      color-mix(in oklab, var(--vc-background) 87%, #d2c8b8) 35%,
+      color-mix(in oklab, var(--vc-background) 84%, #c7bcaa) 70%,
+      color-mix(in oklab, var(--vc-background) 86%, #c4b8a5) 100%
+    );
+  }
 }
 
 /* 第三方库覆写：传统 CSS 库 / 运行时 DOM，保持低于工具类，业务侧仍可覆盖 */

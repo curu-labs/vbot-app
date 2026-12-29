@@ -6,7 +6,8 @@ import { shallow } from '../store/createStore';
 import { useStore } from '../store/useStore';
 import { useUIHost } from '../context/UIHostContext';
 import { HISTORY_PAGE_SIZE } from '../utils/groupSessionHistory';
-import { AsciiOcean } from './AsciiOcean';
+import { AsciiJellyfish } from './AsciiJellyfish';
+import { OceanRays } from './OceanRays';
 import { BrandIcon } from './icons';
 import { workspaceDisplayPath } from '../utils/pathUtils';
 
@@ -162,7 +163,8 @@ export function EmptyState({ onboardingSlot, emblem, heading, subtitle }: EmptyS
       data-slot="empty-state"
       className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5"
     >
-      <AsciiOcean />
+      <OceanRays />
+      <AsciiJellyfish />
       <div data-slot="empty-content" className="relative z-[1] my-auto flex w-full shrink-0 flex-col items-center py-5">
         <div
           data-slot="empty-logo"

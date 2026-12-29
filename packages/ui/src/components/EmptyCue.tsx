@@ -1,7 +1,7 @@
 /**
  * EmptyCue —— 次级面板与抽屉的静默空状态（L3 视觉层级）。
  *
- * 设计原则：全幅主舞台（EmptyState）使用动态 AsciiOcean；侧栏、抽屉、台账等次级区域
+ * 设计原则：全幅主舞台（EmptyState）使用动态 AsciiJellyfish；侧栏、抽屉、台账等次级区域
  * 使用静止的海平线背鳍微标（swimming={false}）配简短说明，既延续海洋极客识别，又避免多处画布争抢注意力。
  * SVG 内部无文本节点，保证容器 `textContent` 与纯文案完全一致。
  */
