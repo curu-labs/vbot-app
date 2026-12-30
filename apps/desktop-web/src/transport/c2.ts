@@ -442,6 +442,8 @@ export interface MachineWokenPayload {
 export interface MemoryChangedPayload {
   bot_id?: string;
   scope?: string;
+  memory_id?: string;
+  action?: string;
 }
 
 /** Payload of every session.event kind the chat view consumes. */
