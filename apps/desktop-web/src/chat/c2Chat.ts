@@ -330,7 +330,7 @@ export function extractFeishuPairCode(action: Pick<PendingActionView, 'preview' 
 }
 
 function appAuthType(raw: string | undefined): AppConnectRequest['authType'] {
-  return raw === 'oauth' || raw === 'none' || raw === 'token' ? raw : 'token';
+  return raw === 'oauth' || raw === 'mcp_oauth' || raw === 'none' || raw === 'token' ? raw : 'token';
 }
 
 export interface ConfirmationRequestData {
@@ -391,6 +391,10 @@ export function confirmationFor(action: PendingActionView & { questions?: Questi
               ...(preview.description ? { description: preview.description } : {}),
               ...(preview.endpoint_url ? { endpointUrl: preview.endpoint_url } : {}),
               ...(preview.token_hint ? { tokenHint: preview.token_hint } : {}),
+              ...(preview.token_create_url ? { tokenCreateUrl: preview.token_create_url } : {}),
+              ...(preview.endpoint_ready !== undefined ? { endpointReady: preview.endpoint_ready } : {}),
+              ...(preview.auth_ready !== undefined ? { authReady: preview.auth_ready } : {}),
+              ...(preview.supports_device_flow ? { supportsDeviceFlow: true } : {}),
               ...(preview.needs_user_client ? { needsUserClient: true } : {}),
             },
           }

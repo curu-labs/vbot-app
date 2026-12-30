@@ -61,11 +61,18 @@ export const connectCatalogApp = (
     }),
   );
 
-/** 发起 OAuth 授权，返回需在浏览器中打开的授权地址。 */
+/** 发起 OAuth / MCP OAuth 2.1 授权，返回需在浏览器中打开的授权地址。 */
 export const startAppOAuth = (
   api: ApiClient,
   slug: string,
-  input: { returnOrigin?: string; clientId?: string; clientSecret?: string } = {},
+  input: {
+    returnOrigin?: string;
+    redirectUri?: string;
+    endpointUrl?: string;
+    botId?: string;
+    clientId?: string;
+    clientSecret?: string;
+  } = {},
 ) =>
   api.unwrap(
     api.POST('/api/v1/apps/oauth/start', {
@@ -74,7 +81,10 @@ export const startAppOAuth = (
         // 需要用户自带 OAuth 应用的连接器才传 client_id / client_secret；空值不发送。
         ...(input.clientId ? { client_id: input.clientId } : {}),
         ...(input.clientSecret ? { client_secret: input.clientSecret } : {}),
+        ...(input.redirectUri ? { redirect_uri: input.redirectUri } : {}),
         ...(input.returnOrigin ? { return_origin: input.returnOrigin } : {}),
+        ...(input.endpointUrl ? { endpoint_url: input.endpointUrl } : {}),
+        ...(input.botId ? { bot_id: input.botId } : {}),
       },
     }),
   );

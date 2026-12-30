@@ -182,11 +182,19 @@ export interface AppConnectRequest {
   slug: string;
   title: string;
   description?: string;
-  /** token | oauth */
+  /** token | oauth | mcp_oauth | none */
   authType: string;
   tokenHint?: string;
+  /** Direct link for creating a PAT with pre-selected scopes. */
+  tokenCreateUrl?: string;
   /** Catalogue endpoint; empty means the user must supply the server address. */
   endpointUrl?: string;
+  /** True when endpointUrl is configured and non-placeholder. */
+  endpointReady?: boolean;
+  /** True when one-click OAuth / MCP OAuth / Device Flow is ready without user input. */
+  authReady?: boolean;
+  /** True when GitHub Device Flow is supported for this app. */
+  supportsDeviceFlow?: boolean;
   /** OAuth needs the user's own client ID / secret, which the card cannot collect. */
   needsUserClient?: boolean;
 }

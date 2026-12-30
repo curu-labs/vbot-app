@@ -92,6 +92,10 @@ export interface ActionPreview {
   auth_type?: string;
   endpoint_url?: string;
   token_hint?: string;
+  token_create_url?: string;
+  endpoint_ready?: boolean;
+  auth_ready?: boolean;
+  supports_device_flow?: boolean;
   needs_user_client?: boolean;
   bot_id?: string;
   code?: string;
@@ -520,7 +524,9 @@ const questionSpec: Shape<QuestionSpec> = {
 };
 const actionPreview: Shape<ActionPreview> = {
   kind: 'opt', server_name: 'opt', tool_name: 'opt', description: 'opt', app_id: 'opt',
-  slug: 'opt', title: 'opt', auth_type: 'opt', endpoint_url: 'opt', token_hint: 'opt', needs_user_client: 'opt',
+  slug: 'opt', title: 'opt', auth_type: 'opt', endpoint_url: 'opt', token_hint: 'opt',
+  token_create_url: 'opt', endpoint_ready: 'opt', auth_ready: 'opt', supports_device_flow: 'opt',
+  needs_user_client: 'opt',
   bot_id: 'opt', code: 'opt', instruction: 'opt', expires_in_min: 'opt',
   can_remember: 'opt', device_revision: 'opt', device_runner_id: 'opt', device_name: 'opt', questions: ['opt', questionSpec], target_url: 'opt',
 };
