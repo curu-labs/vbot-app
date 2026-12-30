@@ -6,9 +6,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@vbot/ui/components/ta
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel, seaAnimals, suggestAvatar, type SeaAnimal } from './botIdentity.ts';
+import { confirmedToolPerms, parseSpecPlugins, selectAllPlugins, selectedPlugins, togglePluginTool, type BotPluginRef, type PluginSelection } from './botPlugins.ts';
+import { toolDisplayName } from './botToolCatalog.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import { botsApi, integrationsApi } from '../api/domains/index.ts';
 import { errorMessageForUi } from '../api/errors.ts';
+import type { components } from '../api/types.ts';
 import type {
   BotSharePreviewInfo,
   BotSummary,
@@ -16,6 +19,62 @@ import type {
   CreateBotParams,
   GrokLinkPreviewInfo,
 } from '../botClient.ts';
+
+type AppConnection = components['schemas']['AppConnection'];
+type CatalogApp = components['schemas']['CatalogApp'];
+
+/** 插件工具勾选列表：写操作标出，强制确认的工具额外提示；未连接的插件给出「现在连接」入口。 */
+function PluginToolList({ zh, plugins, selection, connectedSlugs, catalog, onToggle, onOpenApps }: {
+  zh: boolean;
+  plugins: BotPluginRef[];
+  selection: PluginSelection;
+  connectedSlugs: Set<string>;
+  catalog: Map<string, CatalogApp>;
+  onToggle: (app: string, tool: string) => void;
+  onOpenApps?: () => void;
+}) {
+  return (
+    <div className="space-y-2 rounded-xl border border-border p-3 text-xs">
+      {plugins.map((ref) => {
+        const connected = connectedSlugs.has(ref.app);
+        const declared = catalog.get(ref.app)?.tools ?? [];
+        return (
+          <div key={ref.app} className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+              <span>{catalog.get(ref.app)?.title || ref.app}</span>
+              <span className={connected ? 'text-success' : 'text-warning'}>
+                {connected ? (zh ? '已连接' : 'Connected') : (zh ? '未连接' : 'Not connected')}
+              </span>
+            </div>
+            {!connected && (
+              <p className="text-2xs text-muted-foreground">
+                {zh ? `创建后连接「${catalog.get(ref.app)?.title || ref.app}」，再到同事详情里授权。` : `Connect ${catalog.get(ref.app)?.title || ref.app} after creating, then grant access in the teammate details.`}
+                {onOpenApps && (
+                  <button type="button" className="ml-1 text-link underline-offset-2 hover:underline" onClick={onOpenApps}>
+                    {zh ? '现在连接' : 'Connect now'}
+                  </button>
+                )}
+              </p>
+            )}
+            {(ref.tools ?? []).map((tool) => {
+              const meta = declared.find((t) => t.name === tool);
+              return (
+                <label key={tool} className="flex items-center gap-2 text-foreground">
+                  <input type="checkbox" checked={selection[ref.app]?.includes(tool) ?? false}
+                    onChange={() => onToggle(ref.app, tool)} />
+                  <span>{toolDisplayName(tool, zh)}</span>
+                  <span className="font-mono text-2xs text-muted-foreground">{tool}</span>
+                  {meta?.write && <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-warning">{zh ? '写操作' : 'Write'}</span>}
+                  {meta?.always_confirm && <span className="text-2xs text-muted-foreground">{zh ? '每次都要你确认' : 'Always needs your approval'}</span>}
+                </label>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 const englishAnimals: Record<SeaAnimal, string> = {
   '🐳': 'Whale', '🐙': 'Octopus', '🐬': 'Dolphin', '🪼': 'Jellyfish',
@@ -70,6 +129,8 @@ interface BotCreatorModalProps {
   onImportShareCode?: (code: string, includeChats?: boolean) => Promise<BotSummary>;
   onImportGrokLink?: (link: string) => Promise<BotSummary>;
   onOpenCursorConnect?: () => void;
+  /** 打开应用连接弹窗：模板里的插件尚未连接时，创建页据此提供「现在连接」入口。 */
+  onOpenApps?: () => void;
 }
 
 export function BotCreatorModal({
@@ -84,6 +145,7 @@ export function BotCreatorModal({
   onImportShareCode,
   onImportGrokLink,
   onOpenCursorConnect,
+  onOpenApps,
 }: BotCreatorModalProps) {
   const zh = useI18n().language.startsWith('zh');
   const nameInput = useRef<HTMLInputElement>(null);
@@ -106,6 +168,31 @@ export function BotCreatorModal({
   const [grokPreview, setGrokPreview] = useState<GrokLinkPreviewInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // 模板/导入的插件声明：目录（取标题、工具是否写操作）与已连接插件（决定能否自动授权）。
+  const [catalogApps, setCatalogApps] = useState<CatalogApp[]>([]);
+  const [connections, setConnections] = useState<AppConnection[]>([]);
+  // 模板创建：带插件的模板先展开勾选，确认后才创建；自定义表单选中模板时复用同一份勾选。
+  const [pendingTpl, setPendingTpl] = useState<BotTemplate | null>(null);
+  const [tplSel, setTplSel] = useState<PluginSelection>({});
+  // 导入：spec 文件与分享码各自一份勾选，默认不勾任何工具（导入永不自动授权）。
+  const [specSel, setSpecSel] = useState<PluginSelection>({});
+  const [shareSel, setShareSel] = useState<PluginSelection>({});
+
+  useEffect(() => {
+    if (!open || !controller) return;
+    let current = true;
+    void Promise.allSettled([
+      integrationsApi.listAppsCatalog(controller.api),
+      integrationsApi.listEcosystemConnections(controller.api),
+    ]).then(([catalog, list]) => {
+      if (!current) return;
+      setCatalogApps(catalog.status === 'fulfilled' && Array.isArray(catalog.value?.apps) ? catalog.value.apps : []);
+      setConnections(list.status === 'fulfilled' && Array.isArray(list.value?.connections) ? list.value.connections : []);
+    });
+    return () => { current = false; };
+  }, [open, controller]);
+  const pluginCatalog = useMemo(() => new Map(catalogApps.filter((a) => a.kind === 'plugin').map((a) => [a.slug, a])), [catalogApps]);
+  const connectedSlugs = useMemo(() => new Set(connections.filter((c) => c.kind === 'plugin').map((c) => c.slug)), [connections]);
 
   const specPreview = useMemo(() => {
     const trimmed = specJson.trim();
@@ -136,11 +223,14 @@ export function BotCreatorModal({
         skillsCount: Array.isArray(parsed.skills) ? parsed.skills.length : 0,
         memoriesCount: Array.isArray(parsed.memories) ? parsed.memories.length : 0,
         chatMsgs,
+        raw: parsed as unknown,
       };
     } catch {
       return null;
     }
   }, [specJson]);
+  const specPlugins = useMemo(() => parseSpecPlugins(specPreview?.raw), [specPreview]);
+  const sharePlugins = useMemo(() => parseSpecPlugins(sharePreview?.package), [sharePreview]);
 
   useEffect(() => {
     if (open) {
@@ -158,17 +248,43 @@ export function BotCreatorModal({
   };
 
   const handleQuickTemplate = async (tpl: BotTemplate) => {
+    if (tpl.plugins?.length) {
+      // 声明了插件的模板先让用户看清会用哪些工具（默认全选、可取消），确认后再创建。
+      setPendingTpl(tpl);
+      setTplSel(selectAllPlugins(tpl.plugins));
+      return;
+    }
+    await createFromTemplate(tpl, undefined);
+  };
+
+  const createFromTemplate = async (tpl: BotTemplate, plugins: BotPluginRef[] | undefined) => {
     setErr(null);
     setBusy(true);
     try {
       await onCreate({
         template_id: tpl.template_id,
+        plugins,
       });
+      setPendingTpl(null);
       onClose();
     } catch (e) {
       setErr(errorMessageForUi(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  // 导入接口从不自动授权插件；这里只按用户逐项勾选的结果写授权，勾选的 allow、该插件其余声明工具 deny。
+  const grantImportedPlugins = async (botId: string, plugins: BotPluginRef[], sel: PluginSelection) => {
+    if (!controller) return;
+    for (const ref of selectedPlugins(plugins, sel)) {
+      const conn = connections.find((c) => c.kind === 'plugin' && c.slug === ref.app);
+      if (!conn) continue;
+      await botsApi.saveBotGrant(controller.api, botId, {
+        connection_id: conn.connection_id,
+        enabled: true,
+        tool_perms: confirmedToolPerms(ref.tools ?? [], pluginCatalog.get(ref.app)?.tools),
+      });
     }
   };
 
@@ -189,6 +305,7 @@ export function BotCreatorModal({
         avatar,
         instructions: template ? undefined : instructions.trim(),
         is_primary: template?.default_primary || isPrimary,
+        plugins: template?.plugins?.length ? selectedPlugins(template.plugins, tplSel) : undefined,
       });
       setName('');
       setTemplateId('');
@@ -250,7 +367,11 @@ export function BotCreatorModal({
                   <span>{zh ? '岗位' : 'Role'}</span>
                   <select
                     value={template?.template_id ?? ''}
-                    onChange={(event) => setTemplateId(event.target.value)}
+                    onChange={(event) => {
+                      setTemplateId(event.target.value);
+                      const next = templates.find((tpl) => tpl.template_id === event.target.value);
+                      setTplSel(next?.plugins?.length ? selectAllPlugins(next.plugins) : {});
+                    }}
                     className="block h-9 w-full rounded-lg border border-input bg-background px-2 text-[length:calc(13px*var(--vc-font-scale,1))]"
                   >
                     <option value="">{zh ? '自定义岗位' : 'Custom role'}</option>
@@ -261,7 +382,18 @@ export function BotCreatorModal({
                 </label>
               )}
               {template ? (
-                <p className="text-xs leading-relaxed text-muted-foreground">{template.tagline || template.instructions}</p>
+                <>
+                  <p className="text-xs leading-relaxed text-muted-foreground">{template.tagline || template.instructions}</p>
+                  {!!template.plugins?.length && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-foreground">
+                        {zh ? '这个岗位会用到的插件工具（默认全选，可取消；写操作每次都要你确认）' : 'Plugin tools this role uses (all selected by default; write tools always need your approval)'}
+                      </p>
+                      <PluginToolList zh={zh} plugins={template.plugins} selection={tplSel} connectedSlugs={connectedSlugs}
+                        catalog={pluginCatalog} onToggle={(app, tool) => setTplSel((s) => togglePluginTool(s, app, tool))} onOpenApps={onOpenApps} />
+                    </div>
+                  )}
+                </>
               ) : (
                 <label className="block space-y-1.5">
                   <span>{zh ? '岗位职责' : 'Responsibilities'}</span>
@@ -303,10 +435,31 @@ export function BotCreatorModal({
                 <span aria-hidden><BotAvatar bot={tpl} /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[length:calc(13px*var(--vc-font-scale,1))] font-medium">{tpl.name}</span>
-                  <span className="line-clamp-2 text-xs text-muted-foreground">{tpl.tagline || botRoleLabel(tpl, zh)}</span>
+                  <span className="line-clamp-2 text-xs text-muted-foreground">
+                    {tpl.tagline || botRoleLabel(tpl, zh)}
+                    {!!tpl.plugins?.length && (zh ? ` · 会用到 ${tpl.plugins.length} 个插件` : ` · uses ${tpl.plugins.length} plugin${tpl.plugins.length === 1 ? '' : 's'}`)}
+                  </span>
                 </span>
               </button>
             ))}
+            {pendingTpl?.plugins?.length && (
+              <div className="mx-1 mt-2 space-y-3 rounded-xl border border-primary/40 bg-primary/5 p-3">
+                <p className="text-sm font-medium text-foreground">
+                  {zh ? `添加「${pendingTpl.name}」并授权以下插件工具` : `Add ${pendingTpl.name} and grant these plugin tools`}
+                </p>
+                <PluginToolList zh={zh} plugins={pendingTpl.plugins} selection={tplSel} connectedSlugs={connectedSlugs}
+                  catalog={pluginCatalog} onToggle={(app, tool) => setTplSel((s) => togglePluginTool(s, app, tool))} onOpenApps={onOpenApps} />
+                <p className="text-xs text-muted-foreground">
+                  {zh ? '点「添加」即视为同意授权勾选的工具；尚未连接的插件不会授权，连接后再在同事详情里授权。' : 'Adding grants the checked tools. Plugins you have not connected yet are granted later from the teammate details.'}
+                </p>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setPendingTpl(null)}>{zh ? '取消' : 'Cancel'}</Button>
+                  <Button type="button" size="sm" disabled={busy} onClick={() => void createFromTemplate(pendingTpl, selectedPlugins(pendingTpl.plugins ?? [], tplSel))}>
+                    {zh ? '添加同事' : 'Add teammate'}
+                  </Button>
+                </div>
+              </div>
+            )}
           </TabsContent>
 
           <TabsContent value="import" className="min-h-0 space-y-4 overflow-y-auto px-5 pb-5">
@@ -459,6 +612,7 @@ export function BotCreatorModal({
                           const prev = await botsApi.previewBotShare(controller.api, shareCode.trim());
                           if (!prev?.package) throw new Error(zh ? '未能读取岗位预览。' : 'Could not load the role preview.');
                           setSharePreview(prev);
+                          setShareSel({});
                         } catch (e) {
                           setErr(errorMessageForUi(e));
                         } finally {
@@ -477,9 +631,11 @@ export function BotCreatorModal({
                       setErr(null);
                       setBusy(true);
                       try {
-                        await onImportShareCode(shareCode.trim(), includeShareChats);
+                        const created = await onImportShareCode(shareCode.trim(), includeShareChats);
+                        await grantImportedPlugins(created.bot_id, sharePlugins, shareSel);
                         setShareCode('');
                         setSharePreview(null);
+                        setShareSel({});
                         onClose();
                       } catch (e) {
                         setErr(errorMessageForUi(e));
@@ -517,6 +673,15 @@ export function BotCreatorModal({
                         <span>{zh ? `同时导入分享者附带的 ${sharePreview.chat_messages} 条聊天记录` : `Include shared chat messages (${sharePreview.chat_messages})`}</span>
                       </label>
                     )}
+                  </div>
+                )}
+                {sharePlugins.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-foreground">
+                      {zh ? '分享的岗位声明了以下插件工具。导入不会自动授权，请逐项确认要开放的工具：' : 'This shared role declares plugin tools. Importing never grants them; confirm each tool you want to allow:'}
+                    </p>
+                    <PluginToolList zh={zh} plugins={sharePlugins} selection={shareSel} connectedSlugs={connectedSlugs}
+                      catalog={pluginCatalog} onToggle={(app, tool) => setShareSel((s) => togglePluginTool(s, app, tool))} onOpenApps={onOpenApps} />
                   </div>
                 )}
               </div>
@@ -595,6 +760,15 @@ export function BotCreatorModal({
                     )}
                   </div>
                 )}
+                {specPlugins.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-foreground">
+                      {zh ? '这个文件声明了以下插件工具。导入不会自动授权，请逐项确认要开放的工具：' : 'This file declares plugin tools. Importing never grants them; confirm each tool you want to allow:'}
+                    </p>
+                    <PluginToolList zh={zh} plugins={specPlugins} selection={specSel} connectedSlugs={connectedSlugs}
+                      catalog={pluginCatalog} onToggle={(app, tool) => setSpecSel((s) => togglePluginTool(s, app, tool))} onOpenApps={onOpenApps} />
+                  </div>
+                )}
                 <div className="flex justify-end">
                   <Button
                     type="button"
@@ -605,8 +779,10 @@ export function BotCreatorModal({
                       setErr(null);
                       setBusy(true);
                       try {
-                        await onImportSpec(specJson.trim(), includeSpecChats);
+                        const created = await onImportSpec(specJson.trim(), includeSpecChats);
+                        await grantImportedPlugins(created.bot_id, specPlugins, specSel);
                         setSpecJson('');
+                        setSpecSel({});
                         onClose();
                       } catch (ie) {
                         setErr(errorMessageForUi(ie));

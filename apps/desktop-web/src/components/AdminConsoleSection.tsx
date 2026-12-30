@@ -272,7 +272,7 @@ export function AdminConsoleSection({
       slug: app.slug,
       title: app.title,
       description: app.description || '',
-      kind: app.kind === 'github' || app.kind === 'gitea' ? app.kind : 'mcp_http',
+      kind: app.kind === 'plugin' || app.kind === 'coder' ? app.kind : 'mcp_http',
       endpoint_url: app.endpoint_url || '',
       auth_type: authType,
       headers_text: JSON.stringify(app.headers ?? {}, null, 2),

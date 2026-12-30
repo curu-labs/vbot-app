@@ -70,6 +70,7 @@ export interface QuestionSpec {
 export interface ActionPreview {
   kind?:
     | 'mcp_call'
+    | 'plugin_call'
     | 'app_connect'
     | 'app_grant'
     | 'feishu_connect'
@@ -86,6 +87,8 @@ export interface ActionPreview {
   server_name?: string;
   tool_name?: string;
   description?: string;
+  plugin?: string;
+  write?: boolean;
   app_id?: string;
   slug?: string;
   title?: string;
@@ -519,7 +522,7 @@ const questionSpec: Shape<QuestionSpec> = {
   placeholder: 'opt', required: 'opt',
 };
 const actionPreview: Shape<ActionPreview> = {
-  kind: 'opt', server_name: 'opt', tool_name: 'opt', description: 'opt', app_id: 'opt',
+  kind: 'opt', server_name: 'opt', tool_name: 'opt', description: 'opt', plugin: 'opt', write: 'opt', app_id: 'opt',
   slug: 'opt', title: 'opt', auth_type: 'opt', endpoint_url: 'opt', token_hint: 'opt', needs_user_client: 'opt',
   bot_id: 'opt', code: 'opt', instruction: 'opt', expires_in_min: 'opt',
   can_remember: 'opt', device_revision: 'opt', device_runner_id: 'opt', device_name: 'opt', questions: ['opt', questionSpec], target_url: 'opt',

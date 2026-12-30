@@ -2663,10 +2663,14 @@ export interface components {
         };
         ActionPreview: {
             /** @enum {string} */
-            kind?: "mcp_call" | "app_connect" | "app_grant" | "feishu_connect" | "feishu_pair" | "schedule_create" | "schedule_update" | "schedule_delete" | "skill_save" | "skill_delete" | "web_search" | "device_call" | "questions" | "takeover";
+            kind?: "mcp_call" | "plugin_call" | "app_connect" | "app_grant" | "feishu_connect" | "feishu_pair" | "schedule_create" | "schedule_update" | "schedule_delete" | "skill_save" | "skill_delete" | "web_search" | "device_call" | "questions" | "takeover";
             server_name?: string;
             tool_name?: string;
             description?: string;
+            /** @description plugin_call 预览：插件标题（声明 title） */
+            plugin?: string;
+            /** @description plugin_call 预览：是否写操作 */
+            write?: boolean;
             app_id?: string;
             slug?: string;
             title?: string;
@@ -2875,6 +2879,13 @@ export interface components {
             require_rules?: string[];
             allow_rules?: string[];
             is_primary?: boolean;
+            /** @description 用户确认的插件工具清单；已连接的插件按此自动授权（未列出的声明工具显式 deny） */
+            plugins?: components["schemas"]["BotPluginRef"][];
+        };
+        BotPluginRef: {
+            /** @description 插件 slug（如 github） */
+            app: string;
+            tools?: string[];
         };
         UpdateBotInput: {
             name?: string;
@@ -2899,6 +2910,8 @@ export interface components {
             default_primary: boolean;
             getting_started?: string;
             suggested_schedule?: string;
+            /** @description 模板声明的插件工具；创建页默认勾选、可取消 */
+            plugins?: components["schemas"]["BotPluginRef"][];
         };
         BotAuthorizationItem: {
             action_kind: string;
@@ -3238,7 +3251,7 @@ export interface components {
             name: string;
             slug: string;
             /** @enum {string} */
-            kind: "mcp_http" | "github" | "gitea" | "coder";
+            kind: "mcp_http" | "plugin" | "coder";
             endpoint_url: string;
             auth_header: string;
             auth_prefix: string;
@@ -3258,7 +3271,7 @@ export interface components {
             name?: string;
             slug?: string;
             /** @enum {string} */
-            kind?: "mcp_http" | "github" | "gitea" | "coder";
+            kind?: "mcp_http" | "plugin" | "coder";
             endpoint_url?: string;
             auth_header?: string;
             auth_prefix?: string;
@@ -3288,7 +3301,11 @@ export interface components {
             icon?: string;
             description: string;
             /** @enum {string} */
-            kind: "github" | "gitea" | "mcp_http";
+            kind: "plugin" | "mcp_http" | "coder";
+            /** @description 来源标签（仅 plugin 条目）：vbot=平台插件 / official=官方 */
+            provider?: string;
+            /** @description 声明工具列表（仅 plugin 条目），供目录卡片与授权勾选渲染 */
+            tools?: components["schemas"]["PluginToolView"][];
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             endpoint_url: string;
@@ -3313,6 +3330,14 @@ export interface components {
             updated_at_ms: number;
             connected?: components["schemas"]["AppConnection"];
         };
+        PluginToolView: {
+            name: string;
+            description?: string;
+            /** @description 写操作（默认需审批） */
+            write?: boolean;
+            /** @description 强制每次确认，ToolPerms=allow 也不可绕过 */
+            always_confirm?: boolean;
+        };
         SaveCatalogAppInput: {
             app_id?: string;
             slug: string;
@@ -3320,7 +3345,7 @@ export interface components {
             icon?: string;
             description?: string;
             /** @enum {string} */
-            kind: "github" | "gitea" | "mcp_http";
+            kind: "plugin" | "mcp_http" | "coder";
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             endpoint_url: string;

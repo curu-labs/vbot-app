@@ -62,6 +62,11 @@ export function isPrResolveThread(item: ActionName | null | undefined): boolean 
   return operation(item) === 'pr_resolve_thread';
 }
 
+/** 声明式插件的写操作审批（preview.kind=plugin_call）。工具名保持原名，pr_comment 等仍走 isComment 同一张卡。 */
+export function isPluginCall(item: ActionName | null | undefined): boolean {
+  return !!item && item.kind === 'approval' && item.preview?.kind === 'plugin_call';
+}
+
 // These approvals bind an exact request or version. Use the platform tool name,
 // not preview.tool_name, which may be a similarly named third-party operation.
 export function fixedApprovalKind(item: ActionName) {

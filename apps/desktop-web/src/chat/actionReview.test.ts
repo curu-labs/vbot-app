@@ -1,11 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { PendingActionView } from '../transport/c2.ts';
-import { isComment, isOutgoing, isPreviewedReference, patchReview, reviewAttachments, reviewFields, reviewTarget } from './actionReview.ts';
+import { isComment, isOutgoing, isPluginCall, isPreviewedReference, patchReview, reviewAttachments, reviewFields, reviewTarget } from './actionReview.ts';
 
 const request = (tool: string, args: Record<string, unknown>): PendingActionView => ({
   kind: 'approval', action_id: 'review', session_id: 's', created_at_ms: 10,
   tool_name: tool, tool_call_id: 'c', arguments: args,
+});
+
+test('declarative plugin write approvals render through the same review path as native tools', () => {
+  // 插件工具名保持原名：pr_comment 的 plugin_call 预览仍走评论卡，正文可编辑。
+  const comment = { ...request('pr_comment', { repo: 'a/b', pr_number: 7, event: 'COMMENT', body: 'LGTM' }),
+    preview: { kind: 'plugin_call' as const, plugin: 'GitHub 代码评审', tool_name: 'pr_comment', write: true } };
+  assert.equal(isPluginCall(comment), true);
+  assert.equal(isComment(comment), true);
+  assert.equal(reviewFields(comment).body?.text, 'LGTM');
+  // 非评论类插件工具按通用审批卡处理。
+  const other = { ...request('issue_close', { repo: 'a/b', number: 3 }),
+    preview: { kind: 'plugin_call' as const, plugin: 'GitHub 代码评审', tool_name: 'issue_close', write: true } };
+  assert.equal(isPluginCall(other), true);
+  assert.equal(isComment(other), false);
+  assert.equal(isPluginCall(request('pr_comment', {})), false);
 });
 
 test('editing a message only changes the outbound body, keeping account, target and exact file references', () => {

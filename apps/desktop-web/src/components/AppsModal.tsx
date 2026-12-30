@@ -18,7 +18,8 @@ import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel } from './botIdentity.ts';
 import { ConfirmAction } from './ConfirmAction';
 import { CustomMcpDialog } from './CustomMcpDialog.tsx';
-import { connectionAccess, connectionIssue, effectiveToolMode, grantConfirmation, type GrantsByBot } from './appPermissions.ts';
+import { connectionAccess, connectionIssue, effectiveToolMode, grantConfirmation, supportsToolPerms, type GrantsByBot } from './appPermissions.ts';
+import { catalogSourceLabel, pluginToolSummary, toolDisplayName } from './botToolCatalog.ts';
 import { ToolPermDialog } from './ToolPermRow.tsx';
 
 interface AppsModalProps {
@@ -411,16 +412,30 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
         <section>
           <h3 className={section}>{zh ? '可连接' : 'Available'}</h3>
           <div className={tileGrid}>
-            {available.map((a) => (
-              <button key={a.slug} type="button" className={tile} onClick={() => go({ slug: a.slug })}>
-                <AppMark name={a.title || a.slug} slug={a.slug} icon={a.icon} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-base font-semibold">{a.title || a.slug}</span>
-                  <span className="block truncate text-sm text-muted-foreground">{a.description || (zh ? '未连接' : 'Not connected')}</span>
-                </span>
-                <Plus className="size-4 shrink-0 text-muted-foreground" />
-              </button>
-            ))}
+            {available.map((a) => {
+              const summary = a.kind === 'plugin' ? pluginToolSummary(a) : null;
+              return (
+                <button key={a.slug} type="button" className={tile} onClick={() => go({ slug: a.slug })}>
+                  <AppMark name={a.title || a.slug} slug={a.slug} icon={a.icon} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate text-base font-semibold">{a.title || a.slug}</span>
+                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{catalogSourceLabel(a, zh)}</span>
+                    </span>
+                    <span className="block truncate text-sm text-muted-foreground">{a.description || (zh ? '未连接' : 'Not connected')}</span>
+                    {summary && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {zh ? `${summary.read + summary.write} 个工具 · ${summary.read} 个只读` : `${summary.read + summary.write} tools · ${summary.read} read-only`}
+                        {summary.alwaysConfirm.length > 0 && (zh
+                          ? ` · ${summary.alwaysConfirm.map((n) => toolDisplayName(n, true)).join('、')}每次都要你确认`
+                          : ` · ${summary.alwaysConfirm.map((n) => toolDisplayName(n, false)).join(', ')} always need your approval`)}
+                      </span>
+                    )}
+                  </span>
+                  <Plus className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
@@ -464,7 +479,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
           ))}
         </div>
       </section>
-      {!view.choose && connection.kind === 'mcp_http' && connection.status !== 'expired' && (
+      {!view.choose && supportsToolPerms(connection) && connection.status !== 'expired' && (
         <section>
           <Button variant="link" className="px-0" size="sm" disabled={busy} onClick={() => { setToolsOpen(true); void loadTools(connection.connection_id); }}>
             {zh ? '查看工具权限' : 'View tool permissions'}{tools ? ` (${tools.length})` : ''}

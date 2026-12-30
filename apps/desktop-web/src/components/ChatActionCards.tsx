@@ -24,6 +24,7 @@ import {
   fixedApprovalReview,
   isComment,
   isOutgoing,
+  isPluginCall,
   isPrResolveThread,
   isPreviewedReference,
   patchReview,
@@ -593,6 +594,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
   const args = item.arguments ?? {};
   const preview = item.preview;
   const isDevice = preview?.kind === 'device_call';
+  const isPlugin = isPluginCall(item);
   const isMcp = preview?.kind === 'mcp_call' || item.tool_name.startsWith('mcp__');
   const toolOp = (preview?.tool_name || item.tool_name || '').toLowerCase();
   const isBash = toolOp === 'bash' || toolOp === 'local__bash' || toolOp === 'bash.exec';
@@ -600,7 +602,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
 
   const command = fixed ? '' : str(args.command);
   const filePath = fixed ? '' : str(args.file_path) || str(args.path);
-  const intent = str(args.description) || (isMcp ? str(preview?.description) : '');
+  const intent = str(args.description) || (isMcp || isPlugin ? str(preview?.description) : '');
   const { body, metadata } = reviewFields(item);
 
   const [editOpen, setEditing] = useState(false);
@@ -626,13 +628,15 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
           ? (zh ? '执行终端命令' : 'Run shell command')
           : isFileEdit
             ? (zh ? '修改工作区文件' : 'Edit workspace file')
-            : isMcp
-              ? (zh ? `调用应用工具 · ${preview?.server_name || 'MCP'}` : `Run app tool · ${preview?.server_name || 'MCP'}`)
-              : (zh ? '请求操作权限' : 'Permission required');
+            : isPlugin
+              ? (zh ? `调用插件工具 · ${preview?.plugin || '插件'}` : `Run plugin tool · ${preview?.plugin || 'plugin'}`)
+      : isMcp
+        ? (zh ? `调用应用工具 · ${preview?.server_name || 'MCP'}` : `Run app tool · ${preview?.server_name || 'MCP'}`)
+        : (zh ? '请求操作权限' : 'Permission required');
 
   const badge = isDevice
     ? (preview?.device_name || preview?.device_runner_id || (zh ? '我的电脑' : 'My device'))
-    : isMcp
+    : isMcp || isPlugin
       ? (preview?.tool_name || item.tool_name)
       : filePath || item.tool_name;
 
@@ -642,7 +646,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
       ? <SquareTerminal className="size-4 text-primary" />
       : isFileEdit
         ? <FilePen className="size-4 text-primary" />
-        : isMcp
+        : isMcp || isPlugin
           ? <Plug className="size-4 text-primary" />
           : <ShieldAlert className="size-4 text-warning" />;
 

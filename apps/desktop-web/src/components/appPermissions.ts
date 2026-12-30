@@ -14,6 +14,11 @@ export function withToolMode(grant: BotGrantViewItem, tool: string, mode: ToolMo
   return { ...grant.tool_perms, [tool]: mode };
 }
 
+/** 能按工具设置权限的连接：MCP 服务和声明式插件都从服务端拿到工具清单。 */
+export function supportsToolPerms(connection: AppConnectionItem): boolean {
+  return connection.kind === 'mcp_http' || connection.kind === 'plugin';
+}
+
 export function connectionIssue(connection: AppConnectionItem, zh: boolean): string {
   if (connection.status === 'ok') return '';
   if (connection.status === 'expired') {

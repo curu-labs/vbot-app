@@ -796,6 +796,7 @@ function App() {
             setPlatformSettingsTab('account');
             setPlatformSettingsOpen(true);
           }}
+          onOpenApps={() => setAppsOpen(true)}
         />
 
         <TeamModal

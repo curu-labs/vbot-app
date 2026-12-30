@@ -114,3 +114,37 @@ export function toAllowlist(enabled: Set<string>, extras: string[]): string[] {
   if (extras.length === 0 && ALL_TOOLS.every((t) => enabled.has(t.name))) return [];
   return [...ALL_TOOLS.filter((t) => enabled.has(t.name)).map((t) => t.name), ...extras];
 }
+
+/** 目录条目里与插件展示相关的字段（CatalogApp 的子集，便于纯函数测试）。 */
+export interface CatalogAppLike {
+  kind?: string;
+  provider?: string;
+  tools?: { name: string; write?: boolean; always_confirm?: boolean }[];
+}
+
+/** 目录卡片来源标签：plugin 条目按声明 provider 区分，其余条目视为官方 MCP。 */
+export function catalogSourceLabel(app: CatalogAppLike, zh: boolean): string {
+  if (app.kind === 'plugin') {
+    return app.provider === 'official'
+      ? (zh ? '官方插件' : 'Official plugin')
+      : (zh ? '平台插件' : 'Platform plugin');
+  }
+  return zh ? '官方 MCP' : 'Official MCP';
+}
+
+/** plugin 条目的工具摘要：只读/写操作数量，以及每次都要确认的工具名。 */
+export function pluginToolSummary(app: CatalogAppLike): { read: number; write: number; alwaysConfirm: string[] } {
+  const tools = app.tools ?? [];
+  return {
+    read: tools.filter((t) => !t.write).length,
+    write: tools.filter((t) => t.write).length,
+    alwaysConfirm: tools.filter((t) => t.always_confirm).map((t) => t.name),
+  };
+}
+
+/** 工具显示名：白名单目录里有中文名的用它，否则原样返回声明名。 */
+export function toolDisplayName(name: string, zh: boolean): string {
+  const known = ALL_TOOLS.find((t) => t.name.toLowerCase() === name.toLowerCase());
+  if (!known) return name;
+  return zh ? known.title : known.titleEn;
+}
