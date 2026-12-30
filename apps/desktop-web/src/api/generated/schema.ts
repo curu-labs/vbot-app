@@ -2673,6 +2673,10 @@ export interface components {
             auth_type?: string;
             endpoint_url?: string;
             token_hint?: string;
+            token_create_url?: string;
+            endpoint_ready?: boolean;
+            auth_ready?: boolean;
+            supports_device_flow?: boolean;
             needs_user_client?: boolean;
             bot_id?: string;
             code?: string;
@@ -3288,9 +3292,9 @@ export interface components {
             icon?: string;
             description: string;
             /** @enum {string} */
-            kind: "github" | "gitea" | "mcp_http";
+            kind: "github" | "gitea" | "coder" | "mcp_http";
             /** @enum {string} */
-            auth_type: "token" | "oauth" | "none";
+            auth_type: "token" | "oauth" | "mcp_oauth" | "none";
             endpoint_url: string;
             token_header: string;
             token_prefix: string;
@@ -3298,14 +3302,19 @@ export interface components {
                 [key: string]: string;
             };
             token_hint: string;
+            token_create_url?: string;
             oauth_authorize_url?: string;
             oauth_token_url?: string;
+            oauth_authorize_path?: string;
+            oauth_token_path?: string;
             oauth_token_body?: string;
             oauth_scopes?: string;
             oauth_client_id?: string;
             has_client_secret?: boolean;
             needs_user_client?: boolean;
             supports_device_flow?: boolean;
+            endpoint_ready?: boolean;
+            auth_ready?: boolean;
             source?: string;
             enabled: boolean;
             connection_count?: number;
@@ -3320,9 +3329,9 @@ export interface components {
             icon?: string;
             description?: string;
             /** @enum {string} */
-            kind: "github" | "gitea" | "mcp_http";
+            kind: "github" | "gitea" | "coder" | "mcp_http";
             /** @enum {string} */
-            auth_type: "token" | "oauth" | "none";
+            auth_type: "token" | "oauth" | "mcp_oauth" | "none";
             endpoint_url: string;
             token_header?: string;
             token_prefix?: string;
@@ -3330,8 +3339,11 @@ export interface components {
                 [key: string]: string;
             };
             token_hint?: string;
+            token_create_url?: string;
             oauth_authorize_url?: string;
             oauth_token_url?: string;
+            oauth_authorize_path?: string;
+            oauth_token_path?: string;
             oauth_token_body?: string;
             oauth_scopes?: string;
             oauth_client_id?: string;
@@ -6721,6 +6733,8 @@ export interface operations {
                     client_secret?: string;
                     redirect_uri?: string;
                     return_origin?: string;
+                    endpoint_url?: string;
+                    bot_id?: string;
                 };
             };
         };
@@ -6749,6 +6763,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
+                    slug?: string;
                     client_id?: string;
                 };
             };

@@ -1293,13 +1293,13 @@ export class CloudBotBridgeController {
           return;
         }
         case 'startAppOAuth': {
-          const p = (req.params ?? {}) as { slug?: string };
+          const p = (req.params ?? {}) as { slug?: string; endpointUrl?: string };
           if (!p.slug) {
             replyErr('invalid_params', 'slug is required');
             return;
           }
           const res = await integrationsApi.startAppOAuth(this.api, p.slug, {
-            returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+            ...(p.endpointUrl?.trim() ? { endpointUrl: p.endpointUrl.trim() } : {}),
           });
           const url = res?.authorize_url ?? '';
           if (url && typeof window !== 'undefined') {

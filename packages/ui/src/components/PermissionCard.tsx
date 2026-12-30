@@ -207,12 +207,15 @@ export function approvalIdentityKey(a: PendingApproval): string {
  */
 function AppConnectPanel({ app, t }: { app: AppConnectRequest; t: TFn }) {
   const [token, setToken] = useState('');
-  // 服务地址始终可见可改，目录有预置地址时作为默认值
   const [endpoint, setEndpoint] = useState(app.endpointUrl ?? '');
+  const [showManual, setShowManual] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const canOAuth = app.authType === 'oauth' && !app.needsUserClient;
+  const endpointReady = app.endpointReady ?? Boolean(app.endpointUrl);
+  const canOAuth =
+    app.authType === 'mcp_oauth' || (app.authType === 'oauth' && !app.needsUserClient);
+  const oneClickOAuth = canOAuth && endpointReady;
 
   const connect = async () => {
     if (busy || !token.trim() || !endpoint.trim()) return;
@@ -246,47 +249,78 @@ function AppConnectPanel({ app, t }: { app: AppConnectRequest; t: TFn }) {
 
   const inputClass = 'h-7 w-full min-w-0 rounded-lg border border-border bg-transparent px-2 font-mono text-xs text-foreground outline-hidden focus:border-ring';
   const buttonClass = 'h-7 shrink-0 rounded-lg border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50';
+  const primaryButtonClass = 'h-7 shrink-0 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50';
   return (
     <div data-slot="perm-app-connect" className="mb-2 space-y-2 rounded-2xl border border-border bg-background px-3 py-2.5 text-xs">
       <div>
         <div className="text-sm font-semibold text-foreground">{app.title}</div>
         {app.description && <div className="mt-0.5 text-muted-foreground">{app.description}</div>}
       </div>
-      <input
-        data-slot="perm-app-endpoint"
-        className={inputClass}
-        value={endpoint}
-        placeholder={t('V2.PermCard.AppConnectEndpoint')}
-        onChange={(e) => setEndpoint(e.target.value)}
-      />
-      <div className="flex gap-1.5">
-        <input
-          data-slot="perm-app-token"
-          type="password"
-          autoComplete="off"
-          className={inputClass}
-          value={token}
-          placeholder={app.tokenHint || t('V2.PermCard.AppConnectTokenPlaceholder')}
-          onChange={(e) => setToken(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
-            if (e.key === 'Enter') { e.preventDefault(); void connect(); }
-          }}
-        />
-        <button
-          type="button"
-          className={buttonClass}
-          disabled={busy || !token.trim() || !endpoint.trim()}
-          onClick={() => void connect()}
-        >
-          {busy ? t('V2.PermCard.AppConnectConnecting') : t('V2.PermCard.AppConnectSubmit')}
-        </button>
-        {canOAuth && (
-          <button type="button" className={buttonClass} disabled={busy} onClick={() => void startOAuth()}>
+      {oneClickOAuth && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={primaryButtonClass} disabled={busy} onClick={() => void startOAuth()}>
             {t('V2.PermCard.AppConnectOAuth')}
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+            onClick={() => setShowManual((v) => !v)}
+          >
+            {showManual ? '▾' : '▸'} {t('V2.PermCard.AppConnectSubmit')}
+          </button>
+        </div>
+      )}
+      {(!oneClickOAuth || showManual) && (
+        <>
+          {(!endpointReady || showManual) && (
+            <input
+              data-slot="perm-app-endpoint"
+              className={inputClass}
+              value={endpoint}
+              placeholder={t('V2.PermCard.AppConnectEndpoint')}
+              onChange={(e) => setEndpoint(e.target.value)}
+            />
+          )}
+          {app.tokenCreateUrl && (
+            <a
+              href={app.tokenCreateUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block text-xs font-medium text-primary underline underline-offset-2"
+            >
+              {app.tokenCreateUrl}
+            </a>
+          )}
+          <div className="flex gap-1.5">
+            <input
+              data-slot="perm-app-token"
+              type="password"
+              autoComplete="off"
+              className={inputClass}
+              value={token}
+              placeholder={app.tokenHint || t('V2.PermCard.AppConnectTokenPlaceholder')}
+              onChange={(e) => setToken(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Enter') { e.preventDefault(); void connect(); }
+              }}
+            />
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy || !token.trim() || !endpoint.trim()}
+              onClick={() => void connect()}
+            >
+              {busy ? t('V2.PermCard.AppConnectConnecting') : t('V2.PermCard.AppConnectSubmit')}
+            </button>
+            {canOAuth && !oneClickOAuth && (
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => void startOAuth()}>
+                {t('V2.PermCard.AppConnectOAuth')}
+              </button>
+            )}
+          </div>
+        </>
+      )}
       {app.authType === 'oauth' && app.needsUserClient && (
         <div className="text-2xs text-muted-foreground">{t('V2.PermCard.AppConnectNeedsClient')}</div>
       )}

@@ -1,6 +1,6 @@
 /** Connecting an account and granting a teammate access are separate operations. */
 import { useEffect, useEffectEvent, useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, ExternalLink, KeyRound, Plug, Plus, Search, ShieldCheck, Unlink2, UsersRound } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight, ExternalLink, KeyRound, Loader2, Plug, Plus, Search, ShieldCheck, Unlink2, UsersRound } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Alert, AlertDescription } from '@vbot/ui/components/alert';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@vbot/ui/components/dialog';
@@ -19,6 +19,7 @@ import { botRoleLabel } from './botIdentity.ts';
 import { ConfirmAction } from './ConfirmAction';
 import { CustomMcpDialog } from './CustomMcpDialog.tsx';
 import { connectionAccess, connectionIssue, effectiveToolMode, grantConfirmation, type GrantsByBot } from './appPermissions.ts';
+import { resolveAppAuthCapabilities, watchOAuthCompletion } from './appAuthCapabilities.ts';
 import { ToolPermDialog } from './ToolPermRow.tsx';
 
 interface AppsModalProps {
@@ -53,30 +54,32 @@ function endpointLabel(url?: string) {
   }
 }
 
-function ConnectForm({ controller, app, onConnected, zh }: {
+function ConnectForm({ controller, app, previousUpdatedAtMs, onConnected, zh }: {
   controller: CloudBotBridgeController;
   app: CatalogApp;
+  previousUpdatedAtMs?: number;
   onConnected: (connectionId?: string) => void;
   zh: boolean;
 }) {
+  const caps = resolveAppAuthCapabilities(app);
   const [endpoint, setEndpoint] = useState(app.endpoint_url || '');
   const [token, setToken] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [device, setDevice] = useState<DeviceFlowStatus | null>(null);
   const [oauthStarted, setOAuthStarted] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const needsClient = app.auth_type === 'oauth' && (app.needs_user_client ?? !app.oauth_client_id);
   const devicePending = device?.state === 'pending';
   const completed = useEffectEvent(onConnected);
 
+  // 设备码轮询：按应用 slug（支持 github 与 github-mcp）自动完成连接。
   useEffect(() => {
     if (!devicePending) return;
     let current = true;
     const timer = window.setTimeout(async () => {
       try {
-        // 服务端按应用 slug 记录设备码流程，flowID 即 slug。
         const status = await integrationsApi.getAppDeviceFlowStatus(controller.api, app.slug);
         if (!current) return;
         if (status.state === 'done') completed(status.connection_id);
@@ -91,6 +94,17 @@ function ConnectForm({ controller, app, onConnected, zh }: {
     return () => { current = false; window.clearTimeout(timer); };
   }, [controller, app.slug, device, devicePending, zh]);
 
+  // 网页 OAuth 回调闭环：BroadcastChannel + 切回窗口自动刷新 + 2s 轮询，无需手动点「检查连接」。
+  useEffect(() => {
+    if (!oauthStarted) return;
+    return watchOAuthCompletion({
+      api: controller.api,
+      slug: app.slug,
+      previousUpdatedAtMs,
+      onConnected: (connectionId) => completed(connectionId),
+    });
+  }, [controller, app.slug, oauthStarted, previousUpdatedAtMs]);
+
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -104,24 +118,26 @@ function ConnectForm({ controller, app, onConnected, zh }: {
   };
 
   const connect = () => run(async () => {
-    if (!endpoint.trim()) throw new Error(zh ? '请填写服务地址。' : 'Enter the endpoint.');
+    const trimmedEndpoint = endpoint.trim();
+    if (!trimmedEndpoint) throw new Error(zh ? '请填写服务地址。' : 'Enter the endpoint.');
     if (app.auth_type !== 'none' && !token.trim()) throw new Error(zh ? '请填写访问令牌。' : 'Enter an access token.');
     // 不传 botId：带 bot_id 连接会静默授权该同事，这里只连接账号。
     const result = await integrationsApi.connectCatalogApp(controller.api, app.slug, {
-      endpointUrl: endpoint.trim(), token: token.trim(),
+      endpointUrl: trimmedEndpoint, token: token.trim(),
     });
     if (!result.connection_id) throw new Error(zh ? '未收到账号连接结果，请刷新。' : 'No connection ID returned. Refresh to check.');
     onConnected(result.connection_id);
   });
 
   const startOAuth = () => run(async () => {
-    if (needsClient && (!clientId.trim() || !clientSecret.trim())) {
+    const trimmedEndpoint = endpoint.trim();
+    if (caps.needsUserClient && (!clientId.trim() || !clientSecret.trim())) {
       throw new Error(zh ? '请先填写 Client ID 和 Client Secret。' : 'Enter the client ID and client secret.');
     }
     const result = await integrationsApi.startAppOAuth(controller.api, app.slug, {
-      clientId: clientId.trim(),
-      clientSecret: clientSecret.trim(),
-      returnOrigin: window.location.origin,
+      ...(clientId.trim() ? { clientId: clientId.trim() } : {}),
+      ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
+      ...(trimmedEndpoint && trimmedEndpoint !== (app.endpoint_url || '') ? { endpointUrl: trimmedEndpoint } : {}),
     });
     setClientSecret('');
     if (!result.authorize_url) throw new Error(zh ? '未收到登录地址。' : 'Missing sign-in link.');
@@ -129,23 +145,159 @@ function ConnectForm({ controller, app, onConnected, zh }: {
     setOAuthStarted(true);
   });
 
+  const startDevice = () => run(async () => {
+    const status = await integrationsApi.startAppDeviceFlow(controller.api, {
+      slug: app.slug,
+      ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
+    });
+    if (status.state === 'done') onConnected(status.connection_id);
+    else if (status.state === 'pending') {
+      setDevice(status);
+      if (status.verification_uri) {
+        window.open(status.verification_uri, '_blank', 'noopener,noreferrer');
+      }
+    } else {
+      throw new Error(status.error || (zh ? '未收到设备码。' : 'Missing device code.'));
+    }
+  });
+
   const checkOAuth = () => run(async () => {
     const result = await integrationsApi.listEcosystemConnections(controller.api);
-    const saved = result.connections.find((c) => c.slug === app.slug && c.status === 'ok');
-    if (!saved) throw new Error(zh ? '尚未完成网页授权，请完成后重试。' : 'Finish signing in on the web and try again.');
+    const saved = result.connections.find(
+      (c) =>
+        c.slug.toLowerCase() === app.slug.toLowerCase() &&
+        c.status === 'ok' &&
+        (previousUpdatedAtMs === undefined || c.updated_at_ms > previousUpdatedAtMs),
+    );
+    if (!saved) throw new Error(zh ? '尚未检测到网页授权完成，请在浏览器同意后重试。' : 'Finish signing in on the web and try again.');
     onConnected(saved.connection_id);
   });
 
+  const isOneClick =
+    caps.mode === 'one_click_oauth' ||
+    caps.mode === 'one_click_device' ||
+    caps.mode === 'one_click_none';
+  const showPrimaryPatForm = caps.mode === 'guided_pat' || caps.mode === 'manual';
+
+  const deviceAlert = devicePending && device && (
+    <Alert>
+      <KeyRound />
+      <AlertDescription className="space-y-2">
+        <div className="wrap-anywhere">
+          {zh ? '在浏览器打开 ' : 'Open '}
+          <a href={device.verification_uri} target="_blank" rel="noreferrer" className="font-medium underline">
+            {device.verification_uri}
+          </a>
+          {zh ? '，输入设备码 ' : ' and enter '}
+          <strong className="font-mono select-all">{device.user_code}</strong>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => void run(async () => {
+            const result = await integrationsApi.cancelAppDeviceFlow(controller.api, app.slug);
+            if (result.cancelled) setDevice(null);
+          })}
+        >
+          {zh ? '取消设备码登录' : 'Cancel device sign-in'}
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+
+  const oauthWaitingBanner = oauthStarted && (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2.5">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+        <span>{zh ? '请在浏览器完成授权，完成后会自动接通…' : 'Complete authorization in your browser — connecting automatically…'}</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void startOAuth()}>
+          {zh ? '重新打开' : 'Reopen'}
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void checkOAuth()}>
+          {zh ? '立即检查' : 'Check now'}
+        </Button>
+      </div>
+    </div>
+  );
+
+  const tokenCreateStep = app.token_create_url && (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2.5">
+      <span className="text-sm text-foreground">
+        {zh ? `① 前往 ${app.title} 创建访问令牌` : `1. Generate a token on ${app.title}`}
+      </span>
+      <a
+        href={app.token_create_url}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/15"
+      >
+        {zh ? '打开令牌生成页' : 'Open token page'}
+        <ExternalLink className="size-3" />
+      </a>
+    </div>
+  );
+
   return (
-    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void connect(); }}>
-      <FieldGroup className="gap-3">
-        <Field>
-          <FieldLabel htmlFor="app-endpoint">{zh ? '服务地址' : 'Endpoint'}</FieldLabel>
-          <Input id="app-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} disabled={busy}
-            autoComplete="off" spellCheck={false} />
-        </Field>
-        {needsClient && (
-          <>
+    <div className="space-y-4">
+      {/* Tier 1: Zero-input one-click OAuth / MCP OAuth / Device Flow / No-auth */}
+      {isOneClick && (
+        <div className="space-y-3">
+          <p className={note}>
+            {caps.mode === 'one_click_oauth'
+              ? (zh
+                ? `点击下方按钮前往 ${app.title} 网页完成授权，授权后将自动连接并长期保持有效。`
+                : `Click below to authorize with ${app.title} in your browser. Connection completes automatically.`)
+              : caps.mode === 'one_click_device'
+                ? (zh
+                  ? `点击下方按钮生成一次性设备码，在浏览器确认后将自动完成 ${app.title} 连接。`
+                  : `Click below to get a one-time device code and authorize ${app.title} in your browser.`)
+                : (zh
+                  ? `该服务已由平台配置完成且无需额外凭据，点击即可连接。`
+                  : `This app is pre-configured and requires no extra credentials.`)}
+          </p>
+          {oauthWaitingBanner}
+          {deviceAlert}
+          <div className="flex flex-wrap items-center gap-2">
+            {caps.mode === 'one_click_oauth' && (
+              <Button type="button" className="flex-1 sm:flex-none" disabled={busy || devicePending} onClick={() => void startOAuth()}>
+                {busy ? <Loader2 className="animate-spin" /> : <ExternalLink />}
+                {zh ? `使用 ${app.title} 登录授权` : `Sign in with ${app.title}`}
+              </Button>
+            )}
+            {caps.mode === 'one_click_device' && (
+              <Button type="button" className="flex-1 sm:flex-none" disabled={busy || devicePending} onClick={() => void startDevice()}>
+                {busy ? <Loader2 className="animate-spin" /> : <KeyRound />}
+                {zh ? `使用设备码登录 ${app.title}` : `Sign in with ${app.title} device code`}
+              </Button>
+            )}
+            {caps.mode === 'one_click_none' && (
+              <Button type="button" className="flex-1 sm:flex-none" disabled={busy} onClick={() => void connect()}>
+                {busy ? <Loader2 className="animate-spin" /> : <Check />}
+                {zh ? `一键连接 ${app.title}` : `Connect ${app.title}`}
+              </Button>
+            )}
+            {caps.mode === 'one_click_oauth' && caps.supportsDevice && !devicePending && (
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void startDevice()}>
+                <KeyRound />{zh ? '设备码登录' : 'Device code'}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tier 3: Static OAuth where admin hasn't preconfigured enterprise Client ID yet */}
+      {caps.mode === 'oauth_user_client' && (
+        <div className="space-y-3">
+          <p className={note}>
+            {zh
+              ? '管理员在后台配置一次企业 OAuth 应用后，全员即可一键登录；当前也可填入应用的 Client ID 和 Client Secret 发起网页授权。'
+              : 'Once an admin configures the OAuth app, teammates can sign in with one click. You can also enter a Client ID and Client Secret below.'}
+          </p>
+          <FieldGroup className="gap-3">
             <Field>
               <FieldLabel htmlFor="app-client-id">Client ID</FieldLabel>
               <Input id="app-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)}
@@ -156,66 +308,125 @@ function ConnectForm({ controller, app, onConnected, zh }: {
               <Input id="app-client-secret" type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)}
                 disabled={busy} autoComplete="off" />
             </Field>
-          </>
-        )}
-        {app.auth_type !== 'none' && (
-          <Field>
-            <FieldLabel htmlFor="app-token">{zh ? '访问令牌' : 'Access token'}</FieldLabel>
-            <Input id="app-token" type="password" value={token} onChange={(e) => setToken(e.target.value)}
-              disabled={busy} autoComplete="off" />
-            {app.token_hint && <FieldDescription>{app.token_hint}</FieldDescription>}
-          </Field>
-        )}
-      </FieldGroup>
-      {devicePending && (
-        <Alert>
-          <KeyRound />
-          <AlertDescription className="block wrap-anywhere">
-            {zh ? '在浏览器打开 ' : 'Open '}
-            <a href={device.verification_uri} target="_blank" rel="noreferrer">{device.verification_uri}</a>
-            {zh ? '，输入设备码 ' : ' and enter '}<strong className="font-mono">{device.user_code}</strong>
-          </AlertDescription>
-        </Alert>
-      )}
-      {oauthStarted && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className={note}>{zh ? '网页授权后，返回这里检查连接。' : 'Once signed in, check the connection here.'}</p>
-          <Button type="button" size="sm" disabled={busy} onClick={() => void checkOAuth()}>
-            {zh ? '检查连接' : 'Check connection'}
-          </Button>
+          </FieldGroup>
+          {oauthWaitingBanner}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" disabled={busy || !clientId.trim() || !clientSecret.trim()} onClick={() => void startOAuth()}>
+              {busy ? <Loader2 className="animate-spin" /> : <ExternalLink />}
+              {zh ? `使用 ${app.title} 网页授权` : `Sign in with ${app.title}`}
+            </Button>
+          </div>
         </div>
       )}
-      {error && <p className="text-sm wrap-anywhere text-destructive" role="alert">{error}</p>}
-      {devicePending && (
-        <Button type="button" variant="outline" size="sm" disabled={busy}
-          onClick={() => void run(async () => {
-            const result = await integrationsApi.cancelAppDeviceFlow(controller.api, app.slug);
-            if (result.cancelled) setDevice(null);
-          })}>
-          {zh ? '取消设备码登录' : 'Cancel device sign-in'}
-        </Button>
+
+      {/* Tier 2 / Tier 4: Guided PAT or manual endpoint + token */}
+      {showPrimaryPatForm && (
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void connect(); }}>
+          {!caps.endpointReady && (
+            <p className={note}>
+              {zh
+                ? '管理员可在管理后台统一配置默认服务地址；你也可以在此直接填写自己的实例地址。'
+                : 'An admin can pre-configure the default endpoint in Admin Settings, or you can enter your instance URL below.'}
+            </p>
+          )}
+          {tokenCreateStep}
+          <FieldGroup className="gap-3">
+            {!caps.hideEndpointByDefault && (
+              <Field>
+                <FieldLabel htmlFor="app-endpoint">{zh ? '服务地址' : 'Endpoint'}</FieldLabel>
+                <Input id="app-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} disabled={busy}
+                  placeholder="https://..." autoComplete="off" spellCheck={false} />
+              </Field>
+            )}
+            {app.auth_type !== 'none' && (
+              <Field>
+                <FieldLabel htmlFor="app-token">
+                  {app.token_create_url ? (zh ? '② 粘贴访问令牌' : '2. Paste access token') : (zh ? '访问令牌' : 'Access token')}
+                </FieldLabel>
+                <Input id="app-token" type="password" value={token} onChange={(e) => setToken(e.target.value)}
+                  disabled={busy} autoComplete="off" />
+                {app.token_hint && <FieldDescription>{app.token_hint}</FieldDescription>}
+              </Field>
+            )}
+          </FieldGroup>
+          {deviceAlert}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {caps.supportsDevice && !devicePending && (
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void startDevice()}>
+                <KeyRound />{zh ? '设备码登录' : 'Device code'}
+              </Button>
+            )}
+            <Button className="ml-auto" type="submit" size="sm" disabled={busy || devicePending}>
+              {busy ? (zh ? '验证中…' : 'Checking…') : (zh ? '连接账号' : 'Connect account')}
+            </Button>
+          </div>
+        </form>
       )}
-      <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-        {app.slug === 'github' && (
-          <Button type="button" size="sm" variant="outline" disabled={busy || devicePending} onClick={() => void run(async () => {
-            const status = await integrationsApi.startAppDeviceFlow(controller.api, clientId.trim() ? { client_id: clientId.trim() } : {});
-            if (status.state === 'done') onConnected(status.connection_id);
-            else if (status.state === 'pending') setDevice(status);
-            else throw new Error(status.error || (zh ? '未收到设备码。' : 'Missing device code.'));
-          })}>
-            <KeyRound />{zh ? '设备码登录' : 'Device code'}
-          </Button>
+
+      {error && <p className="text-sm wrap-anywhere text-destructive" role="alert">{error}</p>}
+
+      {/* Collapsible Advanced Options: custom endpoint override, custom OAuth client, or manual PAT fallback */}
+      <div className="border-t pt-3">
+        <button
+          type="button"
+          className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          onClick={() => setShowAdvanced((v) => !v)}
+        >
+          {showAdvanced ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          {zh ? '高级选项（自定义实例地址 / 手动令牌）' : 'Advanced options (custom endpoint / manual token)'}
+        </button>
+
+        {showAdvanced && (
+          <form className="mt-3 space-y-3 rounded-lg border bg-muted/20 p-3" onSubmit={(e) => { e.preventDefault(); void connect(); }}>
+            <FieldGroup className="gap-3">
+              {caps.hideEndpointByDefault && (
+                <Field>
+                  <FieldLabel htmlFor="app-adv-endpoint">{zh ? '自定义服务地址' : 'Custom endpoint'}</FieldLabel>
+                  <Input id="app-adv-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)}
+                    disabled={busy} autoComplete="off" spellCheck={false} />
+                </Field>
+              )}
+              {(caps.isOAuth || caps.supportsDevice) && !caps.needsUserClient && (
+                <Field>
+                  <FieldLabel htmlFor="app-adv-client-id">
+                    {zh ? '自定义 OAuth Client ID（可选）' : 'Custom OAuth Client ID (optional)'}
+                  </FieldLabel>
+                  <Input id="app-adv-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)}
+                    disabled={busy} autoComplete="off" spellCheck={false} />
+                </Field>
+              )}
+              {caps.isOAuth && !caps.needsUserClient && (
+                <Field>
+                  <FieldLabel htmlFor="app-adv-client-secret">
+                    {zh ? '自定义 OAuth Client Secret（可选）' : 'Custom OAuth Client Secret (optional)'}
+                  </FieldLabel>
+                  <Input id="app-adv-client-secret" type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)}
+                    disabled={busy} autoComplete="off" />
+                </Field>
+              )}
+              {!showPrimaryPatForm && app.auth_type !== 'none' && (
+                <>
+                  {tokenCreateStep}
+                  <Field>
+                    <FieldLabel htmlFor="app-adv-token">{zh ? '改用访问令牌手动连接' : 'Or connect manually with a token'}</FieldLabel>
+                    <Input id="app-adv-token" type="password" value={token} onChange={(e) => setToken(e.target.value)}
+                      disabled={busy} autoComplete="off" />
+                    {app.token_hint && <FieldDescription>{app.token_hint}</FieldDescription>}
+                  </Field>
+                </>
+              )}
+            </FieldGroup>
+            {!showPrimaryPatForm && app.auth_type !== 'none' && (
+              <div className="flex justify-end">
+                <Button type="submit" size="sm" variant="secondary" disabled={busy || !token.trim() || !endpoint.trim()}>
+                  {busy ? (zh ? '验证中…' : 'Checking…') : (zh ? '使用令牌连接' : 'Connect with token')}
+                </Button>
+              </div>
+            )}
+          </form>
         )}
-        {app.auth_type === 'oauth' && (
-          <Button type="button" size="sm" variant="outline" disabled={busy || devicePending} onClick={() => void startOAuth()}>
-            <ExternalLink />{zh ? '网页授权' : 'Sign in on web'}
-          </Button>
-        )}
-        <Button className="ml-auto" type="submit" size="sm" disabled={busy || devicePending}>
-          {busy ? (zh ? '验证中…' : 'Checking…') : (zh ? '仅连接账号' : 'Connect account only')}
-        </Button>
       </div>
-    </form>
+    </div>
   );
 }
 
@@ -527,7 +738,9 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
                 {description}
               </div>
               {!view ? catalog : connection && !view.reconnect ? details : app ? (
-                <ConnectForm key={app.slug} controller={controller} app={app} zh={zh}
+                <ConnectForm key={app.slug} controller={controller} app={app}
+                  previousUpdatedAtMs={view.reconnect ? connection?.updated_at_ms : undefined}
+                  zh={zh}
                   onConnected={(id) => changed(zh ? `已连接 ${title}，未新增同事授权。` : `Connected ${title}. No new access granted.`, { slug: app.slug, id })} />
               ) : <p className={note}>{zh ? '这个应用已不可用。' : 'App unavailable.'}</p>}
             </>

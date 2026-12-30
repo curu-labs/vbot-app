@@ -11,6 +11,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   ExternalLink,
   KeyRound,
@@ -32,6 +34,7 @@ import type { components } from '../api/types.ts';
 import { extractFeishuPairCode, type OnboardingSetupKind } from '../chat/c2Chat.ts';
 import { pendingActionError, type PendingCard } from '../chat/pendingActions.ts';
 import { AppMark } from './AppMark.tsx';
+import { resolveAppAuthCapabilities, watchOAuthCompletion } from './appAuthCapabilities.ts';
 import { FEISHU_SCAN_FLOW_ID } from './FeishuConciergeSection.tsx';
 
 export interface OnboardingSetupCardProps {
@@ -596,6 +599,7 @@ function AppConnectCard({
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [oauthStarted, setOAuthStarted] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [device, setDevice] = useState<Schemas['DeviceFlowStatus'] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -631,10 +635,18 @@ function AppConnectCard({
   const description = catalog?.description || preview?.description;
   const authType = catalog?.auth_type || preview?.auth_type || 'token';
   const tokenHint = catalog?.token_hint || preview?.token_hint;
-  const needsClient =
-    authType === 'oauth' &&
-    (catalog ? (catalog.needs_user_client ?? !catalog.oauth_client_id) : Boolean(preview?.needs_user_client));
-  const supportsDevice = Boolean(catalog?.supports_device_flow || slug.toLowerCase() === 'github');
+  const tokenCreateUrl = catalog?.token_create_url || preview?.token_create_url;
+  const caps = resolveAppAuthCapabilities(
+    catalog ?? {
+      slug,
+      auth_type: (authType === 'oauth' || authType === 'mcp_oauth' || authType === 'none' ? authType : 'token') as Schemas['CatalogApp']['auth_type'],
+      endpoint_url: preview?.endpoint_url || endpoint,
+      endpoint_ready: preview?.endpoint_ready,
+      auth_ready: preview?.auth_ready,
+      needs_user_client: preview?.needs_user_client,
+      supports_device_flow: preview?.supports_device_flow,
+    },
+  );
   const devicePending = device?.state === 'pending';
 
   // GitHub Device Code 轮询
@@ -666,27 +678,17 @@ function AppConnectCard({
     };
   }, [controller, devicePending, onCompleted, slug, title, zh]);
 
-  // OAuth 网页授权后自动检测连接
+  // OAuth 网页授权后自动检测连接（BroadcastChannel + 切回聚焦 + 2s 轮询）
   useEffect(() => {
     if (!oauthStarted || !slug) return;
-    let active = true;
-    const timer = window.setInterval(() => {
-      void integrationsApi
-        .listEcosystemConnections(controller.api)
-        .then((res) => {
-          if (!active) return;
-          const saved = res.connections.find((c) => c.slug.toLowerCase() === slug.toLowerCase() && c.status === 'ok');
-          if (saved) {
-            setNotice(zh ? `已连接「${title}」，正在继续引导…` : `Connected ${title}, continuing…`);
-            onCompleted?.();
-          }
-        })
-        .catch(() => {});
-    }, 2500);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
+    return watchOAuthCompletion({
+      api: controller.api,
+      slug,
+      onConnected: () => {
+        setNotice(zh ? `已连接「${title}」，正在继续引导…` : `Connected ${title}, continuing…`);
+        onCompleted?.();
+      },
+    });
   }, [controller, oauthStarted, onCompleted, slug, title, zh]);
 
   const connectWithToken = async (e: React.FormEvent) => {
@@ -721,7 +723,7 @@ function AppConnectCard({
 
   const startOAuth = async () => {
     if (busy || !slug) return;
-    if (needsClient && (!clientId.trim() || !clientSecret.trim())) {
+    if (caps.needsUserClient && (!clientId.trim() || !clientSecret.trim())) {
       setError(zh ? '请先填写 Client ID 和 Client Secret。' : 'Enter Client ID and Client Secret first.');
       return;
     }
@@ -729,10 +731,13 @@ function AppConnectCard({
     setError('');
     setNotice('');
     try {
+      const trimmedEndpoint = endpoint.trim();
       const res = await integrationsApi.startAppOAuth(controller.api, slug, {
-        clientId: clientId.trim(),
-        clientSecret: clientSecret.trim(),
-        returnOrigin: window.location.origin,
+        ...(clientId.trim() ? { clientId: clientId.trim() } : {}),
+        ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
+        ...(trimmedEndpoint && trimmedEndpoint !== (catalog?.endpoint_url || preview?.endpoint_url || '')
+          ? { endpointUrl: trimmedEndpoint }
+          : {}),
       });
       setClientSecret('');
       if (!res.authorize_url) throw new Error(zh ? '未收到网页登录地址。' : 'Missing authorization link.');
@@ -772,6 +777,7 @@ function AppConnectCard({
     setNotice('');
     try {
       const st = await integrationsApi.startAppDeviceFlow(controller.api, {
+        ...(slug ? { slug } : {}),
         ...(clientId.trim() ? { client_id: clientId.trim() } : {}),
       });
       setDevice(st);
@@ -830,13 +836,21 @@ function AppConnectCard({
           : 'Credentials are stored encrypted in the cloud; setup resumes automatically.')
       }
     >
-      {authType === 'oauth' && (
+      {(caps.canOneClickOAuth || caps.canOneClickDevice) && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" disabled={busy} onClick={() => void startOAuth()}>
-            <ExternalLink data-icon="inline-start" />
-            {zh ? `前往 ${title} 网页授权` : `Sign in with ${title}`}
-          </Button>
-          {supportsDevice && !devicePending && (
+          {caps.canOneClickOAuth && (
+            <Button type="button" size="sm" disabled={busy || devicePending} onClick={() => void startOAuth()}>
+              {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <ExternalLink data-icon="inline-start" />}
+              {zh ? `使用 ${title} 登录授权` : `Sign in with ${title}`}
+            </Button>
+          )}
+          {caps.canOneClickDevice && !caps.canOneClickOAuth && !devicePending && (
+            <Button type="button" size="sm" disabled={busy} onClick={() => void startDeviceFlow()}>
+              {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <KeyRound data-icon="inline-start" />}
+              {zh ? `使用设备码登录 ${title}` : `Device code sign-in`}
+            </Button>
+          )}
+          {caps.canOneClickOAuth && caps.supportsDevice && !devicePending && (
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void startDeviceFlow()}>
               <KeyRound data-icon="inline-start" />
               {zh ? '设备码登录' : 'Device code sign-in'}
@@ -844,9 +858,20 @@ function AppConnectCard({
           )}
           {oauthStarted && (
             <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void checkOAuth()}>
-              {zh ? '检查连接状态' : 'Check connection'}
+              <Loader2 className="animate-spin" data-icon="inline-start" />
+              {zh ? '等待授权中（点击立即检查）' : 'Waiting… (check now)'}
             </Button>
           )}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="ml-auto text-muted-foreground"
+            disabled={busy}
+            onClick={() => void dismiss()}
+          >
+            {zh ? '暂不连接' : 'Later'}
+          </Button>
         </div>
       )}
 
@@ -874,97 +899,145 @@ function AppConnectCard({
         </Alert>
       )}
 
-      <form onSubmit={(e) => void connectWithToken(e)} className="space-y-3">
-        <FieldGroup className="gap-2.5">
-          <Field data-disabled={busy || undefined}>
-            <FieldLabel htmlFor="onboarding-app-endpoint">{zh ? '服务地址' : 'Endpoint'}</FieldLabel>
-            <Input
-              id="onboarding-app-endpoint"
-              value={endpoint}
-              onChange={(e) => {
-                endpointEditedRef.current = true;
-                setEndpoint(e.target.value);
-              }}
-              placeholder="https://..."
-              disabled={busy}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </Field>
+      {(caps.canOneClickOAuth || caps.canOneClickDevice) && (
+        <button
+          type="button"
+          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setShowAdvanced((v) => !v)}
+        >
+          {showAdvanced ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          {zh ? '高级选项（自定义地址 / 手动令牌）' : 'Advanced options (custom endpoint / manual token)'}
+        </button>
+      )}
 
-          {needsClient && (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      {(!(caps.canOneClickOAuth || caps.canOneClickDevice) || showAdvanced) && (
+        <form onSubmit={(e) => void connectWithToken(e)} className="space-y-3">
+          {tokenCreateUrl && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/30 px-3 py-2">
+              <span className="text-xs text-foreground">
+                {zh ? `① 前往 ${title} 生成访问令牌` : `1. Generate a token on ${title}`}
+              </span>
+              <a
+                href={tokenCreateUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary/15"
+              >
+                {zh ? '打开令牌生成页' : 'Open token page'}
+                <ExternalLink className="size-3" />
+              </a>
+            </div>
+          )}
+
+          <FieldGroup className="gap-2.5">
+            {(!caps.hideEndpointByDefault || showAdvanced) && (
               <Field data-disabled={busy || undefined}>
-                <FieldLabel htmlFor="onboarding-app-client-id">Client ID</FieldLabel>
+                <FieldLabel htmlFor="onboarding-app-endpoint">{zh ? '服务地址' : 'Endpoint'}</FieldLabel>
                 <Input
-                  id="onboarding-app-client-id"
-                  value={clientId}
-                  onChange={(e) => setClientId(e.target.value)}
+                  id="onboarding-app-endpoint"
+                  value={endpoint}
+                  onChange={(e) => {
+                    endpointEditedRef.current = true;
+                    setEndpoint(e.target.value);
+                  }}
+                  placeholder="https://..."
                   disabled={busy}
                   autoComplete="off"
                   spellCheck={false}
                 />
               </Field>
+            )}
+
+            {caps.needsUserClient && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <Field data-disabled={busy || undefined}>
+                  <FieldLabel htmlFor="onboarding-app-client-id">Client ID</FieldLabel>
+                  <Input
+                    id="onboarding-app-client-id"
+                    value={clientId}
+                    onChange={(e) => setClientId(e.target.value)}
+                    disabled={busy}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </Field>
+                <Field data-disabled={busy || undefined}>
+                  <FieldLabel htmlFor="onboarding-app-client-secret">Client Secret</FieldLabel>
+                  <Input
+                    id="onboarding-app-client-secret"
+                    type="password"
+                    value={clientSecret}
+                    onChange={(e) => setClientSecret(e.target.value)}
+                    disabled={busy}
+                    autoComplete="off"
+                  />
+                </Field>
+              </div>
+            )}
+
+            {authType !== 'none' && (
               <Field data-disabled={busy || undefined}>
-                <FieldLabel htmlFor="onboarding-app-client-secret">Client Secret</FieldLabel>
+                <FieldLabel htmlFor="onboarding-app-token">
+                  {tokenCreateUrl
+                    ? (zh ? '② 粘贴访问令牌' : '2. Paste access token')
+                    : (zh ? '访问令牌 / API Key' : 'Access token / API Key')}
+                </FieldLabel>
                 <Input
-                  id="onboarding-app-client-secret"
+                  id="onboarding-app-token"
                   type="password"
-                  value={clientSecret}
-                  onChange={(e) => setClientSecret(e.target.value)}
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder={zh ? '粘贴个人访问令牌（不会出现在聊天记录中）' : 'Paste access token'}
                   disabled={busy}
                   autoComplete="off"
                 />
+                {tokenHint && <FieldDescription>{tokenHint}</FieldDescription>}
               </Field>
-            </div>
-          )}
+            )}
+          </FieldGroup>
 
-          {authType !== 'none' && (
-            <Field data-disabled={busy || undefined}>
-              <FieldLabel htmlFor="onboarding-app-token">
-                {zh ? '访问令牌 / API Key' : 'Access token / API Key'}
-              </FieldLabel>
-              <Input
-                id="onboarding-app-token"
-                type="password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder={zh ? '粘贴个人访问令牌（不会出现在聊天记录中）' : 'Paste access token'}
-                disabled={busy}
-                autoComplete="off"
-              />
-              {tokenHint && <FieldDescription>{tokenHint}</FieldDescription>}
-            </Field>
-          )}
-        </FieldGroup>
-
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <Button
-            type="submit"
-            size="sm"
-            disabled={busy || !slug || !endpoint.trim() || (authType !== 'none' && !token.trim())}
-          >
-            {busy && <Loader2 className="animate-spin" data-icon="inline-start" />}
-            {zh ? '连接并继续' : 'Connect & continue'}
-          </Button>
-          {supportsDevice && authType !== 'oauth' && !devicePending && (
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void startDeviceFlow()}>
-              <KeyRound data-icon="inline-start" />
-              {zh ? '设备码登录' : 'Device code'}
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {caps.needsUserClient && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || !clientId.trim() || !clientSecret.trim()}
+                onClick={() => void startOAuth()}
+              >
+                <ExternalLink data-icon="inline-start" />
+                {zh ? `使用 ${title} 网页授权` : `Sign in with ${title}`}
+              </Button>
+            )}
+            <Button
+              type="submit"
+              size="sm"
+              variant={caps.needsUserClient ? 'outline' : 'default'}
+              disabled={busy || !slug || !endpoint.trim() || (authType !== 'none' && !token.trim())}
+            >
+              {busy && <Loader2 className="animate-spin" data-icon="inline-start" />}
+              {zh ? '连接并继续' : 'Connect & continue'}
             </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="ml-auto text-muted-foreground"
-            disabled={busy}
-            onClick={() => void dismiss()}
-          >
-            {zh ? '暂不连接' : 'Later'}
-          </Button>
-        </div>
-      </form>
+            {caps.supportsDevice && !caps.canOneClickOAuth && !caps.canOneClickDevice && !devicePending && (
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void startDeviceFlow()}>
+                <KeyRound data-icon="inline-start" />
+                {zh ? '设备码登录' : 'Device code'}
+              </Button>
+            )}
+            {!(caps.canOneClickOAuth || caps.canOneClickDevice) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="ml-auto text-muted-foreground"
+                disabled={busy}
+                onClick={() => void dismiss()}
+              >
+                {zh ? '暂不连接' : 'Later'}
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
 
       {notice && (
         <div role="status" className="flex items-center gap-1.5 text-xs text-primary">
