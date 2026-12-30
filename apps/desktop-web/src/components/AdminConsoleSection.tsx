@@ -1189,11 +1189,36 @@ export function AdminConsoleSection({
               )}
 
               {appDraft.auth_type === 'mcp_oauth' && (
-                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
                   <div>
                     {zh
                       ? '将按 MCP OAuth 2.1（RFC 9728 / RFC 8414 / PKCE / DCR）自动发现并动态注册客户端，员工点击即可一键网页授权，无需预填 Client ID。'
                       : 'Uses MCP OAuth 2.1 (RFC 9728 / RFC 8414 / PKCE / DCR) auto-discovery so teammates can connect in one click.'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                        {zh ? '预注册 Client ID（可选，留空走动态注册）' : 'Pre-registered Client ID (optional; blank uses DCR)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={appDraft.oauth_client_id}
+                        onChange={(e) => setAppDraft({ ...appDraft, oauth_client_id: e.target.value })}
+                        placeholder={zh ? '留空自动动态注册' : 'Leave empty for DCR'}
+                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                        Client Secret {appDraft.has_client_secret ? (zh ? '（已保存，留空不变）' : '(saved; leave blank to keep)') : (zh ? '（可选）' : '(optional)')}
+                      </label>
+                      <input
+                        type="password"
+                        value={appDraft.oauth_client_secret}
+                        onChange={(e) => setAppDraft({ ...appDraft, oauth_client_secret: e.target.value })}
+                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                      />
+                    </div>
                   </div>
                   <div className="font-mono text-2xs">
                     {zh ? 'OAuth 回调地址：' : 'OAuth callback URL: '}{serverHttpOrigin}/auth/mcp/oauth/callback
