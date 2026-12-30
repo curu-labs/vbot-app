@@ -121,6 +121,8 @@ export interface RemoteMcpToolItem {
   description: string;
   read_only: boolean;
   effective_mode?: string;
+  /** mcp = MCP 服务发现；plugin = 挂靠该连接的插件声明工具 */
+  source?: 'mcp' | 'plugin' | string;
 }
 
 /** A desktop takeover lease; takeover.acquire returns C2 TakeoverLeaseView. */

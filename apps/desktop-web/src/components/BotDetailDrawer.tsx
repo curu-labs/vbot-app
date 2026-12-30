@@ -179,6 +179,7 @@ export function BotDetailDrawer({
   const [grants, setGrants] = useState<BotGrantViewItem[]>([]);
   const [grantStatus, setGrantStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [permTools, setPermTools] = useState<RemoteMcpToolItem[]>();
+  const [permWarning, setPermWarning] = useState('');
   const toolRequest = useRef(0);
   const [toolPermsFor, setToolPermsFor] = useState<string | null>(null);
 
@@ -499,6 +500,7 @@ export function BotDetailDrawer({
     const request = ++toolRequest.current;
     setToolPermsFor(connId);
     setPermTools(undefined);
+    setPermWarning('');
     setGrantBusy(true);
     setErrMsg(null);
     let tools: RemoteMcpToolItem[] | undefined;
@@ -506,6 +508,7 @@ export function BotDetailDrawer({
       const res = await integrationsApi.listEcosystemConnectionTools(controller.api, connId, { refresh: true });
       if (!Array.isArray(res?.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
       tools = res.tools;
+      setPermWarning(res.mcp_error || '');
     } catch (err) {
       if (toolRequest.current === request) setErrMsg(errorMessageForUi(err));
     } finally {
@@ -1205,6 +1208,7 @@ export function BotDetailDrawer({
           title={zh ? `${permGrant?.connection.name ?? ''} 的工具权限` : `${permGrant?.connection.name ?? ''} tool permissions`}
           description={zh ? `设置 ${bot.name} 调用每个工具时是直接执行、先询问，还是禁止。` : `Choose whether ${bot.name} runs each tool, asks first, or is blocked.`}
           error={errMsg}
+          warning={permWarning ? (zh ? `MCP 工具暂时无法读取，以下仅为插件的声明工具：${permWarning}` : `MCP tools are unavailable right now; only the plugin's declared tools are listed: ${permWarning}`) : ''}
           tools={permTools}
           loading={grantBusy}
           onRetry={() => toolPermsFor && void openToolPerms(toolPermsFor)}

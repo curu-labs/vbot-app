@@ -3293,6 +3293,11 @@ export interface components {
             inputSchema?: components["schemas"]["JSONObject"];
             read_only: boolean;
             effective_mode: string;
+            /**
+             * @description 工具来源：MCP 服务（tools/list）或挂靠该连接的插件声明
+             * @enum {string}
+             */
+            source?: "mcp" | "plugin";
         };
         CatalogApp: {
             app_id: string;
@@ -3304,6 +3309,8 @@ export interface components {
             kind: "plugin" | "mcp_http" | "coder";
             /** @description 来源标签（仅 plugin 条目）：vbot=平台插件 / official=官方 */
             provider?: string;
+            /** @description 宿主应用 slug（仅 plugin 条目）。非空时插件是宿主应用的附加能力：随宿主连接共享凭据，不单独展示或连接 */
+            attach_to?: string;
             /** @description 声明工具列表（仅 plugin 条目），供目录卡片与授权勾选渲染 */
             tools?: components["schemas"]["PluginToolView"][];
             /** @enum {string} */
@@ -6671,6 +6678,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         tools: components["schemas"]["RemoteMcpTool"][];
+                        /** @description MCP 工具发现失败时的告警（此时 tools 只含挂靠插件的声明工具） */
+                        mcp_error?: string;
                     };
                 };
             };

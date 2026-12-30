@@ -192,7 +192,16 @@ export function BotCreatorModal({
     return () => { current = false; };
   }, [open, controller]);
   const pluginCatalog = useMemo(() => new Map(catalogApps.filter((a) => a.kind === 'plugin').map((a) => [a.slug, a])), [catalogApps]);
-  const connectedSlugs = useMemo(() => new Set(connections.filter((c) => c.kind === 'plugin').map((c) => c.slug)), [connections]);
+  // 插件可能挂靠宿主应用（github → github-mcp）：宿主连接上了就算可用。
+  const connectedSlugs = useMemo(() => {
+    const out = new Set<string>();
+    for (const a of catalogApps) {
+      if (a.kind !== 'plugin') continue;
+      const host = a.attach_to || a.slug;
+      if (connections.some((c) => c.slug === host)) out.add(a.slug);
+    }
+    return out;
+  }, [catalogApps, connections]);
 
   const specPreview = useMemo(() => {
     const trimmed = specJson.trim();
@@ -278,7 +287,8 @@ export function BotCreatorModal({
   const grantImportedPlugins = async (botId: string, plugins: BotPluginRef[], sel: PluginSelection) => {
     if (!controller) return;
     for (const ref of selectedPlugins(plugins, sel)) {
-      const conn = connections.find((c) => c.kind === 'plugin' && c.slug === ref.app);
+      const host = pluginCatalog.get(ref.app)?.attach_to || ref.app;
+      const conn = connections.find((c) => c.slug === host);
       if (!conn) continue;
       await botsApi.saveBotGrant(controller.api, botId, {
         connection_id: conn.connection_id,

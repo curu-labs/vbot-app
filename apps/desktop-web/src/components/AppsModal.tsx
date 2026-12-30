@@ -235,6 +235,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [grants, setGrants] = useState<GrantsByBot>({});
   const [tools, setTools] = useState<RemoteMcpTool[]>();
+  const [toolsWarning, setToolsWarning] = useState('');
   const [toolsOpen, setToolsOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [customOpen, setCustomOpen] = useState(false);
@@ -301,6 +302,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
     setStatus('');
     setError('');
     setTools(undefined);
+    setToolsWarning('');
     setToolsOpen(false);
   };
 
@@ -356,10 +358,12 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
 
   const loadTools = (id: string) => run(zh ? '读取工具失败。' : 'Could not load tools. ', async () => {
     setTools(undefined);
+    setToolsWarning('');
     try {
       const result = await integrationsApi.listEcosystemConnectionTools(controller.api, id, { refresh: true });
       if (!Array.isArray(result.tools)) throw new Error(zh ? '未收到工具清单。' : 'Tool list missing.');
       setTools(result.tools);
+      setToolsWarning(result.mcp_error || '');
     } finally {
       // A changed definition can revoke tool permissions for any teammate.
       setGrants({});
@@ -370,7 +374,8 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
 
   const match = (...values: (string | undefined)[]) => values.some((s) => s?.toLowerCase().includes(query.trim().toLowerCase()));
   const connected = connections.filter((c) => match(c.name, c.slug, endpointLabel(c.endpoint_url)));
-  const available = apps.filter((a) => !connections.some((c) => c.slug === a.slug) && match(a.title, a.slug, a.description));
+  // 附加插件（attach_to）随宿主应用连接，不单独出现在目录。
+  const available = apps.filter((a) => !a.attach_to && !connections.some((c) => c.slug === a.slug) && match(a.title, a.slug, a.description));
   const retry = <Button size="sm" variant="outline" disabled={busy} onClick={reload}>{zh ? '重试' : 'Retry'}</Button>;
   const catalog = (
     <>
@@ -491,6 +496,7 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
             title={zh ? `${connection.name} 的工具权限` : `${connection.name} tool permissions`}
             description={zh ? '这个应用的全部工具及其默认权限。' : 'All tools of this app and their default permissions.'}
             hint={zh ? '这里显示默认权限；每位同事的权限在同事详情的“工具权限”里单独设置。' : 'Default permissions are shown here. Set each teammate’s permissions in their tool permissions.'}
+            warning={toolsWarning ? (zh ? `MCP 工具暂时无法读取，以下仅为插件的声明工具：${toolsWarning}` : `MCP tools are unavailable right now; only the plugin's declared tools are listed: ${toolsWarning}`) : ''}
             error={error}
             tools={tools}
             loading={busy}

@@ -46,6 +46,11 @@ export function ToolPermRow({ tool, mode, zh, onMode, disabled }: {
             className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90')}
           />
           <span className="min-w-0 truncate font-mono text-base font-medium text-foreground">{tool.name}</span>
+          {tool.source && (
+            <span className="shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground">
+              {tool.source === 'plugin' ? (zh ? '插件' : 'Plugin') : 'MCP'}
+            </span>
+          )}
           <span className={cn('shrink-0 rounded px-1.5 text-sm', tool.read_only ? 'text-muted-foreground' : 'bg-warning/10 text-warning')}>
             {tool.read_only ? (zh ? '标注只读' : 'Marked read-only') : (zh ? '可能修改数据' : 'May write data')}
           </span>
@@ -91,7 +96,7 @@ export function ToolPermRow({ tool, mode, zh, onMode, disabled }: {
  * 工具权限弹窗：同事详情和应用连接详情共用。
  * 固定高度，标题和汇总固定在上方，只有工具列表在弹窗内滚动，工具再多也不会把弹窗拉长。
  */
-export function ToolPermDialog({ open, onClose, title, description, hint, tools, modeOf, onMode, disabled, loading, error, onRetry, zh }: {
+export function ToolPermDialog({ open, onClose, title, description, hint, warning, tools, modeOf, onMode, disabled, loading, error, onRetry, zh }: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -99,6 +104,8 @@ export function ToolPermDialog({ open, onClose, title, description, hint, tools,
   description: string;
   /** 显示在汇总上方的一句话说明。 */
   hint?: string;
+  /** 非致命告警（如 MCP 工具发现失败，列表仅含插件工具）。 */
+  warning?: string;
   tools?: RemoteMcpToolItem[];
   modeOf: (tool: RemoteMcpToolItem) => ToolMode;
   /** 不传则只读。 */
@@ -122,6 +129,11 @@ export function ToolPermDialog({ open, onClose, title, description, hint, tools,
         {error && (
           <Alert variant="destructive" className="shrink-0">
             <AlertDescription className="[overflow-wrap:anywhere]">{error}</AlertDescription>
+          </Alert>
+        )}
+        {warning && (
+          <Alert className="shrink-0">
+            <AlertDescription className="[overflow-wrap:anywhere]">{warning}</AlertDescription>
           </Alert>
         )}
         {hint && <p className="m-0 shrink-0 text-base text-muted-foreground">{hint}</p>}
