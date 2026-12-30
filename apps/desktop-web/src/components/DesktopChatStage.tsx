@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, ShieldCheck, ChevronRight, Lock, Monitor, ShieldAlert, SlidersHorizontal, X } from 'lucide-react';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { useStore } from '@vbot/ui/store/useStore';
@@ -27,6 +27,7 @@ import type { InspectorTab } from './DesktopInspector';
 import { DesktopStageHeader } from './DesktopStageHeader';
 import { OnboardingSetupCard } from './OnboardingSetupCard';
 import { ChatPendingActionCard, type InlineApprovalSubmit } from './ChatActionCards';
+import { MemoryUpdateDialog, MemoryUpdateNotice, type MemoryUpdate } from './MemoryUpdateNotice.tsx';
 
 const HIGH_ENTROPY_SECRET_RE =
   /\b(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,})\b/;
@@ -119,6 +120,28 @@ export function DesktopChatStage({
   const loading = useStore((state) => state.isLoading);
   const currentSessionId = useStore((state) => state.currentSessionId);
   const [secretPasteWarn, setSecretPasteWarn] = useState(false);
+  // 记忆更新提示：同 bot-lite，只在新增/改写后显示一行，点开看该作用域的记忆。
+  const [memoryNotice, setMemoryNotice] = useState<(MemoryUpdate & { sessionId: string })>();
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const activeSessionId = activeBot?.session_id;
+  useEffect(() => {
+    if (!activeSessionId) return;
+    const onMemoryChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; payload?: { scope?: string; memory_id?: string; action?: string } }>).detail;
+      if (detail?.sessionId !== activeSessionId) return;
+      const action = detail.payload?.action ?? '';
+      if (action && action !== 'save' && action !== 'replace') return;
+      setMemoryNotice({
+        sessionId: activeSessionId,
+        scope: detail.payload?.scope === 'team' ? 'team' : 'bot',
+        memoryId: detail.payload?.memory_id ?? '',
+      });
+    };
+    window.addEventListener('vbot:memory-changed', onMemoryChanged);
+    return () => window.removeEventListener('vbot:memory-changed', onMemoryChanged);
+  }, [activeSessionId]);
+  useEffect(() => { setMemoryOpen(false); }, [activeSessionId]);
+  const memoryPrompt = memoryNotice && memoryNotice.sessionId === activeSessionId ? memoryNotice : null;
   const {
     messages,
     subagentRuns,
@@ -274,23 +297,32 @@ export function DesktopChatStage({
           <MessageStream
             jumpTo={jump?.botId === activeBot?.bot_id ? jump : undefined}
             onJumped={onJumped}
-            renderRow={activeBot && activeBot.session_id === currentSessionId ? (message, previous, body) => (
-              <DesktopMessage
-                message={message}
-                controls={controls}
-                brief={lastReply === message.id ? brief : undefined}
-                task={prompts.get(message.id)}
-                extra={draftsByMessage.get(message.id)?.map(id => (
-                  <BotExportCard key={id} draftId={id} controller={controller} bot={activeBot} superseded={id !== latestDraft} />
-                ))}
-                previous={previous}
-                bot={activeBot}
-                controller={controller}
-                onOpenDetails={onToggleBotDetail}
-              >
-                {body}
-              </DesktopMessage>
-            ) : undefined}
+            renderRow={activeBot && activeBot.session_id === currentSessionId ? (message, previous, body) => {
+              const drafts = draftsByMessage.get(message.id);
+              const showMemory = lastReply === message.id && memoryPrompt;
+              return (
+                <DesktopMessage
+                  message={message}
+                  controls={controls}
+                  brief={lastReply === message.id ? brief : undefined}
+                  task={prompts.get(message.id)}
+                  extra={drafts?.length || showMemory ? (
+                    <>
+                      {drafts?.map(id => (
+                        <BotExportCard key={id} draftId={id} controller={controller} bot={activeBot} superseded={id !== latestDraft} />
+                      ))}
+                      {showMemory && <MemoryUpdateNotice update={memoryPrompt} onOpen={() => setMemoryOpen(true)} />}
+                    </>
+                  ) : undefined}
+                  previous={previous}
+                  bot={activeBot}
+                  controller={controller}
+                  onOpenDetails={onToggleBotDetail}
+                >
+                  {body}
+                </DesktopMessage>
+              );
+            } : undefined}
             messages={messages}
             subagentRuns={subagentRuns}
             childToolCalls={childToolCalls}
@@ -464,6 +496,16 @@ export function DesktopChatStage({
           />}
         </div>
       </div>
+
+      {activeBot && memoryNotice && memoryNotice.sessionId === activeSessionId && (
+        <MemoryUpdateDialog
+          update={memoryNotice}
+          bot={activeBot}
+          controller={controller}
+          open={memoryOpen}
+          onClose={() => setMemoryOpen(false)}
+        />
+      )}
     </div>
   );
 }
