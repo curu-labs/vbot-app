@@ -3294,7 +3294,7 @@ export interface components {
             /** @enum {string} */
             kind: "github" | "gitea" | "coder" | "mcp_http";
             /** @enum {string} */
-            auth_type: "token" | "oauth" | "mcp_oauth" | "none";
+            auth_type: "token" | "oauth" | "none";
             endpoint_url: string;
             token_header: string;
             token_prefix: string;
@@ -3331,7 +3331,7 @@ export interface components {
             /** @enum {string} */
             kind: "github" | "gitea" | "coder" | "mcp_http";
             /** @enum {string} */
-            auth_type: "token" | "oauth" | "mcp_oauth" | "none";
+            auth_type: "token" | "oauth" | "none";
             endpoint_url: string;
             token_header?: string;
             token_prefix?: string;

@@ -171,7 +171,7 @@ export interface CatalogAppItem {
   description: string;
   kind: 'github' | 'gitea' | 'coder' | 'mcp_http' | string;
   endpoint_url: string;
-  auth_type: 'token' | 'oauth' | 'mcp_oauth' | 'none' | string;
+  auth_type: 'token' | 'oauth' | 'none' | string;
   headers?: Record<string, string>;
   token_header?: string;
   token_prefix?: string;

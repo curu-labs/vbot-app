@@ -182,7 +182,7 @@ export interface AppConnectRequest {
   slug: string;
   title: string;
   description?: string;
-  /** token | oauth | mcp_oauth | none */
+  /** token | oauth | none */
   authType: string;
   tokenHint?: string;
   /** Direct link for creating a PAT with pre-selected scopes. */

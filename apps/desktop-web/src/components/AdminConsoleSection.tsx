@@ -66,7 +66,8 @@ interface AppEditorDraft {
   description: string;
   kind: CatalogAppKind;
   endpoint_url: string;
-  auth_type: 'none' | 'token' | 'oauth' | 'mcp_oauth';
+  auth_type: 'none' | 'token' | 'oauth';
+  oauth_mode: 'auto' | 'manual';
   headers_text: string;
   token_header: string;
   token_prefix: string;
@@ -103,8 +104,7 @@ interface BotTemplateEditorDraft {
 const AUTH_LABELS: Record<string, [string, string]> = {
   none: ['无需认证', 'No authentication'],
   token: ['访问令牌', 'Access token'],
-  oauth: ['OAuth 2.0 授权', 'OAuth 2.0 authorization'],
-  mcp_oauth: ['MCP OAuth 2.1（自动发现）', 'MCP OAuth 2.1 (auto-discovery)'],
+  oauth: ['OAuth 网页授权', 'OAuth authorization'],
 };
 
 function isHubSource(src?: string): boolean {
@@ -250,6 +250,7 @@ export function AdminConsoleSection({
       kind: 'mcp_http',
       endpoint_url: '',
       auth_type: 'token',
+      oauth_mode: 'auto',
       headers_text: '{}',
       token_header: 'Authorization',
       token_prefix: 'Bearer ',
@@ -268,18 +269,24 @@ export function AdminConsoleSection({
 
   const openEditAppEditor = (app: CatalogAppItem) => {
     const authType =
-      app.auth_type === 'none' || app.auth_type === 'oauth' || app.auth_type === 'mcp_oauth'
-        ? app.auth_type
-        : 'token';
+      app.auth_type === 'none' || app.auth_type === 'oauth' ? app.auth_type : 'token';
+    const kind =
+      app.kind === 'github' || app.kind === 'gitea' || app.kind === 'coder'
+        ? app.kind
+        : 'mcp_http';
     setAppDraft({
       isNew: false,
       app_id: app.app_id,
       slug: app.slug,
       title: app.title,
       description: app.description || '',
-      kind: app.kind === 'github' || app.kind === 'gitea' || app.kind === 'coder' ? app.kind : 'mcp_http',
+      kind,
       endpoint_url: app.endpoint_url || '',
       auth_type: authType,
+      oauth_mode:
+        kind === 'mcp_http' && !app.oauth_authorize_url && !app.oauth_token_url
+          ? 'auto'
+          : 'manual',
       headers_text: JSON.stringify(app.headers ?? {}, null, 2),
       token_header: app.token_header || 'Authorization',
       token_prefix: app.token_prefix ?? 'Bearer ',
@@ -314,6 +321,8 @@ export function AdminConsoleSection({
       }
     }
     await runAdminAction(async () => {
+      const isAutoOAuth =
+        appDraft.auth_type === 'oauth' && appDraft.kind === 'mcp_http' && appDraft.oauth_mode === 'auto';
       await adminApi.saveAdminMcpCatalogItem(controller.api, {
         ...(appDraft.app_id ? { app_id: appDraft.app_id } : {}),
         slug: appDraft.slug.trim(),
@@ -327,8 +336,8 @@ export function AdminConsoleSection({
         token_prefix: appDraft.token_prefix,
         token_hint: appDraft.token_hint.trim(),
         token_create_url: appDraft.token_create_url.trim(),
-        oauth_authorize_url: appDraft.oauth_authorize_url.trim(),
-        oauth_token_url: appDraft.oauth_token_url.trim(),
+        oauth_authorize_url: isAutoOAuth ? '' : appDraft.oauth_authorize_url.trim(),
+        oauth_token_url: isAutoOAuth ? '' : appDraft.oauth_token_url.trim(),
         oauth_token_body: appDraft.oauth_token_body,
         oauth_scopes: appDraft.oauth_scopes.trim(),
         oauth_client_id: appDraft.oauth_client_id.trim(),
@@ -1078,15 +1087,14 @@ export function AdminConsoleSection({
                     onChange={(e) =>
                       setAppDraft({
                         ...appDraft,
-                        auth_type: e.target.value as 'none' | 'token' | 'oauth' | 'mcp_oauth',
+                        auth_type: e.target.value as 'none' | 'token' | 'oauth',
                       })
                     }
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   >
                     <option value="none">{zh ? '无需认证 (none)' : 'No authentication (none)'}</option>
                     <option value="token">{zh ? '个人访问令牌 / API Key (token)' : 'Personal access token / API key (token)'}</option>
-                    <option value="oauth">{zh ? 'OAuth 2.0 登录授权 (oauth)' : 'OAuth 2.0 authorization (oauth)'}</option>
-                    <option value="mcp_oauth">{zh ? 'MCP OAuth 2.1 自动发现 (mcp_oauth)' : 'MCP OAuth 2.1 auto-discovery (mcp_oauth)'}</option>
+                    <option value="oauth">{zh ? 'OAuth 网页授权 (oauth)' : 'OAuth authorization (oauth)'}</option>
                   </select>
                 </div>
               </div>
@@ -1188,137 +1196,163 @@ export function AdminConsoleSection({
                 </div>
               )}
 
-              {appDraft.auth_type === 'mcp_oauth' && (
-                <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-                  <div>
-                    {zh
-                      ? '将按 MCP OAuth 2.1（RFC 9728 / RFC 8414 / PKCE / DCR）自动发现并动态注册客户端，员工点击即可一键网页授权，无需预填 Client ID。'
-                      : 'Uses MCP OAuth 2.1 (RFC 9728 / RFC 8414 / PKCE / DCR) auto-discovery so teammates can connect in one click.'}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? '预注册 Client ID（可选，留空走动态注册）' : 'Pre-registered Client ID (optional; blank uses DCR)'}
-                      </label>
-                      <input
-                        type="text"
-                        value={appDraft.oauth_client_id}
-                        onChange={(e) => setAppDraft({ ...appDraft, oauth_client_id: e.target.value })}
-                        placeholder={zh ? '留空自动动态注册' : 'Leave empty for DCR'}
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        Client Secret {appDraft.has_client_secret ? (zh ? '（已保存，留空不变）' : '(saved; leave blank to keep)') : (zh ? '（可选）' : '(optional)')}
-                      </label>
-                      <input
-                        type="password"
-                        value={appDraft.oauth_client_secret}
-                        onChange={(e) => setAppDraft({ ...appDraft, oauth_client_secret: e.target.value })}
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                      />
-                    </div>
-                  </div>
-                  <div className="font-mono text-2xs">
-                    {zh ? 'OAuth 回调地址：' : 'OAuth callback URL: '}{serverHttpOrigin}/auth/mcp/oauth/callback
-                  </div>
-                </div>
-              )}
-
               {appDraft.auth_type === 'oauth' && (
                 <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3">
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? 'OAuth 授权地址（Authorize URL）' : 'OAuth authorize URL'}
-                      </label>
-                      <input
-                        type="text"
-                        value={appDraft.oauth_authorize_url}
-                        onChange={(e) =>
-                          setAppDraft({ ...appDraft, oauth_authorize_url: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-                      />
+                  {appDraft.kind === 'mcp_http' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-2xs font-medium text-muted-foreground">
+                        {zh ? 'OAuth 端点配置方式' : 'OAuth endpoint discovery'}
+                      </span>
+                      <div className="inline-flex rounded-md border border-border bg-background p-0.5 text-2xs">
+                        <button
+                          type="button"
+                          onClick={() => setAppDraft({ ...appDraft, oauth_mode: 'auto' })}
+                          className={`rounded px-2 py-0.5 ${appDraft.oauth_mode === 'auto' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}
+                        >
+                          {zh ? '自动发现（MCP）' : 'Auto-discover (MCP)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAppDraft({ ...appDraft, oauth_mode: 'manual' })}
+                          className={`rounded px-2 py-0.5 ${appDraft.oauth_mode === 'manual' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}
+                        >
+                          {zh ? '手动配置端点' : 'Manual endpoints'}
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? 'OAuth Token 交换地址（Token URL）' : 'OAuth token URL'}
-                      </label>
-                      <input
-                        type="text"
-                        value={appDraft.oauth_token_url}
-                        onChange={(e) =>
-                          setAppDraft({ ...appDraft, oauth_token_url: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-                      />
+                  )}
+
+                  {appDraft.kind === 'mcp_http' && appDraft.oauth_mode === 'auto' ? (
+                    <div className="space-y-2.5 text-xs text-muted-foreground">
+                      <div>
+                        {zh
+                          ? '不填静态授权地址时，将按 MCP Authorization 规范（RFC 9728 / RFC 8414 / PKCE / DCR）自动发现并动态注册客户端，员工零配置一键授权。'
+                          : 'When static endpoints are omitted, uses MCP Authorization Spec (RFC 9728 / RFC 8414 / PKCE / DCR) auto-discovery.'}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            {zh ? '预注册 Client ID（可选，留空走动态注册）' : 'Pre-registered Client ID (optional; blank uses DCR)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={appDraft.oauth_client_id}
+                            onChange={(e) => setAppDraft({ ...appDraft, oauth_client_id: e.target.value })}
+                            placeholder={zh ? '留空自动动态注册' : 'Leave empty for DCR'}
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            Client Secret {appDraft.has_client_secret ? (zh ? '（已保存，留空不变）' : '(saved; leave blank to keep)') : (zh ? '（可选）' : '(optional)')}
+                          </label>
+                          <input
+                            type="password"
+                            value={appDraft.oauth_client_secret}
+                            onChange={(e) => setAppDraft({ ...appDraft, oauth_client_secret: e.target.value })}
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                          />
+                        </div>
+                      </div>
+                      <div className="font-mono text-2xs">
+                        {zh ? 'OAuth 回调地址：' : 'OAuth callback URL: '}{serverHttpOrigin}/auth/mcp/oauth/callback
+                      </div>
                     </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? 'Client ID（留空则由用户各自填写）' : 'Client ID (leave empty to let each user enter their own)'}
-                      </label>
-                      <input
-                        type="text"
-                        value={appDraft.oauth_client_id}
-                        onChange={(e) =>
-                          setAppDraft({ ...appDraft, oauth_client_id: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        Client Secret {appDraft.has_client_secret ? (zh ? '（已加密保存，留空保持不变）' : ' (stored encrypted; leave empty to keep)') : ''}
-                      </label>
-                      <input
-                        type="password"
-                        value={appDraft.oauth_client_secret}
-                        onChange={(e) =>
-                          setAppDraft({ ...appDraft, oauth_client_secret: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="col-span-2">
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? 'Scopes（空格分隔）' : 'Scopes (space-separated)'}
-                      </label>
-                      <input
-                        type="text"
-                        value={appDraft.oauth_scopes}
-                        onChange={(e) => setAppDraft({ ...appDraft, oauth_scopes: e.target.value })}
-                        placeholder="docx:document:readonly offline_access"
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? 'Token 请求体格式' : 'Token request body format'}
-                      </label>
-                      <select
-                        value={appDraft.oauth_token_body}
-                        onChange={(e) =>
-                          setAppDraft({
-                            ...appDraft,
-                            oauth_token_body: e.target.value as 'form' | 'json',
-                          })
-                        }
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
-                      >
-                        <option value="form">{zh ? 'form（标准 OAuth2）' : 'form (standard OAuth2)'}</option>
-                        <option value="json">{zh ? 'json（飞书等）' : 'json (Feishu, etc.)'}</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="font-mono text-2xs text-muted-foreground">
-                    {zh ? 'OAuth 回调地址：' : 'OAuth callback URL: '}{serverHttpOrigin}/auth/mcp/oauth/callback
-                  </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            {zh ? 'OAuth 授权地址（Authorize URL）' : 'OAuth authorize URL'}
+                          </label>
+                          <input
+                            type="text"
+                            value={appDraft.oauth_authorize_url}
+                            onChange={(e) =>
+                              setAppDraft({ ...appDraft, oauth_authorize_url: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            {zh ? 'OAuth Token 交换地址（Token URL）' : 'OAuth token URL'}
+                          </label>
+                          <input
+                            type="text"
+                            value={appDraft.oauth_token_url}
+                            onChange={(e) =>
+                              setAppDraft({ ...appDraft, oauth_token_url: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            {zh ? 'Client ID（留空则由用户各自填写）' : 'Client ID (leave empty to let each user enter their own)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={appDraft.oauth_client_id}
+                            onChange={(e) =>
+                              setAppDraft({ ...appDraft, oauth_client_id: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            Client Secret {appDraft.has_client_secret ? (zh ? '（已加密保存，留空保持不变）' : ' (stored encrypted; leave empty to keep)') : ''}
+                          </label>
+                          <input
+                            type="password"
+                            value={appDraft.oauth_client_secret}
+                            onChange={(e) =>
+                              setAppDraft({ ...appDraft, oauth_client_secret: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="col-span-2">
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            {zh ? 'Scopes（空格分隔）' : 'Scopes (space-separated)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={appDraft.oauth_scopes}
+                            onChange={(e) => setAppDraft({ ...appDraft, oauth_scopes: e.target.value })}
+                            placeholder="docx:document:readonly offline_access"
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                            {zh ? 'Token 请求体格式' : 'Token request body format'}
+                          </label>
+                          <select
+                            value={appDraft.oauth_token_body}
+                            onChange={(e) =>
+                              setAppDraft({
+                                ...appDraft,
+                                oauth_token_body: e.target.value as 'form' | 'json',
+                              })
+                            }
+                            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="form">{zh ? 'form（标准 OAuth2）' : 'form (standard OAuth2)'}</option>
+                            <option value="json">{zh ? 'json（飞书等）' : 'json (Feishu, etc.)'}</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="font-mono text-2xs text-muted-foreground">
+                        {zh ? 'OAuth 回调地址：' : 'OAuth callback URL: '}{serverHttpOrigin}/auth/mcp/oauth/callback
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 

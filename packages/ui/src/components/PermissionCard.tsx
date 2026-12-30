@@ -213,8 +213,7 @@ function AppConnectPanel({ app, t }: { app: AppConnectRequest; t: TFn }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const endpointReady = app.endpointReady ?? Boolean(app.endpointUrl);
-  const canOAuth =
-    app.authType === 'mcp_oauth' || (app.authType === 'oauth' && !app.needsUserClient);
+  const canOAuth = app.authType === 'oauth' && !app.needsUserClient;
   const oneClickOAuth = canOAuth && endpointReady;
 
   const connect = async () => {

@@ -14,16 +14,19 @@ test('isLikelyReadyEndpoint rejects placeholders and bare container hostnames', 
   assert.equal(isLikelyReadyEndpoint('http://10.0.1.5:8080/mcp'), true);
 });
 
-test('resolveAppAuthCapabilities selects one-click MCP OAuth for SaaS MCP apps', () => {
+test('resolveAppAuthCapabilities selects one-click auto-discovery OAuth for SaaS MCP apps', () => {
   const caps = resolveAppAuthCapabilities({
     slug: 'github-mcp',
-    auth_type: 'mcp_oauth',
+    kind: 'mcp_http',
+    auth_type: 'oauth',
     endpoint_url: 'https://api.githubcopilot.com/mcp/',
     endpoint_ready: true,
     auth_ready: true,
+    needs_user_client: false,
     supports_device_flow: true,
   });
   assert.equal(caps.mode, 'one_click_oauth');
+  assert.equal(caps.isAutoDiscoveryOAuth, true);
   assert.equal(caps.canOneClickOAuth, true);
   assert.equal(caps.hideEndpointByDefault, true);
   assert.equal(caps.supportsDevice, true);

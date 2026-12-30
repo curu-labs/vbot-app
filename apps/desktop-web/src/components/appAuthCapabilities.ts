@@ -24,9 +24,8 @@ export type AppAuthMode =
 export interface AppAuthCapabilities {
   mode: AppAuthMode;
   endpointReady: boolean;
-  isMcpOAuth: boolean;
-  isStaticOAuth: boolean;
   isOAuth: boolean;
+  isAutoDiscoveryOAuth: boolean;
   needsUserClient: boolean;
   supportsDevice: boolean;
   canOneClickOAuth: boolean;
@@ -57,13 +56,17 @@ export function isLikelyReadyEndpoint(raw?: string): boolean {
 export function resolveAppAuthCapabilities(app: Partial<CatalogApp> & { slug?: string }): AppAuthCapabilities {
   const slug = (app.slug ?? '').toLowerCase();
   const authType = app.auth_type ?? 'token';
-  const isMcpOAuth = authType === 'mcp_oauth';
-  const isStaticOAuth = authType === 'oauth';
-  const isOAuth = isMcpOAuth || isStaticOAuth;
+  const isOAuth = authType === 'oauth';
+  const isAutoDiscoveryOAuth =
+    isOAuth &&
+    !app.oauth_authorize_url &&
+    !app.oauth_token_url &&
+    (app.kind === undefined || app.kind === 'mcp_http');
   const endpointReady = app.endpoint_ready ?? isLikelyReadyEndpoint(app.endpoint_url);
-  const needsUserClient = isStaticOAuth && (app.needs_user_client ?? !app.oauth_client_id);
+  const needsUserClient =
+    isOAuth && (app.needs_user_client ?? (!isAutoDiscoveryOAuth && !app.oauth_client_id));
   const supportsDevice = Boolean(app.supports_device_flow || slug === 'github' || slug === 'github-mcp');
-  const canOneClickOAuth = endpointReady && (isMcpOAuth || (isStaticOAuth && !needsUserClient));
+  const canOneClickOAuth = endpointReady && isOAuth && !needsUserClient;
   const hasPreconfiguredDeviceClient = Boolean(app.oauth_client_id) || Boolean(app.auth_ready && !canOneClickOAuth);
   const canOneClickDevice = supportsDevice && endpointReady && hasPreconfiguredDeviceClient;
 
@@ -74,7 +77,7 @@ export function resolveAppAuthCapabilities(app: Partial<CatalogApp> & { slug?: s
     mode = 'one_click_none';
   } else if (canOneClickDevice) {
     mode = 'one_click_device';
-  } else if (isStaticOAuth && needsUserClient) {
+  } else if (isOAuth && needsUserClient) {
     mode = 'oauth_user_client';
   } else if (endpointReady) {
     mode = 'guided_pat';
@@ -85,9 +88,8 @@ export function resolveAppAuthCapabilities(app: Partial<CatalogApp> & { slug?: s
   return {
     mode,
     endpointReady,
-    isMcpOAuth,
-    isStaticOAuth,
     isOAuth,
+    isAutoDiscoveryOAuth,
     needsUserClient,
     supportsDevice,
     canOneClickOAuth,
