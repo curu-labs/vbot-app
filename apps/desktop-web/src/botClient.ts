@@ -2,7 +2,7 @@ import { resumeTeammate } from './chat/conversations.ts';
 import { useStore } from '@vbot/ui/store/useStore';
 import I18n from '@vbot/ui/i18n/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { accountApi, adminApi, botsApi, integrationsApi, sessionApi } from './api/domains/index.ts';
+import { accountApi, adminApi, botsApi, sessionApi } from './api/domains/index.ts';
 import { COLD_START_TIMEOUT_MS } from './api/policies.ts';
 import { isApiError } from './api/errors.ts';
 import type { components } from './api/types.ts';
@@ -171,7 +171,12 @@ export interface CatalogAppItem {
   description: string;
   kind: 'github' | 'gitea' | 'coder' | 'mcp_http' | string;
   endpoint_url: string;
-  auth_type: 'token' | 'oauth' | 'mcp_oauth' | 'none' | string;
+  auth_type: 'token' | 'oauth' | 'none' | string;
+  scope?: 'user' | 'platform' | string;
+  probe_path?: string;
+  provides?: string[];
+  always_confirm?: string[];
+  device_flow?: { device_code_url: string; token_url: string; scope?: string };
   headers?: Record<string, string>;
   token_header?: string;
   token_prefix?: string;
@@ -185,6 +190,8 @@ export interface CatalogAppItem {
   oauth_scopes?: string;
   oauth_client_id?: string;
   has_client_secret?: boolean;
+  has_platform_secret?: boolean;
+  platform_secret_mask?: string;
   needs_user_client?: boolean;
   supports_device_flow?: boolean;
   endpoint_ready?: boolean;
@@ -307,15 +314,6 @@ export interface AdminUserInfo {
   machine_id: string;
   machine_status: string;
 }
-
-export interface CursorStatusInfo {
-  signed_in: boolean;
-  waiting: boolean;
-  login_url?: string;
-  error?: string;
-}
-
-export type GrokLinkPreviewInfo = Schemas['GrokPreviewResponse'];
 
 export type HubSyncStatusInfo = Schemas['HubSyncStatus'];
 export type HubSettingsInfo = Schemas['HubSettings'];
@@ -739,17 +737,6 @@ export function useBotWorkspace() {
     [controller, refreshAll],
   );
 
-  const importGrokLink = useCallback(
-    async (link: string): Promise<BotSummary> => {
-      const created = await integrationsApi.importGrok(controller.api, { link });
-      await refreshAll(false);
-      setSelectedBotId(created.bot_id);
-      await controller.openSession(created.session_id);
-      return created;
-    },
-    [controller, refreshAll],
-  );
-
   const exportSessionMarkdown = useCallback(
     async (sessionId: string): Promise<void> => {
       if (!sessionId) return;
@@ -895,7 +882,6 @@ export function useBotWorkspace() {
     createBot,
     importBotSpec,
     importShareCode,
-    importGrokLink,
     exportSessionMarkdown,
     updateBot,
     deleteBot,

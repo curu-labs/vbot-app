@@ -66,12 +66,16 @@ interface AppEditorDraft {
   description: string;
   kind: CatalogAppKind;
   endpoint_url: string;
-  auth_type: 'none' | 'token' | 'oauth' | 'mcp_oauth';
+  auth_type: 'none' | 'token' | 'oauth';
+  scope: 'user' | 'platform';
   headers_text: string;
   token_header: string;
   token_prefix: string;
   token_hint: string;
   token_create_url: string;
+  platform_secret: string;
+  has_platform_secret: boolean;
+  platform_secret_mask: string;
   oauth_authorize_url: string;
   oauth_token_url: string;
   oauth_token_body: 'form' | 'json';
@@ -103,8 +107,7 @@ interface BotTemplateEditorDraft {
 const AUTH_LABELS: Record<string, [string, string]> = {
   none: ['无需认证', 'No authentication'],
   token: ['访问令牌', 'Access token'],
-  oauth: ['OAuth 2.0 授权', 'OAuth 2.0 authorization'],
-  mcp_oauth: ['MCP OAuth 2.1（自动发现）', 'MCP OAuth 2.1 (auto-discovery)'],
+  oauth: ['OAuth 授权', 'OAuth authorization'],
 };
 
 function isHubSource(src?: string): boolean {
@@ -250,11 +253,15 @@ export function AdminConsoleSection({
       kind: 'mcp_http',
       endpoint_url: '',
       auth_type: 'token',
+      scope: 'user',
       headers_text: '{}',
       token_header: 'Authorization',
       token_prefix: 'Bearer ',
       token_hint: '',
       token_create_url: '',
+      platform_secret: '',
+      has_platform_secret: false,
+      platform_secret_mask: '',
       oauth_authorize_url: '',
       oauth_token_url: '',
       oauth_token_body: 'form',
@@ -267,10 +274,8 @@ export function AdminConsoleSection({
   };
 
   const openEditAppEditor = (app: CatalogAppItem) => {
-    const authType =
-      app.auth_type === 'none' || app.auth_type === 'oauth' || app.auth_type === 'mcp_oauth'
-        ? app.auth_type
-        : 'token';
+    const authType: 'none' | 'token' | 'oauth' =
+      app.auth_type === 'none' || app.auth_type === 'oauth' ? app.auth_type : 'token';
     setAppDraft({
       isNew: false,
       app_id: app.app_id,
@@ -280,11 +285,15 @@ export function AdminConsoleSection({
       kind: app.kind === 'github' || app.kind === 'gitea' || app.kind === 'coder' ? app.kind : 'mcp_http',
       endpoint_url: app.endpoint_url || '',
       auth_type: authType,
+      scope: app.scope === 'platform' ? 'platform' : 'user',
       headers_text: JSON.stringify(app.headers ?? {}, null, 2),
       token_header: app.token_header || 'Authorization',
       token_prefix: app.token_prefix ?? 'Bearer ',
       token_hint: app.token_hint || '',
       token_create_url: app.token_create_url || '',
+      platform_secret: '',
+      has_platform_secret: Boolean(app.has_platform_secret),
+      platform_secret_mask: app.platform_secret_mask || '',
       oauth_authorize_url: app.oauth_authorize_url || '',
       oauth_token_url: app.oauth_token_url || '',
       oauth_token_body: app.oauth_token_body === 'json' ? 'json' : 'form',
@@ -321,6 +330,7 @@ export function AdminConsoleSection({
         description: appDraft.description.trim(),
         kind: appDraft.kind,
         auth_type: appDraft.auth_type,
+        scope: appDraft.kind === 'mcp_http' ? appDraft.scope : 'user',
         endpoint_url: appDraft.endpoint_url.trim(),
         headers: parsedHeaders,
         token_header: appDraft.token_header.trim() || 'Authorization',
@@ -334,6 +344,9 @@ export function AdminConsoleSection({
         oauth_client_id: appDraft.oauth_client_id.trim(),
         ...(appDraft.oauth_client_secret.trim()
           ? { oauth_client_secret: appDraft.oauth_client_secret.trim() }
+          : {}),
+        ...(appDraft.scope === 'platform' && appDraft.platform_secret.trim()
+          ? { platform_secret: appDraft.platform_secret.trim() }
           : {}),
         enabled: appDraft.enabled,
       });
@@ -1078,18 +1091,38 @@ export function AdminConsoleSection({
                     onChange={(e) =>
                       setAppDraft({
                         ...appDraft,
-                        auth_type: e.target.value as 'none' | 'token' | 'oauth' | 'mcp_oauth',
+                        auth_type: e.target.value as 'none' | 'token' | 'oauth',
                       })
                     }
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   >
                     <option value="none">{zh ? '无需认证 (none)' : 'No authentication (none)'}</option>
-                    <option value="token">{zh ? '个人访问令牌 / API Key (token)' : 'Personal access token / API key (token)'}</option>
-                    <option value="oauth">{zh ? 'OAuth 2.0 登录授权 (oauth)' : 'OAuth 2.0 authorization (oauth)'}</option>
-                    <option value="mcp_oauth">{zh ? 'MCP OAuth 2.1 自动发现 (mcp_oauth)' : 'MCP OAuth 2.1 auto-discovery (mcp_oauth)'}</option>
+                    <option value="token">{zh ? '访问令牌 / API Key (token)' : 'Access token / API key (token)'}</option>
+                    <option value="oauth">{zh ? 'OAuth 登录授权（MCP 留空端点即自动发现）' : 'OAuth authorization (blank MCP endpoints use auto-discovery)'}</option>
                   </select>
                 </div>
               </div>
+
+              {appDraft.kind === 'mcp_http' && (
+                <div>
+                  <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                    {zh ? '共享范围' : 'Scope'}
+                  </label>
+                  <select
+                    value={appDraft.scope}
+                    onChange={(e) =>
+                      setAppDraft({
+                        ...appDraft,
+                        scope: e.target.value as 'user' | 'platform',
+                      })
+                    }
+                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="user">{zh ? '员工各自连接 (user)' : 'Per-user connection (user)'}</option>
+                    <option value="platform">{zh ? '平台共享：管理员配一次全员可用 (platform)' : 'Platform shared: configured once for all users (platform)'}</option>
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="mb-1 block text-2xs font-medium text-muted-foreground">
@@ -1162,7 +1195,7 @@ export function AdminConsoleSection({
                     </div>
                     <div>
                       <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? 'OAuth Client ID（可选，GitHub 设备码登录用）' : 'OAuth Client ID (optional, for GitHub device-code sign-in)'}
+                        {zh ? 'OAuth Client ID（可选，设备码登录用）' : 'OAuth Client ID (optional, for device-code sign-in)'}
                       </label>
                       <input
                         type="text"
@@ -1173,6 +1206,22 @@ export function AdminConsoleSection({
                       />
                     </div>
                   </div>
+                  {appDraft.scope === 'platform' && (
+                    <div>
+                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                        {zh
+                          ? `平台共享令牌 / API Key${appDraft.has_platform_secret ? `（已保存 ${appDraft.platform_secret_mask || ''}，留空不变）` : '（AES-256-GCM 加密存储，保存即生效）'}`
+                          : `Platform shared token / API key${appDraft.has_platform_secret ? ` (saved ${appDraft.platform_secret_mask || ''}; leave blank to keep)` : ' (encrypted at rest)'}`}
+                      </label>
+                      <input
+                        type="password"
+                        value={appDraft.platform_secret}
+                        onChange={(e) => setAppDraft({ ...appDraft, platform_secret: e.target.value })}
+                        placeholder={zh ? '填入平台共享 API Key' : 'Enter platform shared API key'}
+                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                      />
+                    </div>
+                  )}
                   <div>
                     <label className="mb-1 block text-2xs font-medium text-muted-foreground">
                       {zh ? '令牌生成直达链接（可选，供员工一键跳转生成 PAT）' : 'Direct token creation URL (optional)'}
@@ -1184,44 +1233,6 @@ export function AdminConsoleSection({
                       placeholder="https://github.com/settings/tokens/new?scopes=repo"
                       className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                     />
-                  </div>
-                </div>
-              )}
-
-              {appDraft.auth_type === 'mcp_oauth' && (
-                <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-                  <div>
-                    {zh
-                      ? '将按 MCP OAuth 2.1（RFC 9728 / RFC 8414 / PKCE / DCR）自动发现并动态注册客户端，员工点击即可一键网页授权，无需预填 Client ID。'
-                      : 'Uses MCP OAuth 2.1 (RFC 9728 / RFC 8414 / PKCE / DCR) auto-discovery so teammates can connect in one click.'}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        {zh ? '预注册 Client ID（可选，留空走动态注册）' : 'Pre-registered Client ID (optional; blank uses DCR)'}
-                      </label>
-                      <input
-                        type="text"
-                        value={appDraft.oauth_client_id}
-                        onChange={(e) => setAppDraft({ ...appDraft, oauth_client_id: e.target.value })}
-                        placeholder={zh ? '留空自动动态注册' : 'Leave empty for DCR'}
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                        Client Secret {appDraft.has_client_secret ? (zh ? '（已保存，留空不变）' : '(saved; leave blank to keep)') : (zh ? '（可选）' : '(optional)')}
-                      </label>
-                      <input
-                        type="password"
-                        value={appDraft.oauth_client_secret}
-                        onChange={(e) => setAppDraft({ ...appDraft, oauth_client_secret: e.target.value })}
-                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                      />
-                    </div>
-                  </div>
-                  <div className="font-mono text-2xs">
-                    {zh ? 'OAuth 回调地址：' : 'OAuth callback URL: '}{serverHttpOrigin}/auth/mcp/oauth/callback
                   </div>
                 </div>
               )}

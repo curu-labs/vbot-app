@@ -123,21 +123,3 @@ export const startFeishuScan = (api: ApiClient) => api.unwrap(api.POST('/api/v1/
 /** 轮询扫码流程状态。 */
 export const getFeishuScanStatus = (api: ApiClient, flowId: string) =>
   api.unwrap(api.GET('/api/v1/channels/feishu/scan/{flowID}', { params: { path: { flowID: flowId } } }));
-
-// ---- Cursor ----
-
-export const getCursorStatus = (api: ApiClient) => api.unwrap(api.GET('/api/v1/integrations/cursor'));
-
-/** 发起 Cursor 登录，返回需在浏览器中打开的地址。 */
-export const signInCursor = (api: ApiClient) => api.unwrap(api.POST('/api/v1/integrations/cursor/signin'));
-
-export const signOutCursor = (api: ApiClient) => api.unwrap(api.POST('/api/v1/integrations/cursor/signout'));
-
-// ---- Grok 导入 ----
-
-export const previewGrokImport = (api: ApiClient, link: string) =>
-  api.unwrap(api.POST('/api/v1/imports/grok/preview', { body: { link } }));
-
-/** 按分享链接导入为新员工。 */
-export const importGrok = (api: ApiClient, body: Body<'executeGrokImport'>) =>
-  api.unwrap(api.POST('/api/v1/imports/grok/import', { body }));

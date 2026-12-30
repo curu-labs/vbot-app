@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link2, Share2, Upload, UserPlus, X } from 'lucide-react';
+import { Share2, Upload, UserPlus, X } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@vbot/ui/components/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@vbot/ui/components/tabs';
@@ -7,14 +7,13 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { BotAvatar } from './BotAvatar.tsx';
 import { botRoleLabel, seaAnimals, suggestAvatar, type SeaAnimal } from './botIdentity.ts';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
-import { botsApi, integrationsApi } from '../api/domains/index.ts';
+import { botsApi } from '../api/domains/index.ts';
 import { errorMessageForUi } from '../api/errors.ts';
 import type {
   BotSharePreviewInfo,
   BotSummary,
   BotTemplate,
   CreateBotParams,
-  GrokLinkPreviewInfo,
 } from '../botClient.ts';
 
 const englishAnimals: Record<SeaAnimal, string> = {
@@ -68,8 +67,6 @@ interface BotCreatorModalProps {
   onCreate: (input: CreateBotParams) => Promise<BotSummary>;
   onImportSpec?: (rawJson: string, includeChats?: boolean) => Promise<BotSummary>;
   onImportShareCode?: (code: string, includeChats?: boolean) => Promise<BotSummary>;
-  onImportGrokLink?: (link: string) => Promise<BotSummary>;
-  onOpenCursorConnect?: () => void;
 }
 
 export function BotCreatorModal({
@@ -82,19 +79,16 @@ export function BotCreatorModal({
   onCreate,
   onImportSpec,
   onImportShareCode,
-  onImportGrokLink,
-  onOpenCursorConnect,
 }: BotCreatorModalProps) {
   const zh = useI18n().language.startsWith('zh');
   const nameInput = useRef<HTMLInputElement>(null);
-  const grokPreviewButton = useRef<HTMLButtonElement>(null);
   const sharePreviewButton = useRef<HTMLButtonElement>(null);
   const [name, setName] = useState('');
   const [selectedAvatar, setSelectedAvatar] = useState<SeaAnimal>();
   const [templateId, setTemplateId] = useState('');
   const template = templates.find((tpl) => tpl.template_id === templateId);
   const avatar = selectedAvatar ?? suggestAvatar(bots);
-  const canImport = !!((controller && onImportGrokLink) || onImportShareCode || onImportSpec);
+  const canImport = !!(onImportShareCode || onImportSpec);
   const [instructions, setInstructions] = useState('');
   const [isPrimary, setIsPrimary] = useState(false);
   const [specJson, setSpecJson] = useState('');
@@ -102,8 +96,6 @@ export function BotCreatorModal({
   const [shareCode, setShareCode] = useState('');
   const [sharePreview, setSharePreview] = useState<BotSharePreviewInfo | null>(null);
   const [includeShareChats, setIncludeShareChats] = useState(true);
-  const [grokLink, setGrokLink] = useState('');
-  const [grokPreview, setGrokPreview] = useState<GrokLinkPreviewInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -310,120 +302,6 @@ export function BotCreatorModal({
           </TabsContent>
 
           <TabsContent value="import" className="min-h-0 space-y-4 overflow-y-auto px-5 pb-5">
-            {controller && onImportGrokLink && (
-              <div className="space-y-2.5 border-t border-border pt-4 first:border-0 first:pt-0">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Link2 className="size-3.5 text-primary" />
-                  {zh ? '粘贴 Grok 岗位链接直接导入（支持 x.ai/bot/、grokbot://、市场链接）' : 'Import a Grok role from x.ai/bot/, grokbot:// or a marketplace link'}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={grokLink}
-                    aria-label={zh ? 'Grok 岗位链接' : 'Grok role link'}
-                    readOnly={busy}
-                    onKeyDown={(event) => previewOnEnter(event, grokPreviewButton.current)}
-                    onChange={(e) => {
-                      setErr(null);
-                      setGrokLink(e.target.value);
-                      setGrokPreview(null);
-                    }}
-                    placeholder={zh ? '粘贴链接' : 'Paste link'}
-                    className="min-w-28 flex-1 rounded-lg border border-input bg-background px-3 py-1.5 font-mono text-xs"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    ref={grokPreviewButton}
-                    disabled={busy || !grokLink.trim()}
-                    onClick={async () => {
-                      setErr(null);
-                      setBusy(true);
-                      try {
-                        const prev = await integrationsApi.previewGrokImport(controller.api, grokLink.trim());
-                        if (!prev?.package && !prev?.need_cursor_auth) throw new Error(zh ? '未能读取岗位预览。' : 'Could not load the role preview.');
-                        setGrokPreview(prev);
-                      } catch (e) {
-                        setErr(errorMessageForUi(e));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    {zh ? '解析预览' : 'Preview'}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={
-                      busy ||
-                      !grokLink.trim() ||
-                      Boolean(grokPreview?.need_cursor_auth)
-                    }
-                    onClick={async () => {
-                      setErr(null);
-                      setBusy(true);
-                      try {
-                        const prev = await integrationsApi.previewGrokImport(controller.api, grokLink.trim());
-                        if (prev?.need_cursor_auth) {
-                          setGrokPreview(prev);
-                          return;
-                        }
-                        await onImportGrokLink(grokLink.trim());
-                        setGrokLink('');
-                        setGrokPreview(null);
-                        onClose();
-                      } catch (e) {
-                        setErr(errorMessageForUi(e));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    {zh ? '一键导入' : 'Import'}
-                  </Button>
-                </div>
-                {grokPreview?.need_cursor_auth && (
-                  <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
-                    <span className="text-amber-700 dark:text-amber-300">
-                      {grokPreview.message || (zh ? '请先连接你的 Cursor 账号后再导入 Grok 岗位链接' : 'Connect your Cursor account before importing this Grok role.')}
-                    </span>
-                    {onOpenCursorConnect && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={onOpenCursorConnect}
-                      >
-                        {zh ? '去连接 Cursor 账号' : 'Connect Cursor'}
-                      </Button>
-                    )}
-                  </div>
-                )}
-                {grokPreview && !grokPreview.need_cursor_auth && grokPreview.package && (
-                  <div role="status" className="space-y-1.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs wrap-anywhere">
-                    <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
-                      <span aria-hidden><BotAvatar bot={grokPreview.package} size={24} /></span>
-                      <span>{grokPreview.package.name}</span>
-                      {grokPreview.card?.creator && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-                          {zh ? '作者' : 'By'} {grokPreview.card.creator}
-                        </span>
-                      )}
-                      <span className="text-2xs text-muted-foreground">
-                        {zh ? '技能' : 'Skills'} {grokPreview.package.skills?.length ?? 0} · {zh ? '记忆' : 'Memories'}{' '}
-                        {grokPreview.package.memories?.length ?? 0}
-                      </span>
-                    </div>
-                    <p className="m-0 line-clamp-2 text-2xs text-muted-foreground">
-                      {grokPreview.package.description || grokPreview.package.instructions}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
             {onImportShareCode && (
               <div className="space-y-2.5 border-t border-border pt-4 first:border-0 first:pt-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { DeviceSettings } from './AccessSettings.tsx';
 import { AboutSettings } from './AboutSettings.tsx';
 import { AppearanceSettings } from './AppearanceSettings.tsx';
-import { Laptop, BarChart3, Cpu, ExternalLink, KeyRound, Link2, Palette, RefreshCw, Shield } from 'lucide-react';
+import { Laptop, BarChart3, Cpu, KeyRound, Palette, RefreshCw, Shield } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
@@ -11,7 +11,7 @@ import { useI18n } from '@vbot/ui/i18n/I18nProvider';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotBridgeController } from '../cloudBotBridge.ts';
 import type { BotSummary } from '../botClient.ts';
-import { accountApi, adminApi, integrationsApi, llmApi } from '../api/domains/index.ts';
+import { accountApi, adminApi, llmApi } from '../api/domains/index.ts';
 import { errorMessageForUi } from '../api/errors.ts';
 import type { components } from '../api/types.ts';
 import { AdminConsoleSection } from './AdminConsoleSection.tsx';
@@ -45,9 +45,6 @@ const accountErrors = new Map([
   ['原密码不正确', 'The current password is incorrect.'],
   ['密码长度至少 6 位', 'Use at least 6 characters for your password.'],
   ['该账号为 SSO 账号或未设置本地密码，无法修改本地密码', 'This account has no local password. Contact your administrator.'],
-  ['Cursor 登录已过期或失效，请重新连接 Cursor 账号', 'Your Cursor session expired. Sign in again.'],
-  ['Cursor 登录超时，请重新发起连接', 'Cursor sign-in timed out. Try again.'],
-  ['保存加密登录态失败', 'Could not save the encrypted sign-in credentials.'],
   ['请先填写或保存 API Key 后再探测模型列表', 'Enter or save an API key before fetching models.'],
 ]);
 
@@ -57,8 +54,7 @@ function noticeText(value: Notice, zh: boolean) {
   const prefix = value.match(/^\[-?\d+\]\s*/)?.[0] ?? '';
   const message = value.slice(prefix.length);
   return prefix + (accountErrors.get(message) ?? message
-    .replace(/^模型列表探测失败 \(HTTP (\d+)\)/, 'Could not fetch models (HTTP $1)')
-    .replace(/^Cursor 拒绝了本次登录（HTTP (\d+)）/, 'Cursor rejected this sign-in (HTTP $1)'));
+    .replace(/^模型列表探测失败 \(HTTP (\d+)\)/, 'Could not fetch models (HTTP $1)'));
 }
 
 interface PlatformSettingsModalProps {
@@ -100,7 +96,7 @@ export function PlatformSettingsModal({
   const [adminData, setAdminData] = useState<Schemas['AdminOverviewResponse'] | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
-  // Account (Local Password & Cursor Sign-In) state
+  // Account (Local Password) state
   const [whoamiUser, setWhoamiUser] = useState<{
     user_id: string;
     username?: string;
@@ -108,18 +104,6 @@ export function PlatformSettingsModal({
   } | null>(null);
   const [oldPass, setOldPass] = useState('');
   const [newPass, setNewPass] = useState('');
-  const [cursorStatus, setCursorStatus] = useState<Schemas['CursorStatus']>({
-    signed_in: false,
-    waiting: false,
-  });
-
-  const refreshCursorStatus = useCallback(async () => {
-    try {
-      setCursorStatus(await integrationsApi.getCursorStatus(controller.api));
-    } catch {
-      // ignore offline cursor status errors
-    }
-  }, [controller]);
 
   const loadAll = useCallback(async () => {
     setErr(null);
@@ -136,7 +120,6 @@ export function PlatformSettingsModal({
     } catch {
       // ignore whoami error
     }
-    void refreshCursorStatus();
     try {
       const cfg = await llmApi.getUserLLM(controller.api);
       const nextKind = cfg.provider_kind;
@@ -191,14 +174,6 @@ export function PlatformSettingsModal({
     }
   }, [open, initialTab, loadAll]);
 
-  useEffect(() => {
-    if (!open || !cursorStatus.waiting) return undefined;
-    const timer = window.setInterval(() => {
-      void refreshCursorStatus();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [open, cursorStatus.waiting, refreshCursorStatus]);
-
   if (!open) return null;
 
   const handleChangeLocalPassword = async (e: React.FormEvent) => {
@@ -219,38 +194,6 @@ export function PlatformSettingsModal({
       setOldPass('');
       setNewPass('');
       setMsg(['本地登录密码已更新。', 'Local password updated.']);
-    } catch (e2) {
-      setErr(errorMessageForUi(e2));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCursorSignIn = async () => {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      const res = await integrationsApi.signInCursor(controller.api);
-      if (res.url) {
-        window.open(res.url, '_blank', 'noopener,noreferrer');
-      }
-      await refreshCursorStatus();
-    } catch (e2) {
-      setErr(errorMessageForUi(e2));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCursorSignOut = async () => {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      await integrationsApi.signOutCursor(controller.api);
-      setCursorStatus({ signed_in: false, waiting: false });
-      setMsg(['已断开 Cursor 连接。', 'Cursor disconnected.']);
     } catch (e2) {
       setErr(errorMessageForUi(e2));
     } finally {
@@ -356,78 +299,6 @@ export function PlatformSettingsModal({
 
           {tab === 'account' && (
             <div className="space-y-4">
-              {/* Cursor Account Card for Grok Bot Link Import */}
-              <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <Link2 className="size-4 text-primary" />
-                    <span>{zh ? 'Cursor 账号' : 'Cursor account'}</span>
-                  </div>
-                  {cursorStatus.signed_in ? (
-                    <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-2xs font-medium text-emerald-600 dark:text-emerald-400">
-                      {zh ? '已连接' : 'Connected'}
-                    </span>
-                  ) : cursorStatus.waiting ? (
-                    <span className="rounded bg-amber-500/15 px-2 py-0.5 text-2xs font-medium text-amber-600 dark:text-amber-400">
-                      {zh ? '等待浏览器授权…' : 'Waiting for browser sign-in…'}
-                    </span>
-                  ) : (
-                    <span className="rounded bg-muted px-2 py-0.5 text-2xs text-muted-foreground">
-                      {zh ? '未连接' : 'Not connected'}
-                    </span>
-                  )}
-                </div>
-                <p className="m-0 text-muted-foreground">
-                  {zh ? (
-                    <>连接后，在「添加 AI 同事」中粘贴 <code>x.ai/bot/...</code>、<code>grokbot://</code> 或市场链接，即可导入 Grok 岗位。登录凭证使用 AES-256-GCM 加密存储，仅限当前账号使用。</>
-                  ) : (
-                    <>To import a Grok role, connect Cursor and paste an <code>x.ai/bot/...</code>, <code>grokbot://</code> or marketplace link in “Add teammate”. Credentials are encrypted with AES-256-GCM and available only to your account.</>
-                  )}
-                </p>
-                {cursorStatus.error && (
-                  <div className="rounded-lg border border-destructive/30 bg-destructive-subtle px-2.5 py-1.5 text-2xs text-destructive-subtle-foreground">
-                    {noticeText(cursorStatus.error, zh)}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {cursorStatus.signed_in ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() => void handleCursorSignOut()}
-                    >
-                      {zh ? '断开 Cursor 连接' : 'Disconnect Cursor'}
-                    </Button>
-                  ) : (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void handleCursorSignIn()}
-                      >
-                        <ExternalLink className="mr-1 size-3.5" />
-                        {cursorStatus.waiting
-                          ? (zh ? '重新打开 Cursor 授权页' : 'Reopen Cursor sign-in')
-                          : (zh ? '使用浏览器登录 Cursor' : 'Sign in to Cursor in your browser')}
-                      </Button>
-                      {cursorStatus.waiting && cursorStatus.login_url && (
-                        <a
-                          href={cursorStatus.login_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-2xs text-primary underline"
-                        >
-                          {zh ? '浏览器未自动打开？点此完成授权' : 'Browser didn’t open? Finish signing in here.'}
-                        </a>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-
               {/* Local Password Change Card */}
               <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
                 <div className="flex items-center justify-between gap-2">

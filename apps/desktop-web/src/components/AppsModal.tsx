@@ -580,7 +580,12 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
 
   const match = (...values: (string | undefined)[]) => values.some((s) => s?.toLowerCase().includes(query.trim().toLowerCase()));
   const connected = connections.filter((c) => match(c.name, c.slug, endpointLabel(c.endpoint_url)));
-  const available = apps.filter((a) => !connections.some((c) => c.slug === a.slug) && match(a.title, a.slug, a.description));
+  const platformShared = apps.filter(
+    (a) => a.scope === 'platform' && a.auth_ready && !connections.some((c) => c.slug === a.slug) && match(a.title, a.slug, a.description),
+  );
+  const available = apps.filter(
+    (a) => a.scope !== 'platform' && !connections.some((c) => c.slug === a.slug) && match(a.title, a.slug, a.description),
+  );
   const retry = <Button size="sm" variant="outline" disabled={busy} onClick={reload}>{zh ? '重试' : 'Retry'}</Button>;
   const catalog = (
     <>
@@ -589,6 +594,28 @@ function AppConnections({ controller, bots, onClose, onChanged }: Omit<AppsModal
         <Input value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8"
           placeholder={zh ? '搜索应用' : 'Search apps'} aria-label={zh ? '搜索应用' : 'Search apps'} />
       </div>
+      {platformShared.length > 0 && (
+        <section>
+          <h3 className={section}>{zh ? '平台共享（全员可用）' : 'Shared by platform'}</h3>
+          <div className={tileGrid}>
+            {platformShared.map((a) => (
+              <div key={a.slug} className={cn(tile, 'cursor-default hover:bg-transparent')}>
+                <AppMark name={a.title || a.slug} slug={a.slug} icon={a.icon} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-base font-semibold">{a.title || a.slug}</span>
+                  <span className="block truncate text-sm text-muted-foreground">
+                    {a.description || endpointLabel(a.endpoint_url)}
+                  </span>
+                  <span className="block truncate text-xs text-success">
+                    {zh ? '管理员已配置，所有 AI 同事自动可用' : 'Configured by admin · available to all teammates'}
+                  </span>
+                </span>
+                <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       <section>
         <h3 className={section}>{zh ? '已连接' : 'Connected'}</h3>
         {!connected.length && <p className={note}>{query ? (zh ? '没有匹配的连接。' : 'No matching connections.')

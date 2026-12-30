@@ -24,6 +24,7 @@ export type AppAuthMode =
 export interface AppAuthCapabilities {
   mode: AppAuthMode;
   endpointReady: boolean;
+  isPlatformShared: boolean;
   isMcpOAuth: boolean;
   isStaticOAuth: boolean;
   isOAuth: boolean;
@@ -42,7 +43,12 @@ export function isLikelyReadyEndpoint(raw?: string): boolean {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
     const host = u.hostname.toLowerCase();
     if (!host) return false;
-    if (host === 'example.com' || host.endsWith('.example.com') || host === 'mock.rancher.mcp') {
+    if (
+      host === 'example.com' ||
+      host.endsWith('.example.com') ||
+      host.endsWith('.invalid') ||
+      host.endsWith('.test')
+    ) {
       return false;
     }
     if (!host.includes('.') && host !== 'localhost' && !/^[\d:.]+$/.test(host)) {
@@ -55,14 +61,15 @@ export function isLikelyReadyEndpoint(raw?: string): boolean {
 }
 
 export function resolveAppAuthCapabilities(app: Partial<CatalogApp> & { slug?: string }): AppAuthCapabilities {
-  const slug = (app.slug ?? '').toLowerCase();
   const authType = app.auth_type ?? 'token';
-  const isMcpOAuth = authType === 'mcp_oauth';
-  const isStaticOAuth = authType === 'oauth';
-  const isOAuth = isMcpOAuth || isStaticOAuth;
+  const isPlatformShared = app.scope === 'platform';
+  const hasStaticOAuth = Boolean(app.oauth_authorize_url || app.oauth_token_url);
+  const isMcpOAuth = authType === 'oauth' && (!app.kind || app.kind === 'mcp_http') && !hasStaticOAuth;
+  const isStaticOAuth = authType === 'oauth' && !isMcpOAuth;
+  const isOAuth = authType === 'oauth';
   const endpointReady = app.endpoint_ready ?? isLikelyReadyEndpoint(app.endpoint_url);
   const needsUserClient = isStaticOAuth && (app.needs_user_client ?? !app.oauth_client_id);
-  const supportsDevice = Boolean(app.supports_device_flow || slug === 'github' || slug === 'github-mcp');
+  const supportsDevice = Boolean(app.supports_device_flow || app.device_flow?.device_code_url);
   const canOneClickOAuth = endpointReady && (isMcpOAuth || (isStaticOAuth && !needsUserClient));
   const hasPreconfiguredDeviceClient = Boolean(app.oauth_client_id) || Boolean(app.auth_ready && !canOneClickOAuth);
   const canOneClickDevice = supportsDevice && endpointReady && hasPreconfiguredDeviceClient;
@@ -85,6 +92,7 @@ export function resolveAppAuthCapabilities(app: Partial<CatalogApp> & { slug?: s
   return {
     mode,
     endpointReady,
+    isPlatformShared,
     isMcpOAuth,
     isStaticOAuth,
     isOAuth,

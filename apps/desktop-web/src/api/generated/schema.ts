@@ -1814,91 +1814,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/integrations/cursor": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 查询 Cursor 集成状态 */
-        get: operations["getCursorIntegrationStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/integrations/cursor/signin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 登录 Cursor 集成 */
-        post: operations["signInCursorIntegration"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/integrations/cursor/signout": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 退出 Cursor 集成 */
-        post: operations["signOutCursorIntegration"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/imports/grok/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 预览 Grok 导出包内容 */
-        post: operations["previewGrokImport"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/imports/grok/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 执行 Grok 导出包导入 */
-        post: operations["executeGrokImport"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/coder/workspaces": {
         parameters: {
             query?: never;
@@ -3285,6 +3200,11 @@ export interface components {
             read_only: boolean;
             effective_mode: string;
         };
+        DeviceFlowConfig: {
+            device_code_url: string;
+            token_url: string;
+            scope?: string;
+        };
         CatalogApp: {
             app_id: string;
             slug: string;
@@ -3294,8 +3214,14 @@ export interface components {
             /** @enum {string} */
             kind: "github" | "gitea" | "coder" | "mcp_http";
             /** @enum {string} */
-            auth_type: "token" | "oauth" | "mcp_oauth" | "none";
+            auth_type: "token" | "oauth" | "none";
+            /** @enum {string} */
+            scope?: "user" | "platform";
             endpoint_url: string;
+            probe_path?: string;
+            provides?: string[];
+            always_confirm?: string[];
+            device_flow?: components["schemas"]["DeviceFlowConfig"];
             token_header: string;
             token_prefix: string;
             headers?: {
@@ -3311,6 +3237,8 @@ export interface components {
             oauth_scopes?: string;
             oauth_client_id?: string;
             has_client_secret?: boolean;
+            has_platform_secret?: boolean;
+            platform_secret_mask?: string;
             needs_user_client?: boolean;
             supports_device_flow?: boolean;
             endpoint_ready?: boolean;
@@ -3331,8 +3259,14 @@ export interface components {
             /** @enum {string} */
             kind: "github" | "gitea" | "coder" | "mcp_http";
             /** @enum {string} */
-            auth_type: "token" | "oauth" | "mcp_oauth" | "none";
+            auth_type: "token" | "oauth" | "none";
+            /** @enum {string} */
+            scope?: "user" | "platform";
             endpoint_url: string;
+            probe_path?: string;
+            provides?: string[];
+            always_confirm?: string[];
+            device_flow?: components["schemas"]["DeviceFlowConfig"];
             token_header?: string;
             token_prefix?: string;
             headers?: {
@@ -3348,6 +3282,7 @@ export interface components {
             oauth_scopes?: string;
             oauth_client_id?: string;
             oauth_client_secret?: string;
+            platform_secret?: string;
             enabled?: boolean;
         };
         DeviceFlowStatus: {
@@ -3415,41 +3350,6 @@ export interface components {
             app_id?: string;
             bound_open_id?: string;
             error?: string;
-        };
-        CursorStatus: {
-            signed_in: boolean;
-            waiting: boolean;
-            login_url?: string;
-            error?: string;
-        };
-        GrokCard: {
-            share_id: string;
-            name: string;
-            creator?: string;
-            description?: string;
-            color?: string;
-            url: string;
-            slug?: string;
-        };
-        GrokExportPkg: {
-            format: string;
-            name: string;
-            description: string;
-            instructions: string;
-            getting_started?: string;
-            skills: components["schemas"]["BotSpecSkill"][];
-            routines: unknown[];
-            plugins: unknown[];
-            memories: string[];
-        };
-        GrokPreviewResponse: {
-            need_cursor_auth: boolean;
-            expired?: boolean;
-            message?: string;
-            card?: components["schemas"]["GrokCard"];
-            grok_package?: components["schemas"]["GrokExportPkg"];
-            package?: components["schemas"]["BotSpecPackage"];
-            raw_json?: string;
         };
         CoderWorkspaceSummary: {
             id: string;
@@ -7140,128 +7040,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeishuQRScanStatus"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getCursorIntegrationStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Cursor 登录状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CursorStatus"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    signInCursorIntegration: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 登录地址 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        url: string;
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    signOutCursorIntegration: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 退出结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        signed_out: boolean;
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    previewGrokImport: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    link: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 预览结果或需登录 Cursor 提示 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GrokPreviewResponse"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    executeGrokImport: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    link: string;
-                    runner_id?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 导入创建的员工 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Bot"];
                 };
             };
             default: components["responses"]["Error"];
