@@ -165,17 +165,14 @@ function TeamApps({ conns, grantedTo, err, connected, onOpenApps, zh }: {
   );
 }
 
-export function TeamModal({ open, controller, bots, connected, tab, onSelectTab, onClose, onOpenApps, appsRev }: TeamModalProps) {
-  const zh = useI18n().language.startsWith('zh');
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** 应用连接数据：团队页签和导航上的告警点共用同一份。 */
+function useTeamApps(controller: CloudBotBridgeController, bots: BotSummary[], connected: boolean, appsRev: number, enabled: boolean) {
   const [conns, setConns] = useState<AppConnectionItem[] | null>(null);
   const [grantedTo, setGrantedTo] = useState<Record<string, BotSummary[]>>({});
   const [connErr, setConnErr] = useState<string | null>(null);
 
-  // 放在弹窗层：左侧「应用连接」的告警点和页签内容共用同一份数据；弹窗关着时不请求。
   useEffect(() => {
-    if (!open || !connected) return;
+    if (!enabled || !connected) return;
     let cancelled = false;
     (async () => {
       try {
@@ -197,9 +194,13 @@ export function TeamModal({ open, controller, bots, connected, tab, onSelectTab,
       }
     })();
     return () => { cancelled = true; };
-  }, [bots, connected, controller, appsRev, open]);
+  }, [bots, connected, controller, appsRev, enabled]);
 
-  const meta: Record<TeamTab, { label: string; title: string; desc: string }> = {
+  return { conns, grantedTo, connErr };
+}
+
+function teamMeta(zh: boolean): Record<TeamTab, { label: string; title: string; desc: string }> {
+  return {
     memory: {
       label: zh ? '记忆' : 'Memory',
       title: zh ? '团队记忆' : 'Team memory',
@@ -221,6 +222,111 @@ export function TeamModal({ open, controller, bots, connected, tab, onSelectTab,
       desc: zh ? '账号下已连接的应用，以及授权给了哪些同事。' : 'Apps connected to your account and which teammates can use them.',
     },
   };
+}
+
+export interface TeamSectionProps {
+  controller: CloudBotBridgeController;
+  connected: boolean;
+  tab: TeamTab;
+  onSelectTab: (tab: TeamTab) => void;
+  onOpenApps: () => void;
+  conns: AppConnectionItem[] | null;
+  grantedTo: Record<string, BotSummary[]>;
+  connErr: string | null;
+  status: string | null;
+  error: string | null;
+  onStatus: (message: string | null) => void;
+  onError: (message: string | null) => void;
+  /** 个人中心里没有团队自己的侧栏，用一条分段页签替代。 */
+  embedded?: boolean;
+}
+
+/** 团队共享内容的正文：团队弹窗和个人中心共用。 */
+export function TeamSection({
+  controller, connected, tab, onSelectTab, onOpenApps, conns, grantedTo, connErr, status, error, onStatus, onError, embedded = false,
+}: TeamSectionProps) {
+  const zh = useI18n().language.startsWith('zh');
+  const meta = teamMeta(zh);
+  const appsAttention = Boolean(connErr) || (conns?.some((c) => c.status !== 'ok') ?? false);
+  return (
+    <section aria-labelledby="team-section-title" className={cn('flex min-w-0 flex-col gap-4', !embedded && 'min-h-0 flex-1 overflow-y-auto overscroll-contain p-6')}>
+      {embedded && (
+        <div role="tablist" aria-label={zh ? '团队内容' : 'Team sections'} className="inline-flex w-fit max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5">
+          {TEAM_TABS.map((t) => {
+            const Icon = TAB_ICONS[t];
+            const on = t === tab;
+            return (
+              <button key={t} type="button" role="tab" aria-selected={on} onClick={() => onSelectTab(t)}
+                className={cn(
+                  'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-sm whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring [&>svg]:size-3.5',
+                  on ? 'bg-background font-medium text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground',
+                )}>
+                <Icon />{meta[t].label}
+                {t === 'apps' && appsAttention && <i className="size-1.5 rounded-full bg-destructive" aria-hidden />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <header className="pr-8">
+        <h2 id="team-section-title" className="m-0 text-[length:calc(17px*var(--vc-font-scale,1))] leading-6 font-semibold">{meta[tab].title}</h2>
+        <p className="mt-0.5 mb-0 max-w-xl text-base leading-5 text-muted-foreground">{meta[tab].desc}</p>
+      </header>
+      {error && <Alert variant="destructive"><AlertDescription className="[overflow-wrap:anywhere]">{error}</AlertDescription></Alert>}
+      {status && <Alert><AlertDescription>{status}</AlertDescription></Alert>}
+      {tab === 'memory' && (
+        <>
+          <BotMemoryScopeSection scope="team" controller={controller} onStatus={onStatus} onError={onError} />
+          <SharedProfileSection controller={controller} onError={onError} />
+        </>
+      )}
+      {tab === 'skills' && <BotDetailSkillsSection controller={controller} onStatus={onStatus} onError={onError} />}
+      {tab === 'tools' && <TeamTools zh={zh} />}
+      {tab === 'apps' && <TeamApps conns={conns} grantedTo={grantedTo} err={connErr} connected={connected} onOpenApps={onOpenApps} zh={zh} />}
+    </section>
+  );
+}
+
+export interface TeamPanelSectionProps {
+  controller: CloudBotBridgeController;
+  bots: BotSummary[];
+  connected: boolean;
+  onOpenApps: () => void;
+  appsRev: number;
+}
+
+/** 个人中心里的团队页：自带分段页签和反馈。 */
+export function TeamPanelSection({ controller, bots, connected, onOpenApps, appsRev }: TeamPanelSectionProps) {
+  const [tab, setTab] = useState<TeamTab>('memory');
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { conns, grantedTo, connErr } = useTeamApps(controller, bots, connected, appsRev, true);
+  const select = (next: TeamTab) => { setStatus(null); setError(null); setTab(next); };
+  return (
+    <TeamSection
+      embedded
+      controller={controller}
+      connected={connected}
+      tab={tab}
+      onSelectTab={select}
+      onOpenApps={onOpenApps}
+      conns={conns}
+      grantedTo={grantedTo}
+      connErr={connErr}
+      status={status}
+      error={error}
+      onStatus={setStatus}
+      onError={setError}
+    />
+  );
+}
+
+export function TeamModal({ open, controller, bots, connected, tab, onSelectTab, onClose, onOpenApps, appsRev }: TeamModalProps) {
+  const zh = useI18n().language.startsWith('zh');
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { conns, grantedTo, connErr } = useTeamApps(controller, bots, connected, appsRev, open);
+  const meta = teamMeta(zh);
   const attention = conns?.some((c) => c.status !== 'ok') ?? false;
   const select = (t: TeamTab) => { setStatus(null); setError(null); onSelectTab(t); };
 
@@ -259,23 +365,20 @@ export function TeamModal({ open, controller, bots, connected, tab, onSelectTab,
           </nav>
         </aside>
 
-        <section aria-labelledby="team-section-title" className="min-h-0 flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-6">
-          <header className="pr-8">
-            <h2 id="team-section-title" className="m-0 text-[length:calc(17px*var(--vc-font-scale,1))] leading-6 font-semibold">{meta[tab].title}</h2>
-            <p className="mt-0.5 mb-0 max-w-xl text-base leading-5 text-muted-foreground">{meta[tab].desc}</p>
-          </header>
-          {error && <Alert variant="destructive"><AlertDescription className="[overflow-wrap:anywhere]">{error}</AlertDescription></Alert>}
-          {status && <Alert><AlertDescription>{status}</AlertDescription></Alert>}
-          {tab === 'memory' && (
-            <>
-              <BotMemoryScopeSection scope="team" controller={controller} onStatus={setStatus} onError={setError} />
-              <SharedProfileSection controller={controller} onError={setError} />
-            </>
-          )}
-          {tab === 'skills' && <BotDetailSkillsSection controller={controller} onStatus={setStatus} onError={setError} />}
-          {tab === 'tools' && <TeamTools zh={zh} />}
-          {tab === 'apps' && <TeamApps conns={conns} grantedTo={grantedTo} err={connErr} connected={connected} onOpenApps={onOpenApps} zh={zh} />}
-        </section>
+        <TeamSection
+          controller={controller}
+          connected={connected}
+          tab={tab}
+          onSelectTab={select}
+          onOpenApps={onOpenApps}
+          conns={conns}
+          grantedTo={grantedTo}
+          connErr={connErr}
+          status={status}
+          error={error}
+          onStatus={setStatus}
+          onError={setError}
+        />
       </DialogContent>
     </Dialog>
   );

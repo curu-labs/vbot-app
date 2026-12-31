@@ -1,16 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
-  BarChart3, CalendarClock, ChevronDown, ChevronRight, Crown, Ellipsis, FolderClosed,
-  Inbox, KeyRound, Laptop, Moon, PanelLeftClose, PanelLeftOpen, Palette, Plug, PlugZap, Plus,
-  RefreshCw, Search, Shield, SlidersHorizontal, Sun, Users,
+  CalendarClock, ChevronDown, ChevronRight, Crown, FolderClosed,
+  Inbox, Moon, PanelLeftClose, PanelLeftOpen, Plug, PlugZap, Plus,
+  Search, SlidersHorizontal, Sun,
 } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { useThemeMode } from '@vbot/ui/hooks/useThemeMode';
 import { useI18n } from '@vbot/ui/i18n/I18nProvider';
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
-  DropdownMenuShortcut, DropdownMenuTrigger,
-} from '@vbot/ui/components/dropdown-menu';
 import { cn } from '@vbot/ui/lib/utils';
 import type { CloudBotSnapshot, ConnectionStatus } from '../cloudBotBridge.ts';
 import type { BotSummary, PendingInboxItem } from '../botClient.ts';
@@ -40,16 +36,9 @@ export interface BotRosterSidebarProps {
   onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
   onShowEcosystem: () => void;
-  onOpenPlatformSettings?: () => void;
-  onOpenTeam?: () => void;
-  onOpenUsageSummary?: () => void;
-  onOpenDeviceSettings?: () => void;
-  onOpenAccountSettings?: () => void;
-  onOpenAppearanceSettings?: () => void;
-  onOpenAboutSettings?: () => void;
+  /** 头像按钮：打开统一的功能面板。 */
+  onOpenAccountCenter?: () => void;
   updateBadge?: boolean;
-  isAdmin?: boolean;
-  onOpenAdminPanel?: () => void;
 }
 
 const iconButton = 'inline-flex size-[30px] shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/6 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring disabled:opacity-40 [&>svg]:size-4 [&>svg]:stroke-[1.65]';
@@ -58,8 +47,7 @@ export function BotRosterSidebar({
   onConnect, collapsed, onToggleCollapse, bots, activeBot, pendingItems, connectionStatus,
   connectedApps = [], authState, lastError, isBotUnread, onSelectBot, onOpenBotDetail,
   onOpenNewBot, onOpenPendingInbox, onOpenDeliverables, onOpenRoutines, onToggleTheme,
-  onOpenCommandPalette, onShowEcosystem, onOpenPlatformSettings, onOpenTeam, onOpenUsageSummary,
-  onOpenDeviceSettings, onOpenAccountSettings, onOpenAppearanceSettings, onOpenAboutSettings, updateBadge = false, isAdmin = false, onOpenAdminPanel,
+  onOpenCommandPalette, onShowEcosystem, onOpenAccountCenter, updateBadge = false,
 }: BotRosterSidebarProps) {
   const [teamOpen, setTeamOpen] = useState(true);
   const zh = useI18n().language.startsWith('zh');
@@ -94,6 +82,7 @@ export function BotRosterSidebar({
   );
   const toggleLabel = collapsed ? (zh ? '展开侧栏' : 'Expand sidebar') : (zh ? '收起侧栏' : 'Collapse sidebar');
   const addLabel = zh ? '添加 AI 同事' : 'Add teammate';
+  const accountLabel = zh ? '个人中心' : 'Personal center';
   const connectLabel = zh ? '配置云端连接' : 'Configure cloud connection';
   const nav = [
     { name: zh ? '待我处理' : 'Pending inbox', Icon: Inbox, open: onOpenPendingInbox, inbox: true },
@@ -293,79 +282,26 @@ export function BotRosterSidebar({
           {appsBroken && <span className="absolute top-1 right-1.5 size-1.5 rounded-full bg-destructive" aria-hidden />}
         </button>
         <div className={cn('flex items-center gap-1.5 border-t border-border', collapsed ? 'flex-col pt-1.5' : 'pt-3 pr-[3px] pb-1 pl-[9px]')}>
-          {!collapsed && (
-            <>
+          <button
+            type="button"
+            onClick={onOpenAccountCenter}
+            disabled={!onOpenAccountCenter}
+            title={userLabel + ' · ' + accountLabel}
+            aria-label={accountLabel + (updateBadge ? (zh ? '（有可用更新）' : ' (update available)') : '')}
+            className={cn(
+              'relative flex min-w-0 items-center gap-2 rounded-md text-left outline-none transition-colors hover:bg-foreground/6 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
+              collapsed ? 'size-[30px] shrink-0 justify-center' : 'h-9 flex-1 pr-1.5 pl-0.5',
+            )}
+          >
+            <span className="relative shrink-0">
               {userAvatar}
-              <span className="min-w-0 flex-1 truncate text-base" title={userLabel}>{userLabel}</span>
-            </>
-          )}
+              {updateBadge && <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-primary ring-2 ring-sidebar" aria-hidden />}
+            </span>
+            {!collapsed && <span className="min-w-0 flex-1 truncate text-base" title={userLabel}>{userLabel}</span>}
+          </button>
           <button type="button" className={iconButton} onClick={onToggleTheme} aria-label={themeLabel} title={themeLabel}>
             {theme === 'dark' ? <Sun /> : <Moon />}
           </button>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className={cn(iconButton, 'relative')}
-              title={userLabel}
-              aria-label={(zh ? '个人菜单' : 'Account menu') + (updateBadge ? (zh ? '（有可用更新）' : ' (update available)') : '')}
-            >
-              {collapsed ? userAvatar : <Ellipsis />}
-              {updateBadge && <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary ring-2 ring-sidebar" aria-hidden />}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-64 rounded-xl p-1">
-              <div className="flex items-baseline justify-between gap-2 px-2.5 pt-1.5 pb-2">
-                <span className="truncate text-sm font-semibold" title={userLabel}>{userLabel}</span>
-                <span className="shrink-0 text-2xs text-muted-foreground">{isAdmin ? (zh ? '管理员' : 'Admin') : (zh ? '成员' : 'Member')}</span>
-              </div>
-              {onOpenUsageSummary && (
-                <DropdownMenuItem disabled={!connected} onClick={onOpenUsageSummary} title={zh ? '查看所有同事的 Token 用量汇总与趋势' : 'View team token usage'}>
-                  <BarChart3 />{zh ? '用量' : 'Usage'}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              {onOpenTeam && (
-                <DropdownMenuItem disabled={!connected} onClick={onOpenTeam} title={zh ? '所有同事共享的记忆、技能、工具与应用连接' : 'Memory, skills, tools and apps shared by all teammates'}>
-                  <Users />{zh ? '团队' : 'Team'}
-                </DropdownMenuItem>
-              )}
-              {onOpenPlatformSettings && (
-                <DropdownMenuItem onClick={onOpenPlatformSettings} title={zh ? '自定义模型 (BYOK) 设置' : 'Bring your own key (BYOK)'}>
-                  <SlidersHorizontal />{zh ? '模型设置' : 'Model settings'}
-                </DropdownMenuItem>
-              )}
-              {onOpenDeviceSettings && (
-                <DropdownMenuItem onClick={onOpenDeviceSettings}>
-                  <Laptop />{zh ? '我的电脑' : 'My computer'}
-                </DropdownMenuItem>
-              )}
-              {onOpenAccountSettings && (
-                <DropdownMenuItem onClick={onOpenAccountSettings}>
-                  <KeyRound />{zh ? '账号与连接' : 'Account & connections'}
-                </DropdownMenuItem>
-              )}
-              {onOpenAppearanceSettings && (
-                <DropdownMenuItem onClick={onOpenAppearanceSettings}>
-                  <Palette />{zh ? '外观与语言' : 'Appearance & language'}
-                </DropdownMenuItem>
-              )}
-              {onOpenAboutSettings && (
-                <DropdownMenuItem onClick={onOpenAboutSettings}>
-                  <RefreshCw />{zh ? '关于与更新' : 'About & updates'}
-                  {updateBadge && <span className="ml-auto size-1.5 rounded-full bg-primary" />}
-                </DropdownMenuItem>
-              )}
-              {isAdmin && onOpenAdminPanel && (
-                <DropdownMenuItem onClick={onOpenAdminPanel}>
-                  <Shield />{zh ? '管理后台' : 'Admin console'}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onOpenCommandPalette}>
-                <Search />
-                {zh ? '命令面板' : 'Command palette'}
-                <DropdownMenuShortcut>⌘K</DropdownMenuShortcut>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
       </div>
     </aside>

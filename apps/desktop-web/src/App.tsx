@@ -81,7 +81,7 @@ function App() {
   const [focusMode, setFocusMode] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [platformSettingsOpen, setPlatformSettingsOpen] = useState(false);
-  const [platformSettingsTab, setPlatformSettingsTab] = useState<PlatformSettingsTab>('byok');
+  const [platformSettingsTab, setPlatformSettingsTab] = useState<PlatformSettingsTab>('usage');
   const [adminRoute, setAdminRoute] = useState<{ open: boolean; section: AdminPageSection }>(() => {
     const path = typeof window !== 'undefined' ? window.location.pathname : '/';
     return {
@@ -206,8 +206,9 @@ function App() {
     else controller.connect();
   };
 
-  const openAccountSettings = () => {
-    setPlatformSettingsTab('account');
+  const openAccountCenter = (section: PlatformSettingsTab = 'usage') => {
+    dismissCompact();
+    setPlatformSettingsTab(section);
     setPlatformSettingsOpen(true);
   };
 
@@ -506,31 +507,8 @@ function App() {
             onOpenPendingInbox={() => openInbox()}
             onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             onShowEcosystem={() => { dismissCompact(); setAppsOpen(true); }}
-            onOpenPlatformSettings={() => {
-              setPlatformSettingsTab('byok');
-              setPlatformSettingsOpen(true);
-            }}
-            onOpenTeam={() => navigateTeam('memory')}
-            onOpenUsageSummary={() => {
-              setPlatformSettingsTab('usage');
-              setPlatformSettingsOpen(true);
-            }}
-            onOpenDeviceSettings={() => {
-              setPlatformSettingsTab('devices');
-              setPlatformSettingsOpen(true);
-            }}
-            onOpenAccountSettings={openAccountSettings}
-            onOpenAppearanceSettings={() => {
-              setPlatformSettingsTab('appearance');
-              setPlatformSettingsOpen(true);
-            }}
-            onOpenAboutSettings={() => {
-              setPlatformSettingsTab('about');
-              setPlatformSettingsOpen(true);
-            }}
+            onOpenAccountCenter={() => openAccountCenter()}
             updateBadge={updateVm.badge}
-            isAdmin={isAdmin}
-            onOpenAdminPanel={() => navigateAdmin('overview')}
           />
         </div>
 
@@ -817,6 +795,11 @@ function App() {
           initialTab={platformSettingsTab}
           controller={controller}
           bots={bots}
+          connected={cloudConnected}
+          appsRev={appsRev}
+          userName={(cloudSnap.auth.displayName || cloudSnap.auth.username || cloudSnap.auth.userId || '').trim()}
+          onOpenApps={() => setAppsOpen(true)}
+          onOpenAdminPanel={() => navigateAdmin('overview')}
           update={desktopUpdate}
           onClose={() => setPlatformSettingsOpen(false)}
           onTemplatesChanged={() => {

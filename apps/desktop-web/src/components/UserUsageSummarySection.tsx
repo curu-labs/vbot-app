@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Activity, Archive, Brain, FileText, RefreshCw } from 'lucide-react';
 import { BotAvatar } from './BotAvatar.tsx';
-import { Button } from '@vbot/ui/components/button';
+import { BrandIcon, modelBrand } from '@vbot/ui/components/modelBrand';
 import { DatePicker } from '@vbot/ui/components/DatePicker';
 import { parseIsoDate } from '@vbot/ui/utils/questionUtils';
 import { cn } from '@vbot/ui/lib/utils';
@@ -20,18 +20,63 @@ const RANGES = [
   { id: '30d', label: '30 天', labelEn: '30 days', buckets: 31, hour: false, stride: 5 },
 ] as const;
 
+// Anchored on the product's teal, then stepped around the wheel so six series
+// stay distinguishable without the usual rainbow.
 const PALETTE = [
-  '#0b62c4',
-  '#f08a24',
-  '#2e9e5b',
-  '#8b5cf6',
-  '#2fa4e7',
-  '#e5557a',
-  '#d9a400',
-  '#17a2b8',
+  '#267e8b',
+  '#d98a3d',
+  '#4f8a5b',
+  '#7a6bb0',
+  '#3e8fb0',
+  '#c26b78',
+  '#a58a2f',
+  '#6f9e97',
 ];
-const REST_COLOR = '#9ca3af';
+const REST_COLOR = '#9aa4a6';
 const TOP_SERIES = 7;
+const RING_R = 40;
+const RING_C = 2 * Math.PI * RING_R;
+
+const PURPOSE_ICON = { main: Activity, compact: FileText, memory: Brain, legacy: Archive } as const;
+
+type UsageRowData = components['schemas']['UsageRow'];
+
+function UsageRankRow({ row, color, glyph, total, zh, mono = false, detail }: {
+  row: UsageRowData;
+  color: string;
+  glyph: ReactNode;
+  total: number;
+  zh: boolean;
+  mono?: boolean;
+  detail?: string;
+}) {
+  const tok = rowTokens(row);
+  const pct = sharePct(tok, total);
+  return (
+    <li className="px-5 py-3">
+      <div className="flex items-center gap-2.5">
+        {glyph}
+        <div className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
+          <div className="min-w-0">
+            <div className={cn('truncate text-[length:calc(14px*var(--vc-font-scale,1))] font-medium text-foreground', mono && 'font-mono text-[length:calc(13px*var(--vc-font-scale,1))]')}>
+              {row.name || row.key}
+            </div>
+            <div className="mt-0.5 text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground tabular-nums">
+              {detail ?? `${row.calls.toLocaleString()} ${zh ? '次调用' : 'calls'}`}
+            </div>
+          </div>
+          <div className="shrink-0 text-right">
+            <div className="font-mono text-[length:calc(13px*var(--vc-font-scale,1))] font-medium tabular-nums text-foreground">{compactNum(tok)}</div>
+            <div className="text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground tabular-nums">{pct}%</div>
+          </div>
+        </div>
+      </div>
+      <div className="mt-2 ml-[34px] h-1 overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full" style={{ width: `${Math.max(pct, 2)}%`, backgroundColor: color }} />
+      </div>
+    </li>
+  );
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -53,12 +98,8 @@ function rowTokens(r: { input: number; output: number; total?: number }): number
   return typeof r.total === 'number' ? r.total : r.input + r.output;
 }
 
-function cacheRate(r: { input: number; cache_read: number }): string {
-  return r.input > 0 ? `${Math.round((r.cache_read / r.input) * 100)}%` : '—';
-}
-
-function pctLabel(part: number, whole: number): string {
-  return whole > 0 ? `${Math.round((part / whole) * 100)}%` : '0%';
+function sharePct(part: number, whole: number): number {
+  return whole > 0 ? Math.round((part / whole) * 100) : 0;
 }
 
 export function UserUsageSummarySection({
@@ -77,6 +118,7 @@ export function UserUsageSummarySection({
   const toDay = parseIsoDate(toDate);
   const [groupBy, setGroupBy] = useState<'bot' | 'model' | 'purpose'>('bot');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverSeries, setHoverSeries] = useState<string | null>(null);
   const [data, setData] = useState<UserUsageReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -132,7 +174,9 @@ export function UserUsageSummarySection({
   const purposes: Record<string, string> = zh
     ? { main: '主循环', compact: '笔记整理', memory: '记忆整理', legacy: '历史未分类' }
     : { main: 'Main loop', compact: 'Note compaction', memory: 'Memory consolidation', legacy: 'Uncategorized (legacy)' };
-  const byPurpose = (data?.by_purpose ?? []).map((r) => ({ ...r, name: purposes[r.key] ?? r.key }));
+  const byPurpose = (data?.by_purpose ?? [])
+    .map((r) => ({ ...r, name: purposes[r.key] ?? r.key }))
+    .sort((a, b) => rowTokens(b) - rowTokens(a));
   const activeRows = groupBy === 'bot' ? byBot : groupBy === 'purpose' ? byPurpose : byModel;
   const paintMap = useMemo(
     () =>
@@ -143,20 +187,6 @@ export function UserUsageSummarySection({
         ]),
       ),
     [activeRows],
-  );
-  const botPaint = useMemo(
-    () =>
-      new Map(
-        byBot.map((r, i) => [r.key, i < TOP_SERIES ? PALETTE[i % PALETTE.length] : REST_COLOR]),
-      ),
-    [byBot],
-  );
-  const modelPaint = useMemo(
-    () =>
-      new Map(
-        byModel.map((r, i) => [r.key, i < TOP_SERIES ? PALETTE[i % PALETTE.length] : REST_COLOR]),
-      ),
-    [byModel],
   );
 
   const chartModel = useMemo(() => {
@@ -187,7 +217,6 @@ export function UserUsageSummarySection({
         color: REST_COLOR,
       });
     }
-    const seriesByKey = new Map(series.map((s) => [s.key, s]));
 
     const bucketMap = new Map<string, Map<string, number>>();
     for (const c of data?.cells ?? []) {
@@ -216,20 +245,45 @@ export function UserUsageSummarySection({
     });
 
     const maxCol = Math.max(1, ...cols.map((c) => c.total));
-    return { hour, cols, maxCol, series, seriesByKey };
+    return { hour, cols, maxCol, series };
   }, [activeRows, data?.cells, fromDate, groupBy, paintMap, rangeId, toDate, tzOffsetMinutes, zh]);
 
+  const preset = RANGES.find((r) => r.id === rangeId);
+  const periodText = rangeId === 'custom'
+    ? (fromDate && toDate ? `${fromDate} – ${toDate}` : (zh ? '自定义区间' : 'Custom range'))
+    : zh ? `过去 ${preset?.label ?? ''}` : `Last ${preset?.labelEn ?? ''}`;
+  const cachePct = totals.input > 0 ? Math.min(100, Math.round((totals.cache_read / totals.input) * 100)) : 0;
+  const cacheText = data && totals.input > 0 ? `${cachePct}%` : '—';
+  const summaryRows = groupBy === 'bot' ? byBot : groupBy === 'model' ? byModel : byPurpose;
+  const summaryTitle = groupBy === 'bot'
+    ? (zh ? '按同事汇总' : 'By teammate')
+    : groupBy === 'model'
+      ? (zh ? '按模型汇总' : 'By model')
+      : (zh ? '按用途核对用量' : 'By purpose');
+  const summaryCount = groupBy === 'bot'
+    ? (zh ? `${summaryRows.length} 位同事` : `${summaryRows.length} teammates`)
+    : groupBy === 'model'
+      ? (zh ? `${summaryRows.length} 个模型` : `${summaryRows.length} models`)
+      : (zh ? `${summaryRows.length} 类用途` : `${summaryRows.length} purposes`);
+  const heroStats = [
+    { label: zh ? '输入' : 'Input', value: compactNum(totals.input) },
+    { label: zh ? '输出' : 'Output', value: compactNum(totals.output) },
+    { label: zh ? '调用' : 'Calls', value: totals.calls.toLocaleString() },
+    { label: zh ? '缓存读取' : 'Cache read', value: compactNum(totals.cache_read) },
+  ];
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5 text-[length:calc(13px*var(--vc-font-scale,1))]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
+        <div className="flex flex-wrap items-center gap-0.5 rounded-lg bg-muted/70 p-0.5">
           {RANGES.map((r) => (
             <button
               key={r.id}
               type="button"
+              aria-pressed={rangeId === r.id}
               onClick={() => setRangeId(r.id)}
               className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                'h-7 rounded-md px-2.5 text-[length:calc(13px*var(--vc-font-scale,1))] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
                 rangeId === r.id
                   ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -240,36 +294,37 @@ export function UserUsageSummarySection({
           ))}
           <button
             type="button"
+            aria-pressed={rangeId === 'custom'}
             onClick={() => setRangeId('custom')}
             className={cn(
-              'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              'h-7 rounded-md px-2.5 text-[length:calc(13px*var(--vc-font-scale,1))] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
               rangeId === 'custom'
                 ? 'bg-background text-foreground shadow-2xs'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            {zh ? '自定义区间' : 'Custom range'}
+            {zh ? '自定义' : 'Custom'}
           </button>
         </div>
 
-        <Button
+        <button
           type="button"
-          size="sm"
-          variant="secondary"
-          disabled={busy}
           onClick={() => void loadUsage()}
+          disabled={busy}
+          title={zh ? '刷新用量' : 'Refresh usage'}
+          aria-label={zh ? '刷新用量' : 'Refresh usage'}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-50"
         >
-          <RefreshCw className={cn('mr-1 size-3', busy && 'animate-spin')} />
-          {zh ? '刷新' : 'Refresh'}
-        </Button>
+          <RefreshCw className={cn('size-3.5', busy && 'motion-safe:animate-spin')} />
+        </button>
       </div>
 
       {rangeId === 'custom' && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
           <span className="text-muted-foreground">{zh ? '日期范围：' : 'Date range:'}</span>
           <DatePicker
             aria-label={zh ? '开始日期' : 'Start date'}
-            className="h-8 w-36 rounded-md text-xs"
+            className="h-8 w-36 rounded-md text-[length:calc(13px*var(--vc-font-scale,1))]"
             placeholder={zh ? '开始日期' : 'Start date'}
             value={fromDate}
             onChange={setFromDate}
@@ -278,264 +333,285 @@ export function UserUsageSummarySection({
           <span className="text-muted-foreground">{zh ? '至' : 'to'}</span>
           <DatePicker
             aria-label={zh ? '结束日期' : 'End date'}
-            className="h-8 w-36 rounded-md text-xs"
+            className="h-8 w-36 rounded-md text-[length:calc(13px*var(--vc-font-scale,1))]"
             placeholder={zh ? '结束日期' : 'End date'}
             value={toDate}
             onChange={setToDate}
             disabled={fromDay && { before: fromDay }}
           />
-          <span className="text-2xs text-muted-foreground">
-            {zh ? '（按当前时区 ' : '(bucketed by current time zone '}UTC{tzOffsetMinutes >= 0 ? `+${tzOffsetMinutes / 60}` : tzOffsetMinutes / 60}{zh ? ' 分桶）' : ')'}
+          <span className="text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
+            {zh ? '按当前时区 ' : 'By current time zone '}UTC{tzOffsetMinutes >= 0 ? `+${tzOffsetMinutes / 60}` : tzOffsetMinutes / 60}
           </span>
         </div>
       )}
 
       {err && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive-subtle px-3 py-2 text-xs text-destructive-subtle-foreground">
+        <div className="rounded-lg border border-destructive/30 bg-destructive-subtle px-3 py-2 text-[length:calc(13px*var(--vc-font-scale,1))] text-destructive-subtle-foreground">
           {err}
         </div>
       )}
 
-      {/* Top KPI Summary */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        <div className="rounded-xl border border-primary/30 bg-primary/5 p-3">
-          <div className="text-2xs text-muted-foreground">{zh ? '总 Token 消耗' : 'Total tokens'}</div>
-          <div className="mt-1 font-mono text-base font-bold text-foreground">
-            {compactNum(totalTokens)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">{zh ? '输入 Token' : 'Input tokens'}</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-            {compactNum(totals.input)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">{zh ? '输出 Token' : 'Output tokens'}</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-            {compactNum(totals.output)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">{zh ? '缓存命中率' : 'Cache hit rate'}</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-            {cacheRate(totals)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xs text-muted-foreground">{zh ? '模型调用次数' : 'Model calls'}</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-            {totals.calls.toLocaleString()}
-          </div>
-        </div>
-      </div>
-
-      {/* Stacked Trend Chart */}
-      <div className="space-y-2.5 rounded-xl border border-border bg-card p-3.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 font-semibold text-foreground">
-            <BarChart3 className="size-3.5 text-primary" />
-            <span>{zh ? `用量趋势（${chartModel.hour ? '按小时' : '按天'}）` : `Usage trend (${chartModel.hour ? 'hourly' : 'daily'})`}</span>
-          </div>
-          <div className="flex items-center gap-1 rounded-md border border-border bg-muted/30 p-0.5 text-2xs">
-            <button
-              type="button"
-              onClick={() => setGroupBy('bot')}
-              className={cn(
-                'rounded px-2 py-0.5 font-medium',
-                groupBy === 'bot' ? 'bg-background text-foreground' : 'text-muted-foreground',
-              )}
-            >
-              {zh ? '按同事 (Bot)' : 'By teammate'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setGroupBy('model')}
-              className={cn(
-                'rounded px-2 py-0.5 font-medium',
-                groupBy === 'model' ? 'bg-background text-foreground' : 'text-muted-foreground',
-              )}
-            >
-              {zh ? '按模型' : 'By model'}
-            </button>
-            {data?.by_purpose && (
-              <button type="button" onClick={() => setGroupBy('purpose')}
-                className={cn('rounded px-2 py-0.5 font-medium',
-                  groupBy === 'purpose' ? 'bg-background text-foreground' : 'text-muted-foreground')}>
-                {zh ? '按用途' : 'By purpose'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div
-          className="relative flex h-36 items-end gap-1 border-b border-border pt-4"
-          onMouseLeave={() => setHoverIdx(null)}
-        >
-          {chartModel.cols.map((col, idx) => (
-            <div
-              key={col.key}
-              onMouseEnter={() => setHoverIdx(idx)}
-              className={cn(
-                'flex h-full flex-1 flex-col justify-end transition-opacity',
-                hoverIdx !== null && hoverIdx !== idx && 'opacity-45',
-              )}
-            >
-              {col.total > 0 ? (
-                <div
-                  className="flex w-full flex-col overflow-hidden rounded-t-xs"
-                  style={{ height: `${Math.max(4, (col.total / chartModel.maxCol) * 100)}%` }}
-                >
-                  {col.parts.map((p) => (
-                    <div
-                      key={p.key}
-                      style={{ flexGrow: p.value, backgroundColor: p.color }}
-                    />
-                  ))}
+      {/* Hero: the total, the cache ring, and the few numbers that explain them. */}
+      <section data-slot="usage-hero" className="relative overflow-hidden rounded-2xl border border-primary/20 bg-primary/[0.07]">
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage: 'radial-gradient(circle, var(--vc-ocean-dot) 1px, transparent 1.4px)',
+            backgroundSize: '9px 9px',
+            maskImage: 'linear-gradient(115deg, transparent 30%, #000 52%, transparent 74%)',
+          }}
+        />
+        <div className="relative flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="min-w-0">
+            <p className="text-[length:calc(13px*var(--vc-font-scale,1))] text-muted-foreground">{periodText}</p>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <span className="text-[clamp(30px,5.4vw,40px)] leading-none font-semibold tracking-tight tabular-nums text-foreground">
+                {data ? compactNum(totalTokens) : '—'}
+              </span>
+              <span className="text-[length:calc(14px*var(--vc-font-scale,1))] text-muted-foreground">tokens</span>
+            </div>
+            <dl className="mt-4 grid w-fit grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-4">
+              {heroStats.map((stat) => (
+                <div key={stat.label}>
+                  <dt className="text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground">{stat.label}</dt>
+                  <dd className="mt-0.5 font-mono text-[length:calc(13px*var(--vc-font-scale,1))] font-medium tabular-nums text-foreground">{stat.value}</dd>
                 </div>
-              ) : (
-                <div className="h-0.5 w-full bg-muted" />
+              ))}
+            </dl>
+          </div>
+
+          <div className="flex items-center gap-3 sm:flex-col sm:gap-2">
+            <div
+              role="img"
+              aria-label={zh ? `缓存命中率 ${cacheText}` : `Cache hit rate ${cacheText}`}
+              className="relative grid size-[104px] shrink-0 place-items-center"
+            >
+              <svg viewBox="0 0 96 96" aria-hidden className="absolute inset-0 size-full -rotate-90">
+                <circle cx="48" cy="48" r={RING_R} fill="none" stroke="var(--vc-muted)" strokeWidth="7" />
+                <circle
+                  cx="48" cy="48" r={RING_R} fill="none" stroke="var(--vc-primary)" strokeWidth="7" strokeLinecap="round"
+                  strokeDasharray={`${(cachePct / 100) * RING_C} ${RING_C}`}
+                />
+              </svg>
+              <div className="relative text-center">
+                <div className="font-mono text-[length:calc(18px*var(--vc-font-scale,1))] leading-none font-semibold tabular-nums text-foreground">{cacheText}</div>
+                <div className="mt-1 text-[length:calc(11px*var(--vc-font-scale,1))] leading-none text-muted-foreground">{zh ? '缓存命中' : 'Cache hit'}</div>
+              </div>
+            </div>
+            <p className="text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground sm:text-center">
+              {zh ? '缓存读取单独统计' : 'Cache reads counted separately'}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Trend: one stacked column per bucket, grouped the same way as the ranking below. */}
+      <section data-slot="usage-trend" className="rounded-xl border border-border bg-card">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4 pb-2.5">
+          <div>
+            <h3 className="m-0 text-[length:calc(14px*var(--vc-font-scale,1))] font-semibold text-foreground">{zh ? '用量趋势' : 'Tokens over time'}</h3>
+            <p className="mt-0.5 text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground">
+              {chartModel.hour ? (zh ? '按小时' : 'Hourly') : (zh ? '按天' : 'Daily')}
+            </p>
+          </div>
+          <div role="group" aria-label={zh ? '分组维度' : 'Breakdown'} className="inline-flex rounded-lg bg-muted/70 p-0.5">
+            {([
+              ['bot', zh ? '按同事' : 'By teammate'],
+              ['model', zh ? '按模型' : 'By model'],
+              ['purpose', zh ? '按用途' : 'By purpose'],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={groupBy === id}
+                onClick={() => setGroupBy(id)}
+                className={cn(
+                  'h-7 rounded-md px-2.5 text-[length:calc(12px*var(--vc-font-scale,1))] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+                  groupBy === id ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="px-5 pb-4">
+          <div className="relative pl-8">
+            <div className="pointer-events-none absolute inset-0">
+              {[1, 0.5].map((level) => (
+                <div key={level} className="absolute inset-x-0 flex items-center" style={{ bottom: `${level * 100}%` }}>
+                  <span className="w-7 shrink-0 translate-y-1/2 text-right font-mono text-[length:calc(11px*var(--vc-font-scale,1))] leading-none text-muted-foreground tabular-nums">
+                    {compactNum(Math.round(chartModel.maxCol * level))}
+                  </span>
+                  <span className="ml-1 h-px flex-1 bg-border/60" />
+                </div>
+              ))}
+              <span className="absolute inset-x-0 bottom-0 ml-8 h-px bg-border" />
+            </div>
+
+            <div
+              className="relative flex h-44 items-end gap-1"
+              onMouseLeave={() => { setHoverIdx(null); setHoverSeries(null); }}
+            >
+              {chartModel.cols.map((col, idx) => (
+                <div
+                  key={col.key}
+                  onMouseEnter={() => setHoverIdx(idx)}
+                  className={cn(
+                    'flex h-full flex-1 flex-col justify-end transition-opacity',
+                    hoverIdx !== null && hoverIdx !== idx && 'opacity-45',
+                  )}
+                >
+                  {col.total > 0 ? (
+                    <div
+                      className="flex w-full flex-col gap-px overflow-hidden rounded-t-[3px]"
+                      style={{ height: `${Math.max(3, (col.total / chartModel.maxCol) * 100)}%` }}
+                    >
+                      {col.parts.map((p) => (
+                        <div
+                          key={p.key}
+                          className="min-h-px transition-opacity"
+                          style={{
+                            flexGrow: p.value,
+                            backgroundColor: p.color,
+                            opacity: hoverSeries && p.key !== hoverSeries ? 0.22 : 1,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="h-px w-full bg-border" />
+                  )}
+                </div>
+              ))}
+
+              {hoverIdx !== null && chartModel.cols[hoverIdx] && (
+                <div className="pointer-events-none absolute top-0 right-1 z-10 min-w-44 rounded-lg border border-border bg-popover px-2.5 py-2 text-[length:calc(12px*var(--vc-font-scale,1))] shadow-lg">
+                  <div className="font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">{chartModel.cols[hoverIdx].key}</div>
+                  <div className="mt-0.5 text-[length:calc(13px*var(--vc-font-scale,1))] font-semibold tabular-nums text-foreground">
+                    {compactNum(chartModel.cols[hoverIdx].total)} <span className="font-normal text-muted-foreground">tokens</span>
+                  </div>
+                  <div className="mt-1.5 space-y-1">
+                    {chartModel.cols[hoverIdx].parts.map((p) => (
+                      <div key={p.key} className="flex items-center gap-2">
+                        <i className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: p.color }} aria-hidden />
+                        <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.name}</span>
+                        <span className="font-mono font-medium tabular-nums">{compactNum(p.value)}</span>
+                        <span className="w-8 text-right tabular-nums text-muted-foreground">
+                          {sharePct(p.value, chartModel.cols[hoverIdx].total)}%
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
-          ))}
+          </div>
 
-          {hoverIdx !== null && chartModel.cols[hoverIdx] && (
-            <div className="pointer-events-none absolute top-1 right-2 z-10 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-2xs shadow-md">
-              <div className="font-mono font-semibold text-foreground">
-                {chartModel.cols[hoverIdx].key}
-              </div>
-              <div className="text-muted-foreground">
-                {zh ? '合计' : 'Total'} {chartModel.cols[hoverIdx].total.toLocaleString()} tokens
-              </div>
-              {chartModel.cols[hoverIdx].parts.map((p) => (
-                <div key={p.key} className="mt-0.5 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1">
-                    <i
-                      className="inline-block size-2 rounded-full"
-                      style={{ backgroundColor: p.color }}
-                    />
-                    {p.name}
-                  </span>
-                  <strong className="font-mono">{compactNum(p.value)}</strong>
-                </div>
+          <div className="mt-1 flex pl-8 font-mono text-[length:calc(11px*var(--vc-font-scale,1))] text-muted-foreground">
+            {chartModel.cols.map((c) => (
+              <span key={c.key} className="min-w-0 flex-1 truncate text-center">{c.tick}</span>
+            ))}
+          </div>
+
+          {chartModel.series.length > 0 && (
+            <div
+              className="mt-2 flex flex-wrap gap-x-3 gap-y-1.5 pl-8 text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground"
+              onMouseLeave={() => setHoverSeries(null)}
+            >
+              {chartModel.series.map((s) => (
+                <span
+                  key={s.key}
+                  onMouseEnter={() => setHoverSeries(s.key)}
+                  className={cn(
+                    'inline-flex cursor-default items-center gap-1.5 transition-opacity',
+                    hoverSeries && hoverSeries !== s.key && 'opacity-40',
+                  )}
+                >
+                  <i className="size-2 shrink-0 rounded-full" style={{ backgroundColor: s.color }} aria-hidden />
+                  {s.name}
+                </span>
               ))}
             </div>
           )}
         </div>
+      </section>
 
-        <div className="flex justify-between font-mono text-2xs text-muted-foreground">
-          {chartModel.cols.map((c) => (
-            <span key={c.key} className="flex-1 truncate text-center">
-              {c.tick}
-            </span>
-          ))}
+      {/* The switch lives with the chart above and drives both cards; the
+          ranking headline names the dimension it is currently showing. */}
+      <section data-slot="usage-ranking" className="overflow-hidden rounded-xl border border-border bg-card">
+        <div className="border-b border-border px-5 py-3">
+          <h3 className="m-0 text-[length:calc(14px*var(--vc-font-scale,1))] font-semibold text-foreground">{summaryTitle}</h3>
+          <p className="mt-0.5 text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground">{summaryCount}</p>
         </div>
 
-        {chartModel.series.length > 0 && (
-          <div className="flex flex-wrap gap-3 pt-1 text-2xs text-muted-foreground">
-            {chartModel.series.map((s) => (
-              <span key={s.key} className="inline-flex items-center gap-1">
-                <i
-                  className="inline-block size-2 rounded-full"
-                  style={{ backgroundColor: s.color }}
+        {summaryRows.length === 0 ? (
+          <p className="m-0 px-5 py-8 text-center text-[length:calc(13px*var(--vc-font-scale,1))] text-muted-foreground">
+            {zh ? '该时段暂无模型调用，换个时间范围试试。' : 'No model calls in this period. Try another range.'}
+          </p>
+        ) : (
+          <ul className="m-0 list-none divide-y divide-border/60 p-0">
+            {summaryRows.map((r) => {
+              if (groupBy === 'bot') {
+                const liveBot = botById.get(r.key);
+                return (
+                  <UsageRankRow
+                    key={r.key}
+                    row={r}
+                    color={paintMap.get(r.key) ?? REST_COLOR}
+                    total={totalTokens}
+                    zh={zh}
+                    glyph={liveBot
+                      ? <BotAvatar bot={liveBot} size={24} />
+                      : <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><Archive size={13} /></span>}
+                  />
+                );
+              }
+              if (groupBy === 'model') {
+                return (
+                  <UsageRankRow
+                    key={r.key}
+                    row={r}
+                    color={paintMap.get(r.key) ?? REST_COLOR}
+                    total={totalTokens}
+                    zh={zh}
+                    mono
+                    glyph={(
+                      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                        <BrandIcon brand={modelBrand('', r.key)} size={14} />
+                      </span>
+                    )}
+                  />
+                );
+              }
+              const PurposeIcon = PURPOSE_ICON[r.key as keyof typeof PURPOSE_ICON] ?? Activity;
+              return (
+                <UsageRankRow
+                  key={r.key}
+                  row={r}
+                  color={paintMap.get(r.key) ?? REST_COLOR}
+                  total={totalTokens}
+                  zh={zh}
+                  detail={zh
+                    ? `${r.calls.toLocaleString()} 次调用，输入 ${compactNum(r.input)}，输出 ${compactNum(r.output)}`
+                    : `${r.calls.toLocaleString()} calls, in ${compactNum(r.input)}, out ${compactNum(r.output)}`}
+                  glyph={(
+                    <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                      <PurposeIcon size={13} />
+                    </span>
+                  )}
                 />
-                {s.name}
-              </span>
-            ))}
-          </div>
+              );
+            })}
+          </ul>
         )}
-      </div>
 
-      {byPurpose.length > 0 && (
-        <section className="space-y-2 rounded-lg border border-border p-3 text-xs">
-          <h3 className="font-medium">{zh ? '按用途核对用量' : 'Usage by purpose'}</h3>
-          {byPurpose.map((row) => (
-            <div key={row.key} className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
-              <span>{row.name} · {row.calls.toLocaleString()}{zh ? ' 次' : ' calls'}</span>
-              <span className="text-muted-foreground">{zh ? '输入' : 'Input'} {row.input.toLocaleString()} · {zh ? '输出' : 'Output'} {row.output.toLocaleString()}</span>
-              <strong>{rowTokens(row).toLocaleString()} tokens</strong>
-            </div>
-          ))}
-          <p className="text-muted-foreground">{zh ? '缓存读取已计入输入量。' : 'Cache reads are included in input.'}</p>
-        </section>
-      )}
-
-      {/* Breakdown by Bot and by Model */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
-          <div className="flex items-center justify-between font-semibold text-foreground">
-            <span>{zh ? '按同事 (Bot) 汇总' : 'Summary by teammate'}</span>
-            <span className="text-2xs text-muted-foreground">{byBot.length}{zh ? ' 项' : ' items'}</span>
-          </div>
-          {byBot.length === 0 ? (
-            <div className="py-4 text-center text-muted-foreground">{zh ? '该时段暂无模型调用' : 'No model calls in this period'}</div>
-          ) : (
-            byBot.map((r) => {
-              const liveBot = botById.get(r.key);
-              const color = botPaint.get(r.key) ?? REST_COLOR;
-              const tok = rowTokens(r);
-              return (
-                <div key={r.key} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                      {!liveBot && r.deleted ? <span>🗃️</span> : <BotAvatar bot={liveBot ?? {}} size={20} />}
-                      <span className="truncate">{r.name || r.key}</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-                      {r.calls}{zh ? ' 次' : ' calls'} · <strong className="text-foreground">{compactNum(tok)}</strong> (
-                      {pctLabel(tok, totalTokens)})
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: pctLabel(tok, totalTokens),
-                        backgroundColor: color,
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
-          <div className="flex items-center justify-between font-semibold text-foreground">
-            <span>{zh ? '按模型汇总' : 'Summary by model'}</span>
-            <span className="text-2xs text-muted-foreground">{byModel.length}{zh ? ' 项' : ' items'}</span>
-          </div>
-          {byModel.length === 0 ? (
-            <div className="py-4 text-center text-muted-foreground">{zh ? '该时段暂无模型调用' : 'No model calls in this period'}</div>
-          ) : (
-            byModel.map((r) => {
-              const color = modelPaint.get(r.key) ?? REST_COLOR;
-              const tok = rowTokens(r);
-              return (
-                <div key={r.key} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono font-medium text-foreground">{r.key}</span>
-                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-                      {r.calls}{zh ? ' 次' : ' calls'} · <strong className="text-foreground">{compactNum(tok)}</strong> (
-                      {pctLabel(tok, totalTokens)})
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: pctLabel(tok, totalTokens),
-                        backgroundColor: color,
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
+        <p className="m-0 border-t border-border px-5 py-2.5 text-[length:calc(12px*var(--vc-font-scale,1))] text-muted-foreground">
+          {zh ? '缓存读取单独统计，不计入总 Token。' : 'Cache reads are counted separately and not in the total.'}
+        </p>
+      </section>
     </div>
   );
 }

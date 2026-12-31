@@ -93,8 +93,13 @@ const TerminalAttachment: React.FC<AttachmentItemProps> = ({ item, onRemove, cla
 
 const FileAttachment: React.FC<AttachmentItemProps> = ({ className, item, onRemove }) => {
     const label = resolveAttachmentLabel(item);
-    const ext = label.split('.').pop();
+    const ext = label.includes('.') ? label.split('.').pop()!.toLowerCase() : '';
     const { path, lineRange } = item;
+    const meta = [
+        ext.toUpperCase(),
+        typeof item.sizeBytes === 'number' ? formatAttachmentSize(item.sizeBytes) : '',
+        formatLineRange(lineRange, 'L'),
+    ].filter(Boolean).join(' · ');
 
     const handleOpen = () => {
         if (!path) return;
@@ -110,24 +115,28 @@ const FileAttachment: React.FC<AttachmentItemProps> = ({ className, item, onRemo
     };
 
     return (
-        <Attachment
-            data-type={item.type}
-            className={mergedAttachmentCls(className)}
-            size='xs'
+        <div
+            data-slot="attachment-file"
+            title={label}
+            className={cn(
+                'relative flex w-64 max-w-full shrink-0 items-center gap-2.5 rounded-xl border border-border bg-card py-2 pr-1.5 pl-2.5 transition-colors hover:bg-muted/50',
+                className,
+            )}
         >
-            <ExtFileIcon ext={ext} size={12} />
-            <AttachmentContent>
-                <span>{label}</span>
-                <span className='text-muted-foreground'>{formatLineRange(item.lineRange, ': ')}</span>
-                {typeof item.sizeBytes === 'number' && (
-                    <span data-slot="chat-attachment-size" className="ml-1 text-xs text-muted-foreground">
-                        {formatAttachmentSize(item.sizeBytes)}
+            <span aria-hidden className='grid size-9 shrink-0 place-items-center rounded-lg bg-muted'>
+                <ExtFileIcon ext={ext || undefined} size={18} />
+            </span>
+            <span className='min-w-0 flex-1'>
+                <span className='block truncate text-[13px] leading-4 font-medium text-foreground'>{label}</span>
+                {meta && (
+                    <span data-slot="chat-attachment-meta" className='mt-0.5 block truncate text-[11px] leading-4 text-muted-foreground'>
+                        {meta}
                     </span>
                 )}
-            </AttachmentContent>
+            </span>
             <AttachmentItemActions onRemove={onRemove} />
             {path && <AttachmentTrigger aria-label="Open file" title={path} onClick={handleOpen} />}
-        </Attachment>
+        </div>
     )
 };
 
@@ -137,20 +146,27 @@ const ImageAttachment: React.FC<AttachmentItemProps> = ({ className, item, onRem
         const footerName = item.path ?? label;
         return (
             <HoverCard>
-                <Attachment 
-                    data-type="image"
-                    className={mergedAttachmentCls(className)}
-                    size='xs'
+                <div
+                    data-slot="attachment-image"
+                    title={label}
+                    className={cn('relative size-14 shrink-0 overflow-hidden rounded-lg border border-border bg-muted/30', className)}
                 >
-                    <img className='size-4 aspect-square object-cover' width={16} src={item.content} alt={label} />
-                    <AttachmentContent>
-                        <span>{label}</span>
-                    </AttachmentContent>
-                    <AttachmentItemActions onRemove={onRemove} />
+                    <img className='size-full object-cover' src={item.content} alt={label} />
                     <HoverCardTrigger render={
-                        <AttachmentTrigger aria-label="Preview image" />
+                        <AttachmentTrigger aria-label="Preview image" className="cursor-zoom-in rounded-lg" />
                     } />
-                </Attachment>
+                    {onRemove && (
+                        <button
+                            type="button"
+                            aria-label={`Remove ${label}`}
+                            title="Remove"
+                            onClick={onRemove}
+                            className='absolute top-1 right-1 z-20 inline-grid size-5 cursor-pointer place-items-center rounded-full bg-background/90 text-foreground shadow-xs transition-colors hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring'
+                        >
+                            <X size={12} />
+                        </button>
+                    )}
+                </div>
                 <HoverCardContent
                     data-slot="chat-attachment-preview"
                     className="overflow-hidden rounded-xl border border-muted p-0 [&>img]:h-auto [&>img]:max-w-full"

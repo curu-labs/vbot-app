@@ -1,9 +1,9 @@
-import { Dialog, DialogContent, DialogTitle } from '@vbot/ui/components/dialog';
-import { useCallback, useEffect, useState } from 'react';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@vbot/ui/components/dialog';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DeviceSettings } from './AccessSettings.tsx';
 import { AboutSettings } from './AboutSettings.tsx';
 import { AppearanceSettings } from './AppearanceSettings.tsx';
-import { Laptop, BarChart3, Cpu, KeyRound, Palette, RefreshCw, Shield } from 'lucide-react';
+import { Laptop, BarChart3, Cpu, KeyRound, Palette, RefreshCw, Shield, Users } from 'lucide-react';
 import { Button } from '@vbot/ui/components/button';
 import { Field, FieldDescription, FieldLabel } from '@vbot/ui/components/field';
 import { Input } from '@vbot/ui/components/input';
@@ -19,13 +19,13 @@ import { FeishuPushPolicyControls } from './FeishuConciergeSection.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import type { useDesktopUpdate } from '../useDesktopUpdate.ts';
 import { UserUsageSummarySection } from './UserUsageSummarySection.tsx';
+import { TeamPanelSection } from './TeamModal.tsx';
 
 type Schemas = components['schemas'];
 type DesktopUpdateApi = ReturnType<typeof useDesktopUpdate>;
 
-export type PlatformSettingsTab = 'appearance' | 'byok' | 'devices' | 'account' | 'usage' | 'admin' | 'about';
+export type PlatformSettingsTab = 'appearance' | 'byok' | 'devices' | 'account' | 'usage' | 'admin' | 'about' | 'team';
 
-// 每个入口只打开自己的内容，不在弹窗里再切换。
 const TAB_TITLE: Record<PlatformSettingsTab, [string, string]> = {
   appearance: ['外观与语言', 'Appearance & language'],
   byok: ['模型设置', 'Model settings'],
@@ -34,8 +34,10 @@ const TAB_TITLE: Record<PlatformSettingsTab, [string, string]> = {
   usage: ['用量', 'Usage'],
   admin: ['管理后台', 'Admin console'],
   about: ['关于与更新', 'About & updates'],
+  team: ['团队', 'Team'],
 };
-const TAB_ICON = { appearance: Palette, devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield, about: RefreshCw };
+const TAB_ICON = { appearance: Palette, devices: Laptop, byok: Cpu, account: KeyRound, usage: BarChart3, admin: Shield, about: RefreshCw, team: Users };
+const NAV_TABS: PlatformSettingsTab[] = ['usage', 'team', 'byok', 'devices', 'account', 'appearance', 'about'];
 
 type Notice = string | [string, string];
 
@@ -62,6 +64,11 @@ interface PlatformSettingsModalProps {
   initialTab?: PlatformSettingsTab;
   controller: CloudBotBridgeController;
   bots?: BotSummary[];
+  connected?: boolean;
+  appsRev?: number;
+  userName?: string;
+  onOpenApps?: () => void;
+  onOpenAdminPanel?: () => void;
   onClose: () => void;
   onTemplatesChanged?: () => void;
   update?: DesktopUpdateApi;
@@ -69,16 +76,21 @@ interface PlatformSettingsModalProps {
 
 export function PlatformSettingsModal({
   open,
-  initialTab = 'byok',
+  initialTab = 'usage',
   controller,
   bots = [],
+  connected = false,
+  appsRev = 0,
+  userName = '',
+  onOpenApps,
+  onOpenAdminPanel,
   onClose,
   onTemplatesChanged,
   update,
 }: PlatformSettingsModalProps) {
   const zh = useI18n().language.startsWith('zh');
   const [tab, setTab] = useState<PlatformSettingsTab>(initialTab);
-  const TitleIcon = TAB_ICON[tab];
+  const displayName = userName.trim() || (zh ? '我' : 'Me');
   const [providerKind, setProviderKind] = useState<'anthropic' | 'openai'>('anthropic');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -165,16 +177,30 @@ export function PlatformSettingsModal({
     }
   }, [controller]);
 
+  // 外观是纯本地设置，离线也要能打开；其他页签第一次打开时再拉数据。
+  const loaded = useRef(false);
   useEffect(() => {
-    if (open) {
-      setTab(initialTab);
-      setMsg(null);
-      setErr(null);
-      if (initialTab !== 'appearance') void loadAll(); // 外观是纯本地设置，离线也要能打开
+    if (!open) {
+      loaded.current = false;
+      return;
     }
-  }, [open, initialTab, loadAll]);
+    setTab(initialTab);
+    setMsg(null);
+    setErr(null);
+  }, [open, initialTab]);
+  useEffect(() => {
+    if (!open || tab === 'appearance' || loaded.current) return;
+    loaded.current = true;
+    void loadAll();
+  }, [open, tab, loadAll]);
 
   if (!open) return null;
+
+  const selectTab = (id: PlatformSettingsTab) => {
+    setTab(id);
+    setMsg(null);
+    setErr(null);
+  };
 
   const handleChangeLocalPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -265,19 +291,50 @@ export function PlatformSettingsModal({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent
-        className={cn(
-          'flex max-h-[88vh] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop',
-          (tab === 'admin' && isAdmin) || tab === 'usage'
-            ? 'sm:max-w-[min(896px,92vw)]' : 'sm:max-w-[min(672px,92vw)]',
-        )}
-      >
-        <DialogTitle className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3.5 text-[length:calc(14px*var(--vc-font-scale,1))] font-semibold">
-          <TitleIcon className="size-4 text-muted-foreground" />
-          {TAB_TITLE[tab][zh ? 0 : 1]}
-        </DialogTitle>
+      <DialogContent className="flex h-[min(90dvh,54rem)] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-pop sm:max-w-[min(76rem,calc(100%-2rem))] md:flex-row">
+        <aside className="flex shrink-0 flex-col gap-2 border-b border-border bg-muted/40 p-3 md:w-60 md:border-r md:border-b-0">
+          <div className="flex items-center gap-2.5 px-1.5 pt-1 pr-8 pb-2">
+            <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--vc-user-avatar)] text-lg font-medium text-[var(--vc-user-avatar-foreground)]">
+              {Array.from(displayName)[0]?.toUpperCase() || '?'}
+            </span>
+            <div className="min-w-0">
+              <DialogTitle className="m-0 truncate text-lg leading-5 font-semibold" title={displayName}>{displayName}</DialogTitle>
+              <DialogDescription className="m-0 text-sm leading-5 text-muted-foreground">
+                {isAdmin ? (zh ? '管理员' : 'Admin') : (zh ? '成员' : 'Member')}
+              </DialogDescription>
+            </div>
+          </div>
+          <nav aria-label={zh ? '个人中心' : 'Personal center'} className="flex gap-1 overflow-x-auto md:min-h-0 md:flex-1 md:flex-col md:overflow-y-auto">
+            {NAV_TABS.map((id) => {
+              const Icon = TAB_ICON[id];
+              const active = id === tab;
+              return (
+                <button key={id} type="button" aria-current={active ? 'page' : undefined} onClick={() => selectTab(id)}
+                  className={cn(
+                    'flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-base whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring [&>svg]:size-4 [&>svg]:stroke-[1.65]',
+                    active ? 'bg-accent font-semibold text-foreground [&>svg]:text-link' : 'text-muted-foreground hover:bg-foreground/6 hover:text-foreground',
+                  )}>
+                  <Icon />{TAB_TITLE[id][zh ? 0 : 1]}
+                </button>
+              );
+            })}
+          </nav>
+          {isAdmin && onOpenAdminPanel && (
+            <div className="shrink-0 border-t border-border pt-2">
+              <button type="button" onClick={() => { onClose(); onOpenAdminPanel(); }}
+                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-base text-muted-foreground outline-none transition-colors hover:bg-foreground/6 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&>svg]:size-4 [&>svg]:stroke-[1.65]">
+                <Shield />{TAB_TITLE.admin[zh ? 0 : 1]}
+              </button>
+            </div>
+          )}
+        </aside>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+        <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 sm:p-7">
+          <header className="pr-8">
+            <h2 className="m-0 text-[length:calc(17px*var(--vc-font-scale,1))] leading-6 font-semibold">{TAB_TITLE[tab][zh ? 0 : 1]}</h2>
+          </header>
+
+          <div className="mt-4 space-y-4 text-xs">
           {err && (
             <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive-subtle px-3 py-2 text-destructive-subtle-foreground">
               {noticeText(err, zh)}
@@ -546,6 +603,16 @@ export function PlatformSettingsModal({
             </form>
           )}
 
+          {tab === 'team' && (
+            <TeamPanelSection
+              controller={controller}
+              bots={bots}
+              connected={connected}
+              onOpenApps={onOpenApps ?? (() => {})}
+              appsRev={appsRev}
+            />
+          )}
+
           {tab === 'admin' && isAdmin && adminData && (
             <AdminConsoleSection
               controller={controller}
@@ -558,7 +625,8 @@ export function PlatformSettingsModal({
               onTemplatesChanged={onTemplatesChanged}
             />
           )}
-        </div>
+          </div>
+        </section>
       </DialogContent>
     </Dialog>
   );

@@ -71,6 +71,18 @@ test('replayed files retain the live attachment cards, without losing reports or
   }
 });
 
+test('a reply carries its delivered files as cards in the conversation', () => {
+  const [reply] = historyToChatMessages([{
+    id: 'm', session_id: 's', peer: 'user', direction: 'out', text: '报告好了', created_at_ms: 1,
+    attachments: [{ kind: 'deliverable', name: '周报.md', deliverable_id: 'd1', mime_type: 'text/markdown' }],
+  }]);
+  assert.equal(reply.content, '报告好了');
+  assert.equal(reply.attachments, undefined);
+  assert.deepEqual(reply.deliverables, [{
+    kind: 'deliverable', deliverable_id: 'd1', name: '周报.md', mime_type: 'text/markdown', size_bytes: undefined,
+  }]);
+});
+
 test('history reads text from the bot runner, never from a selected PC or a binary path', async () => {
   const file: Attachment = { type: 'file', name: 'report.txt', path: '/workspace/uploads/report.txt' };
   const read = async (params: { runner_id: string; path: string }) => {
