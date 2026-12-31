@@ -159,7 +159,6 @@ function App() {
     createBot,
     importBotSpec,
     importShareCode,
-    importGrokLink,
     exportSessionMarkdown,
     updateBot,
     deleteBot,
@@ -790,12 +789,6 @@ function App() {
           onCreate={createBot}
           onImportSpec={importBotSpec}
           onImportShareCode={importShareCode}
-          onImportGrokLink={importGrokLink}
-          onOpenCursorConnect={() => {
-            setCreatorOpen(false);
-            setPlatformSettingsTab('account');
-            setPlatformSettingsOpen(true);
-          }}
         />
 
         <TeamModal

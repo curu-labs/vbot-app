@@ -34,7 +34,6 @@ export const POLICIES: PolicyTable = {
   '/api/v1/bots/import-spec': { post: { timeoutMs: COLD_START_TIMEOUT_MS } },
   '/api/v1/shares/{token}/import': { post: { timeoutMs: COLD_START_TIMEOUT_MS } },
   '/api/v1/market/templates/{id}/import': { post: { timeoutMs: COLD_START_TIMEOUT_MS } },
-  '/api/v1/imports/grok/import': { post: { timeoutMs: COLD_START_TIMEOUT_MS } },
   '/api/v1/bots/{botID}/upload': { post: { timeoutMs: UPLOAD_TIMEOUT_MS } },
   // 服务端要从 GitHub 下载（最长 60 秒）再写库。
   '/api/v1/admin/hub/sync': { post: { timeoutMs: 120_000 } },

@@ -330,7 +330,7 @@ export function extractFeishuPairCode(action: Pick<PendingActionView, 'preview' 
 }
 
 function appAuthType(raw: string | undefined): AppConnectRequest['authType'] {
-  return raw === 'oauth' || raw === 'mcp_oauth' || raw === 'none' || raw === 'token' ? raw : 'token';
+  return raw === 'oauth' || raw === 'none' || raw === 'token' ? raw : 'token';
 }
 
 export interface ConfirmationRequestData {

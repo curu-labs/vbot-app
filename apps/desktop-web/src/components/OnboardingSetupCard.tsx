@@ -639,7 +639,7 @@ function AppConnectCard({
   const caps = resolveAppAuthCapabilities(
     catalog ?? {
       slug,
-      auth_type: (authType === 'oauth' || authType === 'mcp_oauth' || authType === 'none' ? authType : 'token') as Schemas['CatalogApp']['auth_type'],
+      auth_type: (authType === 'oauth' || authType === 'none' ? authType : 'token') as Schemas['CatalogApp']['auth_type'],
       endpoint_url: preview?.endpoint_url || endpoint,
       endpoint_ready: preview?.endpoint_ready,
       auth_ready: preview?.auth_ready,
