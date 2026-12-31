@@ -28,7 +28,7 @@ test('catalog names are unique', () => {
   assert.equal(new Set(names).size, names.length);
 });
 
-test('generic channel and remote-task tools are cataloged alongside legacy tools', () => {
+test('generic channel and remote-task tools are cataloged and retired legacy tools are absent', () => {
   const names = new Set(ALL_TOOLS.map((t) => t.name));
   for (const tool of [
     'notify_channel',
@@ -40,9 +40,20 @@ test('generic channel and remote-task tools are cataloged alongside legacy tools
     'remote_task_status',
     'remote_task_steer',
     'remote_task_cancel',
-    'coder_workspaces_list',
-    'vcoder_task_dispatch',
   ]) {
     assert.ok(names.has(tool), `expected ${tool} in ALL_TOOLS`);
+  }
+  for (const retired of [
+    'notify_feishu',
+    'request_feishu_connect',
+    'request_feishu_pair_code',
+    'coder_workspaces_list',
+    'coder_workspace_wake',
+    'vcoder_task_dispatch',
+    'vcoder_task_status',
+    'vcoder_task_steer',
+    'vcoder_task_cancel',
+  ]) {
+    assert.ok(!names.has(retired), `expected retired tool ${retired} to be absent`);
   }
 });

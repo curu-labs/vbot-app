@@ -74,8 +74,6 @@ export interface ActionPreview {
     | 'app_grant'
     | 'channel_connect'
     | 'channel_pair'
-    | 'feishu_connect'
-    | 'feishu_pair'
     | 'schedule_create'
     | 'schedule_update'
     | 'schedule_delete'
@@ -146,7 +144,7 @@ export interface ReminderView {
   created_at_ms: number;
 }
 
-export type BackgroundTaskKind = 'runner_tool' | 'vcoder' | 'remote_task';
+export type BackgroundTaskKind = 'runner_tool' | 'remote_task';
 export type BackgroundTaskStatus = 'running' | 'done' | 'failed' | 'unknown' | 'cancelled';
 
 export interface BackgroundTaskView {
@@ -362,7 +360,7 @@ export interface ApprovalResolvedPayload {
   action_id: string;
   tool_call_id: string;
   decision: string;
-  via: 'desktop' | 'feishu' | 'system';
+  via: 'desktop' | 'channel' | 'system' | string;
 }
 
 export interface QuestionRequestedPayload {

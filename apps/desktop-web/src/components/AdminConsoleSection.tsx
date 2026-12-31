@@ -284,7 +284,7 @@ export function AdminConsoleSection({
       slug: app.slug,
       title: app.title,
       description: app.description || '',
-      kind: app.kind === 'http_api' || app.kind === 'coder' ? 'http_api' : 'mcp_http',
+      kind: app.kind === 'http_api' ? 'http_api' : 'mcp_http',
       endpoint_url: app.endpoint_url || '',
       service_url: app.service_url || '',
       auth_type: authType,

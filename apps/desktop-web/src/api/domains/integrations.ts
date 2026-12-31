@@ -122,33 +122,11 @@ export const setChannelPushPolicy = (api: ApiClient, channel: string, body: Body
   api.unwrap(api.PUT('/api/v1/channels/{channel}/push-policy', { params: { path: { channel } }, body }));
 
 /** 发起指定消息通道的扫码/快捷接入引导流程。 */
-export const startChannelScan = (api: ApiClient, channel: string) =>
-  api.unwrap(api.POST('/api/v1/channels/{channel}/scan', { params: { path: { channel } } }));
+export const startChannelOnboarding = (api: ApiClient, channel: string) =>
+  api.unwrap(api.POST('/api/v1/channels/{channel}/onboarding/start', { params: { path: { channel } } }));
 
 /** 轮询指定消息通道的扫码/快捷接入进度。 */
-export const getChannelScanStatus = (api: ApiClient, channel: string, flowId: string) =>
+export const getChannelOnboardingStatus = (api: ApiClient, channel: string, flowId: string) =>
   api.unwrap(
-    api.GET('/api/v1/channels/{channel}/scan/{flowID}', { params: { path: { channel, flowID: flowId } } }),
+    api.GET('/api/v1/channels/{channel}/onboarding/{flowID}', { params: { path: { channel, flowID: flowId } } }),
   );
-
-// ---- 飞书渠道（兼容封装，运行时路径保持 /api/v1/channels/feishu*） ----
-
-export const getFeishuChannelStatus = (api: ApiClient) => getChannelStatus(api, 'feishu');
-
-export const configureFeishuChannel = (api: ApiClient, body: Schemas['SaveFeishuConfigInput']) =>
-  configureChannel(api, 'feishu', body);
-
-/** 生成飞书账号绑定码。 */
-export const generateFeishuBindCode = (api: ApiClient) => generateChannelBindCode(api, 'feishu');
-
-/** 设置离开模式：离开时消息转发到飞书。 */
-export const setFeishuAwayMode = (api: ApiClient, away: boolean) => setChannelAwayMode(api, 'feishu', away);
-
-export const setFeishuPushPolicy = (api: ApiClient, body: Body<'setChannelPushPolicy'>) =>
-  setChannelPushPolicy(api, 'feishu', body);
-
-/** 发起扫码建应用流程。 */
-export const startFeishuScan = (api: ApiClient) => startChannelScan(api, 'feishu');
-
-/** 轮询扫码流程状态。 */
-export const getFeishuScanStatus = (api: ApiClient, flowId: string) => getChannelScanStatus(api, 'feishu', flowId);

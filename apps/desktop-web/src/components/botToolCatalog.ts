@@ -100,12 +100,6 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { name: 'remote_task_status', title: '查看远程任务进度', titleEn: 'View remote task progress', desc: '查询已委派远程任务的状态。', descEn: 'Check the status of a dispatched remote task.', readOnly: true },
       { name: 'remote_task_steer', title: '追加远程任务指示', titleEn: 'Steer remote task', desc: '给进行中的远程任务补充要求。', descEn: 'Add instructions to a remote task in progress.', readOnly: false },
       { name: 'remote_task_cancel', title: '取消远程任务', titleEn: 'Cancel remote task', desc: '终止进行中的远程任务。', descEn: 'Cancel a remote task in progress.', readOnly: false },
-      { name: 'coder_workspaces_list', title: '查看研发工作区', titleEn: 'View dev workspaces', desc: '列出可用的研发工作区。', descEn: 'List available dev workspaces.', readOnly: true },
-      { name: 'coder_workspace_wake', title: '唤醒研发工作区', titleEn: 'Wake dev workspace', desc: '启动已休眠的研发工作区。', descEn: 'Start a dormant dev workspace.', readOnly: false },
-      { name: 'vcoder_task_dispatch', title: '委派研发任务', titleEn: 'Dispatch dev task', desc: '把编码任务交给研发工作区执行。', descEn: 'Hand a coding task to a dev workspace.', readOnly: false },
-      { name: 'vcoder_task_status', title: '查看任务进度', titleEn: 'View task progress', desc: '查询已委派任务的状态。', descEn: 'Check the status of a dispatched task.', readOnly: true },
-      { name: 'vcoder_task_steer', title: '追加任务指示', titleEn: 'Steer task', desc: '给进行中的任务补充要求。', descEn: 'Add requirements to a task in progress.', readOnly: false },
-      { name: 'vcoder_task_cancel', title: '取消研发任务', titleEn: 'Cancel dev task', desc: '终止进行中的任务。', descEn: 'Stop a task in progress.', readOnly: false },
     ],
   },
 ];

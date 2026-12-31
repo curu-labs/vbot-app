@@ -23,7 +23,6 @@ test('editing a message only changes the outbound body, keeping account, target 
   assert.deepEqual(patchReview(item, '改后的正文', true), { ...args, text: '改后的正文' });
   assert.equal(args.text, '原文');
   assert.throws(() => patchReview(item, '   ', true), /内容/);
-  assert.equal(reviewTarget(request('notify_feishu', { message: '摘要' })), '已绑定的飞书私聊');
   assert.equal(isOutgoing(request('notify_channel', { message: '摘要' })), true);
   assert.equal(reviewTarget(request('notify_channel', { message: '摘要' })), '已绑定的飞书私聊');
   assert.equal(reviewTarget(request('notify_channel', { channel: 'slack', message: '摘要' }), false), 'Linked slack channel');

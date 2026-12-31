@@ -6,7 +6,7 @@ import { coderApi } from '../api/domains/index.ts';
 import { errorMessageForUi } from '../api/errors.ts';
 import type { components } from '../api/types.ts';
 
-type Gate = components['schemas']['VCoderPendingGate'];
+type Gate = components['schemas']['RemoteTaskPendingGate'];
 
 interface Props {
   taskId: string;
@@ -31,7 +31,7 @@ export function CodingGate({ taskId, controller, refresh }: Props) {
     setNotice('');
     setGate(undefined);
     try {
-      const detail = await coderApi.getVCoderTask(controller.api, taskId);
+      const detail = await coderApi.getRemoteTask(controller.api, taskId);
       if (detail.task.task_id !== taskId) throw new Error(zh ? '任务编号不匹配' : 'Task ID mismatch');
       const current = detail.pending_gate;
       if (!current) {
@@ -60,8 +60,8 @@ export function CodingGate({ taskId, controller, refresh }: Props) {
     setBusy(true);
     setError('');
     try {
-      // task_id 由路径传递，body 原样透传给 VCoder。
-      await coderApi.approveVCoderTask(controller.api, taskId, { gate_id: gate.gate_id, ...input });
+      // task_id 由路径传递，body 原样透传给远程任务引擎。
+      await coderApi.approveRemoteTask(controller.api, taskId, { gate_id: gate.gate_id, ...input });
       setNotice(zh ? '已提交' : 'Submitted');
     } catch (e) {
       setError(errorMessageForUi(e));

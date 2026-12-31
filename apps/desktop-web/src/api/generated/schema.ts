@@ -1732,7 +1732,10 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
+            };
             cookie?: never;
         };
         /** 查询指定消息通道的绑定与在线状态 */
@@ -1750,7 +1753,10 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
+            };
             cookie?: never;
         };
         get?: never;
@@ -1767,7 +1773,10 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
+            };
             cookie?: never;
         };
         get?: never;
@@ -1784,7 +1793,10 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
+            };
             cookie?: never;
         };
         get?: never;
@@ -1797,119 +1809,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/channels/{channel}/scan": {
+    "/api/v1/channels/{channel}/onboarding/start": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
-        /** 发起指定消息通道的扫码/快捷接入引导流程 */
-        post: operations["startChannelScan"];
+        /** 发起指定消息通道的快捷接入引导流程 */
+        post: operations["startChannelOnboarding"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/channels/{channel}/scan/{flowID}": {
+    "/api/v1/channels/{channel}/onboarding/{flowID}": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
+                flowID: string;
+            };
             cookie?: never;
         };
-        /** 查询指定消息通道的扫码/快捷接入进度 */
-        get: operations["getChannelScanStatus"];
+        /** 查询指定消息通道的快捷接入进度 */
+        get: operations["getChannelOnboardingStatus"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channel-gateway/{channel}/inbound/message": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 通道适配器上行私聊消息（HMAC-SHA256 签名鉴权） */
-        post: operations["channelGatewayInboundMessage"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channel-gateway/{channel}/inbound/approval": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 通道适配器上行审批决定（HMAC-SHA256 签名鉴权，严格白名单） */
-        post: operations["channelGatewayInboundApproval"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channel-gateway/{channel}/inbound/question": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 通道适配器上行提问回答（HMAC-SHA256 签名鉴权） */
-        post: operations["channelGatewayInboundQuestion"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channel-gateway/{channel}/inbound/redeem-bind-code": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 通道适配器上行核销一次性配对码（HMAC-SHA256 签名鉴权） */
-        post: operations["channelGatewayInboundRedeemBindCode"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channel-gateway/{channel}/inbound/onboarding-connected": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 通道适配器回调通知用户快捷接入已完成（HMAC-SHA256 签名鉴权） */
-        post: operations["channelGatewayInboundOnboardingConnected"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2030,126 +1964,6 @@ export interface paths {
         put?: never;
         /** 取消远程任务 */
         post: operations["cancelRemoteTask"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/coder/workspaces": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 列出远程开发工作区（兼容别名） */
-        get: operations["listCoderWorkspaces"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/coder/workspaces/{id}/wake": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 唤醒远程开发工作区（兼容别名） */
-        post: operations["wakeCoderWorkspace"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vcoder/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 列出远程任务（兼容别名） */
-        get: operations["listVCoderTasks"];
-        put?: never;
-        /** 派发新的远程任务（兼容别名） */
-        post: operations["dispatchVCoderTask"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vcoder/tasks/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 查询单个远程任务详情（兼容别名） */
-        get: operations["getVCoderTask"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vcoder/tasks/{id}/steer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 向运行中的远程任务追加引导指令（兼容别名） */
-        post: operations["steerVCoderTask"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vcoder/tasks/{id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 审批远程任务等待中的操作（兼容别名） */
-        post: operations["approveVCoderTask"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vcoder/tasks/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 取消远程任务（兼容别名） */
-        post: operations["cancelVCoderTask"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2904,7 +2718,7 @@ export interface components {
         };
         ActionPreview: {
             /** @enum {string} */
-            kind?: "mcp_call" | "app_connect" | "app_grant" | "channel_connect" | "channel_pair" | "feishu_connect" | "feishu_pair" | "schedule_create" | "schedule_update" | "schedule_delete" | "skill_save" | "skill_delete" | "web_search" | "device_call" | "questions" | "takeover";
+            kind?: "mcp_call" | "app_connect" | "app_grant" | "channel_connect" | "channel_pair" | "schedule_create" | "schedule_update" | "schedule_delete" | "skill_save" | "skill_delete" | "web_search" | "device_call" | "questions" | "takeover";
             channel_id?: string;
             server_name?: string;
             tool_name?: string;
@@ -2977,7 +2791,7 @@ export interface components {
             handle: string;
             session_id: string;
             /** @enum {string} */
-            kind: "runner_tool" | "remote_task" | "vcoder";
+            kind: "runner_tool" | "remote_task";
             title: string;
             remote_id?: string;
             /** @enum {string} */
@@ -3484,7 +3298,7 @@ export interface components {
             name: string;
             slug: string;
             /** @enum {string} */
-            kind: "mcp_http" | "http_api" | "coder";
+            kind: "mcp_http" | "http_api";
             endpoint_url: string;
             auth_header: string;
             auth_prefix: string;
@@ -3504,7 +3318,7 @@ export interface components {
             name?: string;
             slug?: string;
             /** @enum {string} */
-            kind?: "mcp_http" | "http_api" | "coder";
+            kind?: "mcp_http" | "http_api";
             endpoint_url?: string;
             auth_header?: string;
             auth_prefix?: string;
@@ -3540,7 +3354,7 @@ export interface components {
             icon?: string;
             description: string;
             /** @enum {string} */
-            kind: "mcp_http" | "http_api" | "coder";
+            kind: "mcp_http" | "http_api";
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             /** @enum {string} */
@@ -3586,7 +3400,7 @@ export interface components {
             icon?: string;
             description?: string;
             /** @enum {string} */
-            kind: "mcp_http" | "http_api" | "coder";
+            kind: "mcp_http" | "http_api";
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             /** @enum {string} */
@@ -3683,93 +3497,30 @@ export interface components {
             configured: boolean;
             install_id?: string;
             external_user_id: string;
-            bound_open_id?: string;
             away: boolean;
             push_enabled: boolean;
             push_delay_sec: number;
             /** Format: int64 */
             updated_at_ms: number;
             meta?: components["schemas"]["JSONObject"];
-            user_id?: string;
-            app_id?: string;
-            has_secret?: boolean;
-            secret_mask?: string;
-            verification_token?: string;
-            api_base_url?: string;
         } & {
             [key: string]: unknown;
         };
         ChannelConfigInput: {
-            app_id?: string;
-            app_secret?: string;
-            verification_token?: string;
-            api_base_url?: string;
-        } & {
             [key: string]: unknown;
         };
         ChannelOnboardingStatus: {
             flow_id?: string;
             status: string;
             qr_url?: string;
-            expires_in?: number;
             /** Format: int64 */
             expires_at_ms?: number;
             install_id?: string;
-            app_id?: string;
             external_user_id?: string;
-            bound_open_id?: string;
             error?: string;
         } & {
             [key: string]: unknown;
         };
-        ChannelInboundMessageRequest: {
-            install_id: string;
-            external_event_id: string;
-            external_user_id: string;
-            text: string;
-            metadata?: components["schemas"]["JSONObject"];
-        };
-        ChannelInboundApprovalRequest: {
-            install_id?: string;
-            external_event_id?: string;
-            external_user_id: string;
-            action_id: string;
-            session_id?: string;
-            /** @enum {string} */
-            decision: "allow_once" | "allow" | "deny";
-            feedback?: string;
-        };
-        ChannelInboundQuestionRequest: {
-            install_id?: string;
-            external_event_id?: string;
-            external_user_id: string;
-            action_id: string;
-            session_id?: string;
-            answers: {
-                [key: string]: string;
-            };
-            feedback?: string;
-        };
-        ChannelInboundRedeemBindCodeRequest: {
-            install_id?: string;
-            external_user_id: string;
-            code: string;
-        };
-        ChannelInboundOnboardingConnectedRequest: {
-            user_id: string;
-            install_id?: string;
-            external_user_id?: string;
-            configured: boolean;
-            meta?: components["schemas"]["JSONObject"];
-        };
-        FeishuConfig: components["schemas"]["ChannelStatusView"];
-        SaveFeishuConfigInput: {
-            app_id: string;
-            app_secret?: string;
-            verification_token?: string;
-            api_base_url?: string;
-        };
-        FeishuQRScanStatus: components["schemas"]["ChannelOnboardingStatus"];
         RemoteTaskEngine: {
             engine_id: string;
             slug: string;
@@ -3806,7 +3557,7 @@ export interface components {
             enabled?: boolean;
             is_default?: boolean;
         };
-        CoderWorkspaceSummary: {
+        RemoteWorkspaceSummary: {
             id: string;
             name: string;
             owner_name: string;
@@ -3814,66 +3565,64 @@ export interface components {
             template_display_name?: string;
             status: string;
             agent_status?: string;
-            runner_id: string;
+            runner_id?: string;
             runner_online: boolean;
             web_ide_url?: string;
-            coder_web_ide_url: string;
-            vscode_remote_uri: string;
+            vscode_remote_uri?: string;
             last_used_at?: string;
         };
         WakeWorkspaceResponse: {
-            workspace: components["schemas"]["CoderWorkspaceSummary"];
+            workspace: components["schemas"]["RemoteWorkspaceSummary"];
             woke_from_sleep: boolean;
             pairing_command?: string;
         };
-        CloudTask: {
+        RemoteTask: {
             task_id: string;
             user_id: string;
-            session_id: string;
+            session_id?: string;
             workspace_id?: string;
-            workspace_owner: string;
-            workspace_name: string;
-            runner_id: string;
-            repo_path: string;
-            base_branch: string;
-            worktree_slug: string;
-            worktree_path: string;
-            branch_name: string;
-            title: string;
-            prompt: string;
+            workspace_owner?: string;
+            workspace_name?: string;
+            runner_id?: string;
+            repo_path?: string;
+            base_branch?: string;
+            worktree_slug?: string;
+            worktree_path?: string;
+            branch_name?: string;
+            title?: string;
+            prompt?: string;
             status: string;
             web_ide_url?: string;
-            coder_web_ide_url?: string;
             vscode_remote_uri?: string;
             pr_url?: string;
             summary?: string;
             last_error?: string;
             error_text?: string;
             /** Format: int64 */
-            created_at_ms: number;
+            created_at_ms?: number;
             /** Format: int64 */
-            updated_at_ms: number;
+            updated_at_ms?: number;
             /** Format: int64 */
             completed_at_ms?: number;
         };
-        VCoderPendingGate: {
+        RemoteTaskPendingGate: {
             gate_id: string;
             task_id?: string;
             gate_kind: string;
-            tool_name: string;
+            tool_name?: string;
             reason?: string;
             tainted?: boolean;
             arguments?: components["schemas"]["JSONObject"];
             outbound_preview?: components["schemas"]["JSONObject"];
             status?: string;
             /** Format: int64 */
-            created_at_ms: number;
+            created_at_ms?: number;
         };
-        VCoderTaskDetail: {
-            task: components["schemas"]["CloudTask"];
-            pending_gate?: components["schemas"]["VCoderPendingGate"];
+        RemoteTaskDetail: {
+            task: components["schemas"]["RemoteTask"];
+            pending_gate?: components["schemas"]["RemoteTaskPendingGate"];
         };
-        DispatchVCoderTaskRequest: {
+        DispatchRemoteTaskRequest: {
             engine?: string;
             bot_id?: string;
             workspace_id?: string;
@@ -4209,6 +3958,33 @@ export interface components {
                 "application/json": components["schemas"]["ErrorBody"];
             };
         };
+        /** @description 消息通道状态视图 */
+        ChannelStatus: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ChannelStatusView"];
+            };
+        };
+        /** @description 消息通道快捷接入进度 */
+        ChannelOnboarding: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ChannelOnboardingStatus"];
+            };
+        };
+        /** @description 远程任务引擎透传响应 */
+        JSONObjectOK: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["JSONObject"];
+            };
+        };
     };
     parameters: {
         /** @description 常驻会话 ID */
@@ -4219,6 +3995,11 @@ export interface components {
         ActionID: string;
         /** @description Runner / 设备 ID */
         RunnerID: string;
+        /** @description 消息通道标识 */
+        ChannelID: string;
+        /** @description 可选：指定远程任务引擎标识（默认使用平台默认引擎） */
+        EngineQuery: string;
+        ResourceID: string;
     };
     requestBodies: never;
     headers: never;
@@ -7369,21 +7150,14 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                channel: string;
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description 消息通道配置与状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelStatusView"];
-                };
-            };
+            200: components["responses"]["ChannelStatus"];
             default: components["responses"]["Error"];
         };
     };
@@ -7392,7 +7166,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                channel: string;
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
             };
             cookie?: never;
         };
@@ -7402,15 +7177,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 保存后的通道状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelStatusView"];
-                };
-            };
+            200: components["responses"]["ChannelStatus"];
             default: components["responses"]["Error"];
         };
     };
@@ -7419,7 +7186,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                channel: string;
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
             };
             cookie?: never;
         };
@@ -7447,7 +7215,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                channel: string;
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
             };
             cookie?: never;
         };
@@ -7459,15 +7228,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 更新后的通道状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelStatusView"];
-                };
-            };
+            200: components["responses"]["ChannelStatus"];
             default: components["responses"]["Error"];
         };
     };
@@ -7476,7 +7237,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                channel: string;
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
             };
             cookie?: never;
         };
@@ -7489,197 +7251,40 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 更新后的通道状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelStatusView"];
-                };
-            };
+            200: components["responses"]["ChannelStatus"];
             default: components["responses"]["Error"];
         };
     };
-    startChannelScan: {
+    startChannelOnboarding: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                channel: string;
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description 接入引导流程状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelOnboardingStatus"];
-                };
-            };
+            200: components["responses"]["ChannelOnboarding"];
             default: components["responses"]["Error"];
         };
     };
-    getChannelScanStatus: {
+    getChannelOnboardingStatus: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                channel: string;
+                /** @description 消息通道标识 */
+                channel: components["parameters"]["ChannelID"];
                 flowID: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description 接入引导进度状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelOnboardingStatus"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    channelGatewayInboundMessage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChannelInboundMessageRequest"];
-            };
-        };
-        responses: {
-            /** @description 消息投递结果（含去重或未绑定提示） */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    channelGatewayInboundApproval: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChannelInboundApprovalRequest"];
-            };
-        };
-        responses: {
-            /** @description 审批处理结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    channelGatewayInboundQuestion: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChannelInboundQuestionRequest"];
-            };
-        };
-        responses: {
-            /** @description 提问回答处理结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    channelGatewayInboundRedeemBindCode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChannelInboundRedeemBindCodeRequest"];
-            };
-        };
-        responses: {
-            /** @description 配对核销结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    channelGatewayInboundOnboardingConnected: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChannelInboundOnboardingConnectedRequest"];
-            };
-        };
-        responses: {
-            /** @description 绑定同步结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
+            200: components["responses"]["ChannelOnboarding"];
             default: components["responses"]["Error"];
         };
     };
@@ -7687,7 +7292,8 @@ export interface operations {
         parameters: {
             query?: {
                 bot_id?: string;
-                engine?: string;
+                /** @description 可选：指定远程任务引擎标识（默认使用平台默认引擎） */
+                engine?: components["parameters"]["EngineQuery"];
             };
             header?: never;
             path?: never;
@@ -7702,9 +7308,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        workspaces: components["schemas"]["CoderWorkspaceSummary"][];
+                        workspaces: components["schemas"]["RemoteWorkspaceSummary"][];
                         engine_ready: boolean;
-                        vcoder_cloud_ready: boolean;
                     };
                 };
             };
@@ -7716,7 +7321,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                id: string;
+                id: components["parameters"]["ResourceID"];
             };
             cookie?: never;
         };
@@ -7745,7 +7350,8 @@ export interface operations {
     listRemoteTasks: {
         parameters: {
             query?: {
-                engine?: string;
+                /** @description 可选：指定远程任务引擎标识（默认使用平台默认引擎） */
+                engine?: components["parameters"]["EngineQuery"];
             };
             header?: never;
             path?: never;
@@ -7760,9 +7366,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        tasks: components["schemas"]["CloudTask"][];
+                        tasks: components["schemas"]["RemoteTask"][];
                         engine_ready: boolean;
-                        vcoder_cloud_ready: boolean;
                     };
                 };
             };
@@ -7778,7 +7383,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DispatchVCoderTaskRequest"];
+                "application/json": components["schemas"]["DispatchRemoteTaskRequest"];
             };
         };
         responses: {
@@ -7788,7 +7393,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VCoderTaskDetail"];
+                    "application/json": components["schemas"]["RemoteTaskDetail"];
                 };
             };
             default: components["responses"]["Error"];
@@ -7797,11 +7402,12 @@ export interface operations {
     getRemoteTask: {
         parameters: {
             query?: {
-                engine?: string;
+                /** @description 可选：指定远程任务引擎标识（默认使用平台默认引擎） */
+                engine?: components["parameters"]["EngineQuery"];
             };
             header?: never;
             path: {
-                id: string;
+                id: components["parameters"]["ResourceID"];
             };
             cookie?: never;
         };
@@ -7813,7 +7419,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VCoderTaskDetail"];
+                    "application/json": components["schemas"]["RemoteTaskDetail"];
                 };
             };
             default: components["responses"]["Error"];
@@ -7824,7 +7430,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                id: string;
+                id: components["parameters"]["ResourceID"];
             };
             cookie?: never;
         };
@@ -7838,15 +7444,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 远程任务引擎透传响应 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
+            200: components["responses"]["JSONObjectOK"];
             default: components["responses"]["Error"];
         };
     };
@@ -7855,7 +7453,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                id: string;
+                id: components["parameters"]["ResourceID"];
             };
             cookie?: never;
         };
@@ -7865,259 +7463,25 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 远程任务引擎透传响应 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
+            200: components["responses"]["JSONObjectOK"];
             default: components["responses"]["Error"];
         };
     };
     cancelRemoteTask: {
         parameters: {
             query?: {
-                engine?: string;
+                /** @description 可选：指定远程任务引擎标识（默认使用平台默认引擎） */
+                engine?: components["parameters"]["EngineQuery"];
             };
             header?: never;
             path: {
-                id: string;
+                id: components["parameters"]["ResourceID"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description 远程任务引擎透传响应 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listCoderWorkspaces: {
-        parameters: {
-            query?: {
-                bot_id?: string;
-                engine?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 远程工作区列表 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        workspaces: components["schemas"]["CoderWorkspaceSummary"][];
-                        engine_ready?: boolean;
-                        vcoder_cloud_ready: boolean;
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    wakeCoderWorkspace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": {
-                    engine?: string;
-                    bot_id?: string;
-                    workspace_owner?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 唤醒后的工作区状态 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeWorkspaceResponse"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listVCoderTasks: {
-        parameters: {
-            query?: {
-                engine?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 远程任务列表 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        tasks: components["schemas"]["CloudTask"][];
-                        engine_ready?: boolean;
-                        vcoder_cloud_ready: boolean;
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    dispatchVCoderTask: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DispatchVCoderTaskRequest"];
-            };
-        };
-        responses: {
-            /** @description 已派发的任务详情 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VCoderTaskDetail"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getVCoderTask: {
-        parameters: {
-            query?: {
-                engine?: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 任务详情与待审批门禁 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VCoderTaskDetail"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    steerVCoderTask: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    engine?: string;
-                    prompt: string;
-                    priority?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 远程任务引擎透传响应 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    approveVCoderTask: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["JSONObject"];
-            };
-        };
-        responses: {
-            /** @description 远程任务引擎透传响应 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    cancelVCoderTask: {
-        parameters: {
-            query?: {
-                engine?: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 远程任务引擎透传响应 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JSONObject"];
-                };
-            };
+            200: components["responses"]["JSONObjectOK"];
             default: components["responses"]["Error"];
         };
     };

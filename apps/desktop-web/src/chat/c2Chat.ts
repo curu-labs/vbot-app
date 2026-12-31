@@ -294,8 +294,6 @@ function str(v: unknown): string | undefined {
 export type OnboardingSetupKind =
   | 'channel_connect'
   | 'channel_pair'
-  | 'feishu_connect'
-  | 'feishu_pair'
   | 'app_connect'
   | 'app_grant';
 
@@ -308,8 +306,6 @@ export function onboardingSetupKind(
   if (
     kind === 'channel_connect' ||
     kind === 'channel_pair' ||
-    kind === 'feishu_connect' ||
-    kind === 'feishu_pair' ||
     kind === 'app_connect' ||
     kind === 'app_grant'
   ) {
@@ -320,10 +316,6 @@ export function onboardingSetupKind(
       return 'channel_connect';
     case 'channel_pair':
       return 'channel_pair';
-    case 'request_feishu_connect':
-      return 'feishu_connect';
-    case 'request_feishu_pair_code':
-      return 'feishu_pair';
     case 'app_connect':
       return 'app_connect';
     case 'app_grant':

@@ -29,7 +29,6 @@ test('only real work records appear and raw tool data never appears in the timel
   assert.doesNotMatch(JSON.stringify(steps), /secret/);
   assert.equal(taskLabel({ kind: 'runner_tool', title: 'Running curl -H secret' }, true), '运行命令');
   assert.equal(taskLabel({ kind: 'runner_tool', title: 'secret' }, false), 'Background task');
-  assert.equal(taskLabel({ kind: 'vcoder', title: 'secret' }, true), '处理编程任务');
   assert.equal(taskLabel({ kind: 'remote_task', title: 'secret' }, true), '处理编程任务');
   assert.equal(taskLabel({ kind: 'remote_task', title: 'secret' }, false), 'Work on a coding task');
 });
