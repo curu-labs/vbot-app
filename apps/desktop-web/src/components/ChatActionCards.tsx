@@ -593,7 +593,7 @@ export function InlinePermissionCard({ item, onRespondApproval, embedded }: Base
   const args = item.arguments ?? {};
   const preview = item.preview;
   const isDevice = preview?.kind === 'device_call';
-  const isMcp = preview?.kind === 'mcp_call' || item.tool_name.startsWith('mcp__');
+  const isMcp = preview?.kind === 'mcp_call' || item.tool_name.startsWith('mcp__') || item.tool_name === 'mcp_call_tool';
   const toolOp = (preview?.tool_name || item.tool_name || '').toLowerCase();
   const isBash = toolOp === 'bash' || toolOp === 'local__bash' || toolOp === 'bash.exec';
   const isFileEdit = toolOp === 'write' || toolOp === 'edit' || toolOp === 'local__write' || toolOp === 'local__edit' || toolOp === 'fs.write' || toolOp === 'fs.edit';

@@ -16,7 +16,7 @@ test('isLikelyReadyEndpoint rejects placeholders and bare container hostnames', 
 
 test('resolveAppAuthCapabilities selects one-click MCP OAuth for SaaS MCP apps', () => {
   const caps = resolveAppAuthCapabilities({
-    slug: 'github-mcp',
+    slug: 'github',
     kind: 'mcp_http',
     auth_type: 'oauth',
     endpoint_url: 'https://api.githubcopilot.com/mcp/',
@@ -65,9 +65,9 @@ test('resolveAppAuthCapabilities separates admin-configured OAuth from unconfigu
 test('resolveAppAuthCapabilities selects one-click device flow when declared in catalog', () => {
   const ready = resolveAppAuthCapabilities({
     slug: 'github',
-    kind: 'github',
+    kind: 'mcp_http',
     auth_type: 'token',
-    endpoint_url: 'https://api.github.com',
+    endpoint_url: 'https://api.githubcopilot.com/mcp/',
     endpoint_ready: true,
     supports_device_flow: true,
     auth_ready: true,
@@ -78,9 +78,9 @@ test('resolveAppAuthCapabilities selects one-click device flow when declared in 
 
   const noClient = resolveAppAuthCapabilities({
     slug: 'github',
-    kind: 'github',
+    kind: 'mcp_http',
     auth_type: 'token',
-    endpoint_url: 'https://api.github.com',
+    endpoint_url: 'https://api.githubcopilot.com/mcp/',
     endpoint_ready: true,
     supports_device_flow: true,
     auth_ready: false,

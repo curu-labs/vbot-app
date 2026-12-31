@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: curu-labs/vbot-controld
-          ref: 7efda4f4a3d7b00f1282551561f40545f81b35b9 # C2 v3.5.0 (Wave 1)
+          ref: f382dcf9bcb50c457d1c7883c7af13fc5c15e381 # C2 v3.5.0 (Wave 2)
           path: _deps/vbot-controld
           token: ${{ secrets.VBOT_CONTROLD_TOKEN || github.token }}
           sparse-checkout: api

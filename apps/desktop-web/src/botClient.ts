@@ -169,8 +169,9 @@ export interface CatalogAppItem {
   /** 内嵌 SVG（data:image/svg+xml;base64,…）；为空时客户端回退首字母。 */
   icon?: string;
   description: string;
-  kind: 'github' | 'gitea' | 'coder' | 'mcp_http' | string;
+  kind: 'mcp_http' | 'coder' | string;
   endpoint_url: string;
+  service_url?: string;
   auth_type: 'token' | 'oauth' | 'none' | string;
   scope?: 'user' | 'platform' | string;
   probe_path?: string;

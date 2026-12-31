@@ -58,6 +58,8 @@ test('unknown tools cannot inject display text and service labels are localized'
   const action = (tool_name: string) => liveStep({ ...event, payload: { ...event.payload, tool_name } })!.action;
   assert.equal(describeAction(action('mcp__feishu__secret'), true), '调用飞书');
   assert.equal(describeAction(action('mcp__github__secret'), false), 'Use GitHub');
+  assert.equal(describeAction(action('mcp_discover_tools'), true), '调用关联应用');
+  assert.equal(describeAction(action('mcp_call_tool'), false), 'Use a connected app');
   assert.equal(describeAction(action('web_search'), true), '搜索网页');
   assert.equal(describeAction(action('__proto__'), false), 'Tool call');
   assert.equal(describeAction(action('secret command --token'), false), 'Tool call');
