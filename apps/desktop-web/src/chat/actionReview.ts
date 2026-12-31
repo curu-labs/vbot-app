@@ -16,7 +16,7 @@ function operation(item: ActionName) {
 }
 
 export function isOutgoing(item: ActionName) {
-  return item.kind === 'approval' && /(^|[._-])(notify_feishu|send_message|post_message|send_mail|send_email|im_v1_message_create|im_v1_message_reply)$/.test(operation(item));
+  return item.kind === 'approval' && /(^|[._-])(notify_feishu|notify_channel|send_message|post_message|send_mail|send_email|im_v1_message_create|im_v1_message_reply)$/.test(operation(item));
 }
 
 export function isComment(item: PendingActionView) {
@@ -238,6 +238,11 @@ function fields(item: PendingActionView): Field[] {
 
 export function reviewTarget(item: PendingActionView, zh = true): string {
   if (item.tool_name === 'notify_feishu') return zh ? '已绑定的飞书私聊' : 'Linked Feishu DM';
+  if (item.tool_name === 'notify_channel') {
+    const ch = str(item.arguments?.channel);
+    if (!ch || ch === 'feishu') return zh ? '已绑定的飞书私聊' : 'Linked Feishu DM';
+    return zh ? `已绑定的 ${ch} 渠道` : `Linked ${ch} channel`;
+  }
   const target = fields(item).filter(({ key }) => destinations.includes(key))
     .flatMap(({ value }) => Array.isArray(value) ? value : [value])
     .filter((v) => (typeof v === 'string' && v.trim()) || typeof v === 'number');

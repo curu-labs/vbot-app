@@ -29,6 +29,9 @@ test('only real work records appear and raw tool data never appears in the timel
   assert.doesNotMatch(JSON.stringify(steps), /secret/);
   assert.equal(taskLabel({ kind: 'runner_tool', title: 'Running curl -H secret' }, true), '运行命令');
   assert.equal(taskLabel({ kind: 'runner_tool', title: 'secret' }, false), 'Background task');
+  assert.equal(taskLabel({ kind: 'vcoder', title: 'secret' }, true), '处理编程任务');
+  assert.equal(taskLabel({ kind: 'remote_task', title: 'secret' }, true), '处理编程任务');
+  assert.equal(taskLabel({ kind: 'remote_task', title: 'secret' }, false), 'Work on a coding task');
 });
 
 test('a tool result on a newer page pairs with its exact call, never an adjacent turn', () => {
@@ -61,6 +64,13 @@ test('unknown tools cannot inject display text and service labels are localized'
   assert.equal(describeAction(action('mcp_discover_tools'), true), '调用关联应用');
   assert.equal(describeAction(action('mcp_call_tool'), false), 'Use a connected app');
   assert.equal(describeAction(action('web_search'), true), '搜索网页');
+  assert.equal(describeAction(action('notify_channel'), true), '调用消息渠道');
+  assert.equal(describeAction(action('channel_connect'), false), 'Use a channel');
+  assert.equal(describeAction(action('channel_pair'), true), '调用消息渠道');
+  assert.equal(describeAction(action('remote_workspaces_list'), true), '处理编程任务');
+  assert.equal(describeAction(action('remote_workspace_wake'), false), 'Work on a coding task');
+  assert.equal(describeAction(action('remote_task_dispatch'), true), '处理编程任务');
+  assert.equal(describeAction(action('remote_task_status'), false), 'Work on a coding task');
   assert.equal(describeAction(action('__proto__'), false), 'Tool call');
   assert.equal(describeAction(action('secret command --token'), false), 'Tool call');
 });

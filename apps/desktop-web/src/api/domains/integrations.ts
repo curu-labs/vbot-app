@@ -100,26 +100,55 @@ export const getAppDeviceFlowStatus = (api: ApiClient, flowId: string) =>
 export const cancelAppDeviceFlow = (api: ApiClient, flowId: string) =>
   api.unwrap(api.POST('/api/v1/apps/device/{flowID}/cancel', { params: { path: { flowID: flowId } } }));
 
-// ---- 飞书渠道 ----
+// ---- 消息渠道 ----
 
-export const getFeishuChannelStatus = (api: ApiClient) => api.unwrap(api.GET('/api/v1/channels/feishu'));
+export const listChannels = (api: ApiClient) => api.unwrap(api.GET('/api/v1/channels'));
+
+export const getChannelStatus = (api: ApiClient, channel: string) =>
+  api.unwrap(api.GET('/api/v1/channels/{channel}', { params: { path: { channel } } }));
+
+export const configureChannel = (api: ApiClient, channel: string, body: Schemas['ChannelConfigInput']) =>
+  api.unwrap(api.PUT('/api/v1/channels/{channel}', { params: { path: { channel } }, body }));
+
+/** 生成指定消息通道的一次性账号绑定码。 */
+export const generateChannelBindCode = (api: ApiClient, channel: string) =>
+  api.unwrap(api.POST('/api/v1/channels/{channel}/bind-code', { params: { path: { channel } } }));
+
+/** 设置指定消息通道的离开模式：离开时消息转发到该渠道。 */
+export const setChannelAwayMode = (api: ApiClient, channel: string, away: boolean) =>
+  api.unwrap(api.PUT('/api/v1/channels/{channel}/away', { params: { path: { channel } }, body: { away } }));
+
+export const setChannelPushPolicy = (api: ApiClient, channel: string, body: Body<'setChannelPushPolicy'>) =>
+  api.unwrap(api.PUT('/api/v1/channels/{channel}/push-policy', { params: { path: { channel } }, body }));
+
+/** 发起指定消息通道的扫码/快捷接入引导流程。 */
+export const startChannelScan = (api: ApiClient, channel: string) =>
+  api.unwrap(api.POST('/api/v1/channels/{channel}/scan', { params: { path: { channel } } }));
+
+/** 轮询指定消息通道的扫码/快捷接入进度。 */
+export const getChannelScanStatus = (api: ApiClient, channel: string, flowId: string) =>
+  api.unwrap(
+    api.GET('/api/v1/channels/{channel}/scan/{flowID}', { params: { path: { channel, flowID: flowId } } }),
+  );
+
+// ---- 飞书渠道（兼容封装，运行时路径保持 /api/v1/channels/feishu*） ----
+
+export const getFeishuChannelStatus = (api: ApiClient) => getChannelStatus(api, 'feishu');
 
 export const configureFeishuChannel = (api: ApiClient, body: Schemas['SaveFeishuConfigInput']) =>
-  api.unwrap(api.PUT('/api/v1/channels/feishu', { body }));
+  configureChannel(api, 'feishu', body);
 
 /** 生成飞书账号绑定码。 */
-export const generateFeishuBindCode = (api: ApiClient) => api.unwrap(api.POST('/api/v1/channels/feishu/bind-code'));
+export const generateFeishuBindCode = (api: ApiClient) => generateChannelBindCode(api, 'feishu');
 
 /** 设置离开模式：离开时消息转发到飞书。 */
-export const setFeishuAwayMode = (api: ApiClient, away: boolean) =>
-  api.unwrap(api.PUT('/api/v1/channels/feishu/away', { body: { away } }));
+export const setFeishuAwayMode = (api: ApiClient, away: boolean) => setChannelAwayMode(api, 'feishu', away);
 
-export const setFeishuPushPolicy = (api: ApiClient, body: Body<'setFeishuPushPolicy'>) =>
-  api.unwrap(api.PUT('/api/v1/channels/feishu/push-policy', { body }));
+export const setFeishuPushPolicy = (api: ApiClient, body: Body<'setChannelPushPolicy'>) =>
+  setChannelPushPolicy(api, 'feishu', body);
 
 /** 发起扫码建应用流程。 */
-export const startFeishuScan = (api: ApiClient) => api.unwrap(api.POST('/api/v1/channels/feishu/scan'));
+export const startFeishuScan = (api: ApiClient) => startChannelScan(api, 'feishu');
 
 /** 轮询扫码流程状态。 */
-export const getFeishuScanStatus = (api: ApiClient, flowId: string) =>
-  api.unwrap(api.GET('/api/v1/channels/feishu/scan/{flowID}', { params: { path: { flowID: flowId } } }));
+export const getFeishuScanStatus = (api: ApiClient, flowId: string) => getChannelScanStatus(api, 'feishu', flowId);

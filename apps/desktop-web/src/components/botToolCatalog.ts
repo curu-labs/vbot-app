@@ -80,10 +80,26 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   {
+    id: 'channel',
+    title: '消息渠道',
+    titleEn: 'Messaging channels',
+    tools: [
+      { name: 'notify_channel', title: '发送渠道通知', titleEn: 'Send channel notification', desc: '向已绑定的外部消息渠道发送通知。', descEn: 'Send a notification to a linked messaging channel.', readOnly: false },
+      { name: 'channel_connect', title: '连接消息渠道', titleEn: 'Connect messaging channel', desc: '引导连接外部消息渠道应用。', descEn: 'Guide connecting an external messaging channel.', readOnly: false },
+      { name: 'channel_pair', title: '配对消息渠道', titleEn: 'Pair messaging channel', desc: '引导绑定外部消息渠道账号。', descEn: 'Guide pairing an external messaging channel account.', readOnly: false },
+    ],
+  },
+  {
     id: 'coding',
     title: '研发任务',
     titleEn: 'Dev tasks',
     tools: [
+      { name: 'remote_workspaces_list', title: '查看远程工作区', titleEn: 'View remote workspaces', desc: '列出可用的远程研发工作区。', descEn: 'List available remote dev workspaces.', readOnly: true },
+      { name: 'remote_workspace_wake', title: '唤醒远程工作区', titleEn: 'Wake remote workspace', desc: '启动已休眠的远程研发工作区。', descEn: 'Start a dormant remote dev workspace.', readOnly: false },
+      { name: 'remote_task_dispatch', title: '委派远程任务', titleEn: 'Dispatch remote task', desc: '把任务交给远程工作区执行。', descEn: 'Dispatch a task to a remote workspace.', readOnly: false },
+      { name: 'remote_task_status', title: '查看远程任务进度', titleEn: 'View remote task progress', desc: '查询已委派远程任务的状态。', descEn: 'Check the status of a dispatched remote task.', readOnly: true },
+      { name: 'remote_task_steer', title: '追加远程任务指示', titleEn: 'Steer remote task', desc: '给进行中的远程任务补充要求。', descEn: 'Add instructions to a remote task in progress.', readOnly: false },
+      { name: 'remote_task_cancel', title: '取消远程任务', titleEn: 'Cancel remote task', desc: '终止进行中的远程任务。', descEn: 'Cancel a remote task in progress.', readOnly: false },
       { name: 'coder_workspaces_list', title: '查看研发工作区', titleEn: 'View dev workspaces', desc: '列出可用的研发工作区。', descEn: 'List available dev workspaces.', readOnly: true },
       { name: 'coder_workspace_wake', title: '唤醒研发工作区', titleEn: 'Wake dev workspace', desc: '启动已休眠的研发工作区。', descEn: 'Start a dormant dev workspace.', readOnly: false },
       { name: 'vcoder_task_dispatch', title: '委派研发任务', titleEn: 'Dispatch dev task', desc: '把编码任务交给研发工作区执行。', descEn: 'Hand a coding task to a dev workspace.', readOnly: false },

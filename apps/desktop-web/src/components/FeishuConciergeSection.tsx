@@ -128,8 +128,8 @@ export function FeishuPushPolicyControls({
     void applyPolicy({ push_delay_sec: parsed });
   };
 
-  const connected = Boolean(info?.app_id);
-  const bound = Boolean(info?.bound_open_id);
+  const connected = Boolean(info?.configured || info?.app_id);
+  const bound = Boolean(info?.bound_open_id || info?.external_user_id);
 
   const body = (
     <div className="space-y-2.5" data-slot="feishu-push-policy">
@@ -340,8 +340,8 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
       await load();
     });
 
-  const connected = Boolean(info?.app_id);
-  const bound = Boolean(info?.bound_open_id);
+  const connected = Boolean(info?.configured || info?.app_id);
+  const bound = Boolean(info?.bound_open_id || info?.external_user_id);
 
   return (
     <section className="space-y-3 rounded-xl border border-border bg-card p-3" aria-label={zh ? '飞书接入' : 'Feishu integration'}>

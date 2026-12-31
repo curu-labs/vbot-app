@@ -119,7 +119,7 @@ export function DesktopWorkPane(props: WorkPaneProps) {
                       <span className={task.status === 'failed' ? 'text-destructive' : 'text-foreground'}>
                         {task.cancel_requested ? (zh ? '等待停止' : 'Stopping') : labels[task.status]}
                       </span>
-                      {' · '}{task.kind === 'vcoder' ? 'VCoder' : 'Runner'} ·{' '}
+                      {' · '}{task.kind === 'remote_task' ? (zh ? '远程任务' : 'Remote task') : task.kind === 'vcoder' ? 'VCoder' : 'Runner'} ·{' '}
                       <span className="whitespace-nowrap" title={new Date(task.started_at_ms).toLocaleString(language)}>
                         {new Date(task.started_at_ms).toLocaleString(language, {
                           month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -134,7 +134,7 @@ export function DesktopWorkPane(props: WorkPaneProps) {
                     </button>
                   )}
                 </div>
-                {task.kind === 'vcoder' && task.remote_id && task.status === 'running' && !task.cancel_requested && connected && (
+                {(task.kind === 'vcoder' || task.kind === 'remote_task') && task.remote_id && task.status === 'running' && !task.cancel_requested && connected && (
                   <CodingGate key={task.remote_id} taskId={task.remote_id} controller={controller} refresh={refresh} />
                 )}
                 {task.result && <TaskOutput text={task.result} zh={zh} />}

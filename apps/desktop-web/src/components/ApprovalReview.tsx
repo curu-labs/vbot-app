@@ -116,7 +116,7 @@ function ApprovalDetails({ item }: { item: PendingInboxItem }) {
             <dd className="m-0 text-muted-foreground">{zh ? '应用未提供账号信息' : 'Not provided by the app'}</dd>
           </div>
         )}
-        {item.tool_name === 'notify_feishu' && (
+        {(item.tool_name === 'notify_feishu' || item.tool_name === 'notify_channel') && !channel && (
           <div className={rowClass}>
             <dt className={keyClass}>{zh ? '发至' : 'To'}</dt>
             <dd className="m-0">{reviewTarget(item, zh)}</dd>

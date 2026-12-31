@@ -72,6 +72,8 @@ export interface ActionPreview {
     | 'mcp_call'
     | 'app_connect'
     | 'app_grant'
+    | 'channel_connect'
+    | 'channel_pair'
     | 'feishu_connect'
     | 'feishu_pair'
     | 'schedule_create'
@@ -83,6 +85,7 @@ export interface ActionPreview {
     | 'device_call'
     | 'questions'
     | 'takeover';
+  channel_id?: string;
   server_name?: string;
   tool_name?: string;
   description?: string;
@@ -143,7 +146,7 @@ export interface ReminderView {
   created_at_ms: number;
 }
 
-export type BackgroundTaskKind = 'runner_tool' | 'vcoder';
+export type BackgroundTaskKind = 'runner_tool' | 'vcoder' | 'remote_task';
 export type BackgroundTaskStatus = 'running' | 'done' | 'failed' | 'unknown' | 'cancelled';
 
 export interface BackgroundTaskView {
@@ -525,7 +528,7 @@ const questionSpec: Shape<QuestionSpec> = {
   placeholder: 'opt', required: 'opt',
 };
 const actionPreview: Shape<ActionPreview> = {
-  kind: 'opt', server_name: 'opt', tool_name: 'opt', description: 'opt', app_id: 'opt',
+  kind: 'opt', channel_id: 'opt', server_name: 'opt', tool_name: 'opt', description: 'opt', app_id: 'opt',
   slug: 'opt', title: 'opt', auth_type: 'opt', endpoint_url: 'opt', token_hint: 'opt',
   token_create_url: 'opt', endpoint_ready: 'opt', auth_ready: 'opt', supports_device_flow: 'opt',
   needs_user_client: 'opt',

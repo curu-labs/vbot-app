@@ -169,7 +169,7 @@ export interface CatalogAppItem {
   /** 内嵌 SVG（data:image/svg+xml;base64,…）；为空时客户端回退首字母。 */
   icon?: string;
   description: string;
-  kind: 'mcp_http' | 'coder' | string;
+  kind: 'mcp_http' | 'http_api' | 'coder' | string;
   endpoint_url: string;
   service_url?: string;
   auth_type: 'token' | 'oauth' | 'none' | string;

@@ -19,7 +19,7 @@ export function deliveryFromAction(item: PendingActionView, decision?: ApprovalD
   return {
     callId: item.tool_call_id, turnId: item.turn_id, actionId: item.action_id,
     fileIds: reviewAttachments(item).flatMap(a => a.id ? [a.id] : []),
-    privateFeishu: item.tool_name === 'notify_feishu',
+    privateFeishu: item.tool_name === 'notify_feishu' || (item.tool_name === 'notify_channel' && (!item.arguments?.channel || item.arguments.channel === 'feishu')),
     target: reviewTarget(item),
     service: item.preview?.server_name || item.preview?.app_id ||
       (/feishu|lark/i.test(item.tool_name) ? (I18n.isZh() ? '飞书' : 'Feishu') : ''),

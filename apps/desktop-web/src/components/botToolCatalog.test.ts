@@ -27,3 +27,22 @@ test('catalog names are unique', () => {
   const names = ALL_TOOLS.map((t) => t.name.toLowerCase());
   assert.equal(new Set(names).size, names.length);
 });
+
+test('generic channel and remote-task tools are cataloged alongside legacy tools', () => {
+  const names = new Set(ALL_TOOLS.map((t) => t.name));
+  for (const tool of [
+    'notify_channel',
+    'channel_connect',
+    'channel_pair',
+    'remote_workspaces_list',
+    'remote_workspace_wake',
+    'remote_task_dispatch',
+    'remote_task_status',
+    'remote_task_steer',
+    'remote_task_cancel',
+    'coder_workspaces_list',
+    'vcoder_task_dispatch',
+  ]) {
+    assert.ok(names.has(tool), `expected ${tool} in ALL_TOOLS`);
+  }
+});
