@@ -55,7 +55,7 @@ interface AdminConsoleSectionProps {
   controlledSection?: AdminTab;
 }
 
-/** 目录应用的服务协议，取自契约（目录不支持 coder 类型）。 */
+/** 目录应用的服务协议，取自契约。 */
 type CatalogAppKind = components['schemas']['SaveCatalogAppInput']['kind'];
 
 interface AppEditorDraft {
@@ -284,7 +284,7 @@ export function AdminConsoleSection({
       slug: app.slug,
       title: app.title,
       description: app.description || '',
-      kind: app.kind === 'coder' ? app.kind : 'mcp_http',
+      kind: app.kind === 'http_api' ? 'http_api' : 'mcp_http',
       endpoint_url: app.endpoint_url || '',
       service_url: app.service_url || '',
       auth_type: authType,
@@ -1067,7 +1067,7 @@ export function AdminConsoleSection({
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   >
                     <option value="mcp_http">Streamable HTTP MCP (mcp_http)</option>
-                    <option value="coder">K8s Coder (coder)</option>
+                    <option value="http_api">HTTP API (http_api)</option>
                   </select>
                 </div>
               </div>

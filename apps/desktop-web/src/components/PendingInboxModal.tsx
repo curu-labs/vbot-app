@@ -135,10 +135,10 @@ export function PendingInboxModal({
             const skKind = skillActionKind(item);
             const fixed = fixedApprovalReview(item, zh);
             const reason = fixed ? undefined : item.reason || preview?.description;
-            const setupHeading = setupKind === 'feishu_connect'
-              ? (zh ? '连接飞书应用' : 'Connect Feishu')
-              : setupKind === 'feishu_pair'
-                ? (zh ? '绑定飞书私聊' : 'Pair Feishu DM')
+            const setupHeading = setupKind === 'channel_connect'
+              ? (zh ? '连接消息渠道' : 'Connect channel')
+              : setupKind === 'channel_pair'
+                ? (zh ? '绑定消息渠道私聊' : 'Pair channel DM')
                 : setupKind === 'app_connect'
                   ? (zh ? '连接外部应用' : 'Connect app')
                   : setupKind === 'app_grant'
@@ -233,13 +233,13 @@ export function PendingInboxModal({
                         )}
                       </div>
                     </div>
-                  ) : setupKind === 'feishu_connect' || setupKind === 'feishu_pair' || setupKind === 'app_connect' ? (
+                  ) : setupKind === 'channel_connect' || setupKind === 'channel_pair' || setupKind === 'app_connect' ? (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-sm text-muted-foreground">
-                        {setupKind === 'feishu_connect'
-                          ? (zh ? '请在对话中的飞书引导卡片里扫码创建或填写凭据。' : 'Complete Feishu setup in the chat setup card.')
-                          : setupKind === 'feishu_pair'
-                            ? (zh ? '请在对话中的配对卡片里复制指令并完成绑定。' : 'Complete Feishu DM pairing in the chat setup card.')
+                        {setupKind === 'channel_connect'
+                          ? (zh ? '请在对话中的渠道引导卡片里完成连接配置。' : 'Complete channel setup in the chat setup card.')
+                          : setupKind === 'channel_pair'
+                            ? (zh ? '请在对话中的配对卡片里复制指令并完成绑定。' : 'Complete channel DM pairing in the chat setup card.')
                             : (zh ? '请在对话中的应用连接卡片里安全填写凭据或网页登录。' : 'Connect the app in the chat setup card.')}
                       </span>
                       <Button onClick={jump}>{zh ? '前往对话完成设置' : 'Open setup card'}</Button>

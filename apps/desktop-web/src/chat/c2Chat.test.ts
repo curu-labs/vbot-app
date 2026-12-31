@@ -268,9 +268,10 @@ test('onboardingSetupKind separates setup actions from generic permission approv
     ...over,
   });
 
-  assert.equal(onboardingSetupKind(mk({ tool_name: 'request_feishu_connect', preview: { kind: 'feishu_connect' } })), 'feishu_connect');
-  assert.equal(onboardingSetupKind(mk({ tool_name: 'request_feishu_connect', preview: undefined })), 'feishu_connect');
-  assert.equal(onboardingSetupKind(mk({ tool_name: 'request_feishu_pair_code', preview: { kind: 'feishu_pair', code: 'ab12cd' } })), 'feishu_pair');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'channel_connect', preview: { kind: 'channel_connect' } })), 'channel_connect');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'channel_connect', preview: undefined })), 'channel_connect');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'channel_pair', preview: { kind: 'channel_pair', code: 'cd34ef' } })), 'channel_pair');
+  assert.equal(onboardingSetupKind(mk({ tool_name: 'channel_pair', preview: undefined })), 'channel_pair');
   assert.equal(onboardingSetupKind(mk({ tool_name: 'app_connect', preview: { kind: 'app_connect', slug: 'plane' } })), 'app_connect');
   assert.equal(onboardingSetupKind(mk({ tool_name: 'app_grant', preview: { kind: 'app_grant', slug: 'plane', title: 'Plane' } })), 'app_grant');
   assert.equal(onboardingSetupKind(mk({ tool_name: 'app_grant', preview: undefined })), 'app_grant');
@@ -285,11 +286,11 @@ test('onboardingSetupKind separates setup actions from generic permission approv
 
 test('extractFeishuPairCode and enriched app_connect confirmationFor', () => {
   assert.equal(
-    extractFeishuPairCode({ preview: { kind: 'feishu_pair', code: 'f1e2d3' }, reason: 'old text' }),
-    'f1e2d3',
+    extractFeishuPairCode({ preview: { kind: 'channel_pair', code: 'a1b2c3' }, reason: 'old text' }),
+    'a1b2c3',
   );
   assert.equal(
-    extractFeishuPairCode({ preview: { kind: 'feishu_pair', instruction: '向飞书机器人私聊发送：绑定 9a8b7c' } }),
+    extractFeishuPairCode({ preview: { kind: 'channel_pair', instruction: '向飞书机器人私聊发送：绑定 9a8b7c' } }),
     '9a8b7c',
   );
   assert.equal(

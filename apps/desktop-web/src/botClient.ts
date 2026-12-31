@@ -126,26 +126,6 @@ export interface RemoteMcpToolItem {
 /** A desktop takeover lease; takeover.acquire returns C2 TakeoverLeaseView. */
 export type TakeoverLeaseInfo = Omit<TakeoverLeaseView, 'lease_until_ms'> & { lease_until_ms?: number };
 
-export interface FeishuStatusInfo {
-  app_id: string;
-  has_secret: boolean;
-  secret_mask?: string;
-  api_base_url?: string;
-  bound_open_id?: string;
-  away?: boolean;
-  push_enabled?: boolean;
-  push_delay_sec?: number;
-}
-
-export interface FeishuScanStatusInfo {
-  status: 'none' | 'pending' | 'connected' | 'denied' | 'expired' | 'error' | string;
-  qr_url?: string;
-  expires_in?: number;
-  app_id?: string;
-  open_id?: string;
-  error?: string;
-}
-
 export interface BotSkillItem {
   skill_id: string;
   scope: 'public' | 'user' | string;
@@ -169,7 +149,7 @@ export interface CatalogAppItem {
   /** 内嵌 SVG（data:image/svg+xml;base64,…）；为空时客户端回退首字母。 */
   icon?: string;
   description: string;
-  kind: 'mcp_http' | 'coder' | string;
+  kind: 'mcp_http' | 'http_api' | string;
   endpoint_url: string;
   service_url?: string;
   auth_type: 'token' | 'oauth' | 'none' | string;

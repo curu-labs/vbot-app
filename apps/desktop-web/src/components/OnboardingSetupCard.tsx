@@ -1,8 +1,8 @@
 /**
  * 内置同事首次引导设置卡（[data-slot="onboarding-setup-card"]）：
  * 与通用权限审批卡彻底分离，专门承接内置 Bot 初始化引导中的四类交互设置：
- * - feishu_connect（飞书应用扫码创建 / 手动填写 App ID 与 App Secret）
- * - feishu_pair（飞书私聊一次性配对码绑定）
+ * - channel_connect（消息渠道连接配置 / 扫码创建或手动填写凭据）
+ * - channel_pair（消息渠道私聊一次性配对码绑定）
  * - app_connect（外部应用 Token / OAuth / GitHub Device Code 连接）
  * - app_grant（授权当前同事使用已连接的外部应用）
  *
@@ -50,6 +50,23 @@ type Schemas = components['schemas'];
 function argAppOf(action: PendingCard): string {
   const raw = action.arguments?.app;
   return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function channelIdOf(action: PendingCard): string {
+  const fromPreview = action.preview?.channel_id;
+  if (typeof fromPreview === 'string' && fromPreview.trim()) return fromPreview.trim();
+  const fromArgs = action.arguments?.channel;
+  if (typeof fromArgs === 'string' && fromArgs.trim()) return fromArgs.trim();
+  return 'feishu';
+}
+
+function strField(obj: Record<string, unknown> | null | undefined, key: string): string {
+  const v = obj?.[key];
+  return typeof v === 'string' ? v : '';
+}
+
+function boolField(obj: Record<string, unknown> | null | undefined, key: string): boolean {
+  return obj?.[key] === true;
 }
 
 function isAlreadyHandled(err: unknown): boolean {
@@ -113,11 +130,14 @@ function FeishuConnectCard({
   zh: boolean;
   onCompleted?: () => void;
 }) {
-  const [status, setStatus] = useState<Schemas['FeishuConfig'] | null>(null);
+  const channel = channelIdOf(action);
+  const isFeishu = channel === 'feishu';
+  const channelLabel = isFeishu ? (zh ? '飞书' : 'Feishu') : (action.preview?.title || channel);
+  const [status, setStatus] = useState<Schemas['ChannelStatusView'] | null>(null);
   const [manual, setManual] = useState(false);
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
-  const [scan, setScan] = useState<Schemas['FeishuQRScanStatus'] | null>(null);
+  const [scan, setScan] = useState<Schemas['ChannelOnboardingStatus'] | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -126,32 +146,35 @@ function FeishuConnectCard({
   useEffect(() => {
     let active = true;
     void integrationsApi
-      .getFeishuChannelStatus(controller.api)
+      .getChannelStatus(controller.api, channel)
       .then((st) => {
         if (!active) return;
         setStatus(st);
-        if (st.app_id) setAppId((prev) => prev || st.app_id);
+        const existingAppId = strField(st, 'app_id') || st.install_id || '';
+        if (existingAppId) setAppId((prev) => prev || existingAppId);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [controller]);
+  }, [channel, controller]);
 
   useEffect(() => {
     if (scan?.status !== 'pending') return;
     let active = true;
+    const flowId = scan.flow_id || FEISHU_SCAN_FLOW_ID;
     const timer = window.setInterval(() => {
       void integrationsApi
-        .getFeishuScanStatus(controller.api, FEISHU_SCAN_FLOW_ID)
+        .getChannelOnboardingStatus(controller.api, channel, flowId)
         .then((st) => {
           if (!active) return;
           setScan(st);
           if (st.status === 'connected') {
+            const connectedId = strField(st, 'app_id') || st.install_id || '';
             setNotice(
               zh
-                ? `飞书应用已连接（App ID：${st.app_id ?? ''}），正在继续引导…`
-                : `Feishu connected (${st.app_id ?? ''}), continuing setup…`,
+                ? `${channelLabel}应用已连接（App ID：${connectedId}），正在继续引导…`
+                : `${channelLabel} connected (${connectedId}), continuing setup…`,
             );
             onCompleted?.();
           } else if (st.status === 'error' || st.status === 'expired' || st.status === 'denied') {
@@ -167,7 +190,7 @@ function FeishuConnectCard({
       active = false;
       window.clearInterval(timer);
     };
-  }, [controller, onCompleted, scan?.status, zh]);
+  }, [channel, channelLabel, controller, onCompleted, scan?.flow_id, scan?.status, zh]);
 
   const startScan = async () => {
     if (busy) return;
@@ -175,7 +198,7 @@ function FeishuConnectCard({
     setError('');
     setNotice('');
     try {
-      const res = await integrationsApi.startFeishuScan(controller.api);
+      const res = await integrationsApi.startChannelOnboarding(controller.api, channel);
       setScan(res);
       if (res.qr_url) {
         window.open(res.qr_url, '_blank', 'noopener,noreferrer');
@@ -207,7 +230,7 @@ function FeishuConnectCard({
       setError(zh ? '请填写飞书应用的 App ID（以 cli_ 开头）。' : 'Enter the Feishu App ID.');
       return;
     }
-    if (!trimmedSecret && !status?.has_secret) {
+    if (!trimmedSecret && !hasSecret) {
       setError(zh ? '请填写飞书应用的 App Secret。' : 'Enter the Feishu App Secret.');
       return;
     }
@@ -215,12 +238,12 @@ function FeishuConnectCard({
     setError('');
     setNotice('');
     try {
-      await integrationsApi.configureFeishuChannel(controller.api, {
+      await integrationsApi.configureChannel(controller.api, channel, {
         app_id: trimmedId,
         ...(trimmedSecret ? { app_secret: trimmedSecret } : {}),
       });
       setAppSecret('');
-      setNotice(zh ? '飞书凭据已加密保存，正在继续引导…' : 'Feishu credentials saved, continuing setup…');
+      setNotice(zh ? `${channelLabel}凭据已加密保存，正在继续引导…` : `${channelLabel} credentials saved, continuing setup…`);
       onCompleted?.();
     } catch (err) {
       setError(errorMessageForUi(err));
@@ -250,14 +273,16 @@ function FeishuConnectCard({
     }
   };
 
+  const hasSecret = Boolean(status?.configured || boolField(status, 'has_secret'));
+  const secretMask = strField(status, 'secret_mask');
   const scanning = scan?.status === 'pending';
 
   return (
     <SetupCardShell
-      slug="feishu"
-      appName={zh ? '飞书' : 'Feishu'}
+      slug={channel}
+      appName={channelLabel}
       badge={zh ? '引导设置' : 'Setup'}
-      title={zh ? '连接飞书自建应用' : 'Connect Feishu app'}
+      title={isFeishu ? (zh ? '连接飞书自建应用' : 'Connect Feishu app') : (zh ? `连接 ${channelLabel}` : `Connect ${channelLabel}`)}
       subtitle={
         zh
           ? '凭据仅加密存储在云端，不会发送给对话模型。支持扫码一键创建，或填写已有应用的 App ID / App Secret。'
@@ -346,10 +371,10 @@ function FeishuConnectCard({
                 value={appSecret}
                 onChange={(e) => setAppSecret(e.target.value)}
                 placeholder={
-                  status?.secret_mask
+                  secretMask
                     ? zh
-                      ? `已保存（${status.secret_mask}），留空保持不变`
-                      : `Saved (${status.secret_mask}), leave blank to keep`
+                      ? `已保存（${secretMask}），留空保持不变`
+                      : `Saved (${secretMask}), leave blank to keep`
                     : zh
                       ? '粘贴飞书应用的 App Secret'
                       : 'Paste App Secret'
@@ -363,7 +388,7 @@ function FeishuConnectCard({
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setManual(false)}>
               {zh ? '收起' : 'Cancel'}
             </Button>
-            <Button type="submit" size="sm" disabled={busy || !appId.trim() || (!appSecret.trim() && !status?.has_secret)}>
+            <Button type="submit" size="sm" disabled={busy || !appId.trim() || (!appSecret.trim() && !hasSecret)}>
               {busy && <Loader2 className="animate-spin" data-icon="inline-start" />}
               {zh ? '保存并继续' : 'Save & continue'}
             </Button>
@@ -397,6 +422,9 @@ function FeishuPairCard({
   zh: boolean;
   onCompleted?: () => void;
 }) {
+  const channel = channelIdOf(action);
+  const isFeishu = channel === 'feishu';
+  const channelLabel = isFeishu ? (zh ? '飞书' : 'Feishu') : (action.preview?.title || channel);
   const [code, setCode] = useState(() => extractFeishuPairCode(action));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -424,15 +452,15 @@ function FeishuPairCard({
     }
   }, [action, controller, onCompleted]);
 
-  // 自动轮询绑定状态：用户在飞书发送配对码后即可自动继续
+  // 自动轮询绑定状态：用户在渠道发送配对码后即可自动继续
   useEffect(() => {
     let active = true;
     const timer = window.setInterval(() => {
       void integrationsApi
-        .getFeishuChannelStatus(controller.api)
+        .getChannelStatus(controller.api, channel)
         .then((st) => {
-          if (!active || !st.bound_open_id) return;
-          setNotice(zh ? '检测到飞书私聊已绑定，正在继续引导…' : 'Feishu account paired, continuing…');
+          if (!active || !(st.external_user_id || strField(st, 'bound_open_id'))) return;
+          setNotice(zh ? `检测到${channelLabel}私聊已绑定，正在继续引导…` : `${channelLabel} account paired, continuing…`);
           void confirmBound();
         })
         .catch(() => {});
@@ -441,7 +469,7 @@ function FeishuPairCard({
       active = false;
       window.clearInterval(timer);
     };
-  }, [confirmBound, controller, zh]);
+  }, [channel, channelLabel, confirmBound, controller, zh]);
 
   const copyCommand = async () => {
     if (!commandText) return;
@@ -460,15 +488,15 @@ function FeishuPairCard({
     setError('');
     setNotice('');
     try {
-      const st = await integrationsApi.getFeishuChannelStatus(controller.api);
-      if (st.bound_open_id) {
-        setNotice(zh ? '飞书私聊已绑定，正在继续引导…' : 'Feishu account paired, continuing…');
+      const st = await integrationsApi.getChannelStatus(controller.api, channel);
+      if (st.external_user_id || strField(st, 'bound_open_id')) {
+        setNotice(zh ? `${channelLabel}私聊已绑定，正在继续引导…` : `${channelLabel} account paired, continuing…`);
         await confirmBound();
       } else {
         setError(
           zh
-            ? `尚未检测到绑定记录，请先在飞书机器人私聊中发送「${commandText || '绑定 <配对码>'}」，并确认应用已发布且开启接收消息事件。`
-            : 'No Feishu pairing detected yet. Send the bind command to the bot in Feishu DM first.',
+            ? `尚未检测到绑定记录，请先在${channelLabel}机器人私聊中发送「${commandText || '绑定 <配对码>'}」，并确认应用已发布且开启接收消息事件。`
+            : `No ${channelLabel} pairing detected yet. Send the bind command to the bot in ${channelLabel} DM first.`,
         );
       }
     } catch (err) {
@@ -484,10 +512,10 @@ function FeishuPairCard({
     setError('');
     setNotice('');
     try {
-      const res = await integrationsApi.generateFeishuBindCode(controller.api);
+      const res = await integrationsApi.generateChannelBindCode(controller.api, channel);
       if (res.code) {
         setCode(res.code);
-        setNotice(zh ? '已重新生成配对码，请在飞书私聊发送新指令。' : 'Generated a new pairing code.');
+        setNotice(zh ? `已重新生成配对码，请在${channelLabel}私聊发送新指令。` : 'Generated a new pairing code.');
       }
     } catch (err) {
       setError(errorMessageForUi(err));
@@ -519,10 +547,10 @@ function FeishuPairCard({
 
   return (
     <SetupCardShell
-      slug="feishu"
-      appName={zh ? '飞书' : 'Feishu'}
+      slug={channel}
+      appName={channelLabel}
       badge={zh ? '引导设置' : 'Setup'}
-      title={zh ? '绑定飞书私聊账号' : 'Pair Feishu direct message'}
+      title={isFeishu ? (zh ? '绑定飞书私聊账号' : 'Pair Feishu direct message') : (zh ? `绑定 ${channelLabel} 私聊账号` : `Pair ${channelLabel} direct message`)}
       subtitle={
         zh
           ? `打开飞书找到刚创建的机器人，在私聊窗口发送下方指令（约 ${expiresMin} 分钟内有效），发送后会自动识别。`
@@ -1143,9 +1171,9 @@ export function OnboardingSetupCard({
 }: OnboardingSetupCardProps) {
   const zh = useI18n().language === 'zh-CN';
   switch (kind) {
-    case 'feishu_connect':
+    case 'channel_connect':
       return <FeishuConnectCard action={action} controller={controller} zh={zh} onCompleted={onCompleted} />;
-    case 'feishu_pair':
+    case 'channel_pair':
       return <FeishuPairCard action={action} controller={controller} zh={zh} onCompleted={onCompleted} />;
     case 'app_connect':
       return <AppConnectCard action={action} controller={controller} zh={zh} onCompleted={onCompleted} />;

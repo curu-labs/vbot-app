@@ -18,6 +18,7 @@ const descriptions = {
   memory: ['处理记忆', 'Manage memory'],
   send: ['处理消息', 'Process a message'],
   feishu: ['调用飞书', 'Use Feishu'],
+  channel: ['调用消息渠道', 'Use a channel'],
   github: ['调用 GitHub', 'Use GitHub'],
   plane: ['调用 Plane', 'Use Plane'],
   app: ['调用关联应用', 'Use a connected app'],
@@ -57,7 +58,9 @@ const actions = new Map<string, Action>([
   ['search.glob', 'find'], ['search.grep', 'find'], ['bash', 'command'], ['bash.exec', 'command'],
   ['deliver_file', 'deliver'], ['web_search', 'web'], ['history', 'history'], ['notes_update', 'notes'],
   ['send', 'send'], ['tasks', 'tasks'], ['askuserquestion', 'question'], ['request_takeover', 'takeover'],
-  ['remind_me', 'remind'], ['schedule_create', 'schedule'], ['notify_feishu', 'feishu'], ['repo_list', 'repo'],
+  ['remind_me', 'remind'], ['schedule_create', 'schedule'],
+  ['notify_channel', 'channel'], ['channel_connect', 'channel'], ['channel_pair', 'channel'],
+  ['repo_list', 'repo'],
 ]);
 
 function toolAction(value: unknown): Action {
@@ -70,12 +73,12 @@ function toolAction(value: unknown): Action {
   if (name.startsWith('browser_')) return 'browser';
   if (name.startsWith('memory_')) return 'memory';
   if (name.startsWith('pr_')) return 'review';
-  if (name.startsWith('vcoder_')) return 'coding';
+  if (name.startsWith('remote_task_') || name.startsWith('remote_workspace')) return 'coding';
   return actions.get(name) ?? 'tool';
 }
 
 export function taskLabel(task: Pick<BackgroundTaskView, 'kind' | 'title'>, zh: boolean) {
-  if (task.kind === 'vcoder') return describeAction('coding', zh);
+  if (task.kind === 'remote_task') return describeAction('coding', zh);
   const action = task.title?.startsWith('Running ') ? 'command'
     : task.title?.startsWith('Reading ') ? 'read'
     : task.title?.startsWith('Writing ') ? 'write'

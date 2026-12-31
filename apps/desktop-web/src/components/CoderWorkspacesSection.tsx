@@ -23,20 +23,20 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
   const zh = useI18n().language.startsWith('zh');
   const botId = bot.bot_id;
   const [busy, setBusy] = useState(false);
-  const [coderWorkspaces, setCoderWorkspaces] = useState<Schemas['CoderWorkspaceSummary'][]>([]);
-  const [cloudTasks, setCloudTasks] = useState<Schemas['CloudTask'][]>([]);
+  const [coderWorkspaces, setCoderWorkspaces] = useState<Schemas['RemoteWorkspaceSummary'][]>([]);
+  const [cloudTasks, setCloudTasks] = useState<Schemas['RemoteTask'][]>([]);
   const [pairingCmd, setPairingCmd] = useState<string | null>(null);
 
   const loadCoderState = useCallback(async () => {
     if (!botId) return;
     try {
-      const wsRes = await coderApi.listCoderWorkspaces(controller.api, { bot_id: botId });
+      const wsRes = await coderApi.listRemoteWorkspaces(controller.api, { bot_id: botId });
       setCoderWorkspaces(wsRes.workspaces);
     } catch {
       setCoderWorkspaces([]);
     }
     try {
-      const tkRes = await coderApi.listVCoderTasks(controller.api);
+      const tkRes = await coderApi.listRemoteTasks(controller.api);
       setCloudTasks(tkRes.tasks);
     } catch {
       setCloudTasks([]);
@@ -106,7 +106,7 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                       onError(null);
                       try {
                         // 服务端把路径里的 {id} 当作工作区名称（与 owner 组合定位），不是 ws.id。
-                        const res = await coderApi.wakeCoderWorkspace(controller.api, ws.name, {
+                        const res = await coderApi.wakeRemoteWorkspace(controller.api, ws.name, {
                           bot_id: botId,
                           workspace_owner: ws.owner_name,
                         });
@@ -130,9 +130,9 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                     <Play className="size-2.5" />
                     {zh ? '唤醒 / 配对命令' : 'Wake / pairing command'}
                   </button>
-                  {ws.coder_web_ide_url && (
+                  {ws.web_ide_url && (
                     <a
-                      href={ws.coder_web_ide_url}
+                      href={ws.web_ide_url}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-0.5 text-primary hover:underline"
@@ -176,9 +176,9 @@ export function CoderWorkspacesSection({ bot, controller, onStatus, onError }: C
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  {tk.coder_web_ide_url && (
+                  {tk.web_ide_url && (
                     <a
-                      href={tk.coder_web_ide_url}
+                      href={tk.web_ide_url}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-0.5 text-primary hover:underline"

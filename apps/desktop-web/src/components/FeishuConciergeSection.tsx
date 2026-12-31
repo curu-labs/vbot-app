@@ -12,12 +12,16 @@ import { integrationsApi } from '../api/domains/index.ts';
 import { errorMessageForUi } from '../api/errors.ts';
 import type { components } from '../api/types.ts';
 
-type FeishuConfig = components['schemas']['FeishuConfig'];
-type FeishuScanStatus = components['schemas']['FeishuQRScanStatus'];
+type ChannelStatus = components['schemas']['ChannelStatusView'];
+type ChannelOnboardingStatus = components['schemas']['ChannelOnboardingStatus'];
+
+function strField(obj: Record<string, unknown> | null | undefined, key: string): string {
+  const v = obj?.[key];
+  return typeof v === 'string' ? v : '';
+}
 
 /**
- * 扫码状态接口路径里的 flowID。服务端每个用户同时只有一个扫码流程、实际忽略该参数，
- * 而发起接口的响应里也不返回流程 ID，因此用固定占位值。
+ * 接入引导状态接口路径里的默认 flowID（未返回具体 flow_id 时的兜底值）。
  */
 export const FEISHU_SCAN_FLOW_ID = 'current';
 
@@ -46,8 +50,8 @@ function formatPushDelay(sec: number, zh: boolean): string {
 
 export interface FeishuPushPolicyControlsProps {
   controller: CloudBotBridgeController;
-  info?: FeishuConfig | null;
-  onUpdated?: (next: FeishuConfig) => void;
+  info?: ChannelStatus | null;
+  onUpdated?: (next: ChannelStatus) => void;
   onStatus?: (msg: string | null) => void;
   onError?: (msg: string | null) => void;
   standalone?: boolean;
@@ -63,7 +67,7 @@ export function FeishuPushPolicyControls({
   standalone = false,
 }: FeishuPushPolicyControlsProps) {
   const zh = useI18n().language.startsWith('zh');
-  const [localInfo, setLocalInfo] = useState<FeishuConfig | null>(externalInfo ?? null);
+  const [localInfo, setLocalInfo] = useState<ChannelStatus | null>(externalInfo ?? null);
   const info = externalInfo !== undefined ? externalInfo : localInfo;
   const pushEnabled = info?.push_enabled ?? true;
   const pushDelaySec = info?.push_delay_sec ?? 180;
@@ -78,7 +82,7 @@ export function FeishuPushPolicyControls({
     if (externalInfo !== undefined) return;
     let cancelled = false;
     void integrationsApi
-      .getFeishuChannelStatus(controller.api)
+      .getChannelStatus(controller.api, 'feishu')
       .then((st) => {
         if (!cancelled) setLocalInfo(st);
       })
@@ -93,7 +97,7 @@ export function FeishuPushPolicyControls({
     setBusy(true);
     onError?.(null);
     try {
-      const saved = await integrationsApi.setFeishuPushPolicy(controller.api, patch);
+      const saved = await integrationsApi.setChannelPushPolicy(controller.api, 'feishu', patch);
       if (externalInfo === undefined) setLocalInfo(saved);
       onUpdated?.(saved);
       if (patch.push_enabled === false) {
@@ -128,8 +132,8 @@ export function FeishuPushPolicyControls({
     void applyPolicy({ push_delay_sec: parsed });
   };
 
-  const connected = Boolean(info?.app_id);
-  const bound = Boolean(info?.bound_open_id);
+  const connected = Boolean(info?.configured || info?.install_id || strField(info, 'app_id'));
+  const bound = Boolean(info?.external_user_id || strField(info, 'bound_open_id'));
 
   const body = (
     <div className="space-y-2.5" data-slot="feishu-push-policy">
@@ -252,19 +256,20 @@ interface FeishuConciergeSectionProps {
 
 export function FeishuConciergeSection({ controller, onStatus, onError }: FeishuConciergeSectionProps) {
   const zh = useI18n().language.startsWith('zh');
-  const [info, setInfo] = useState<FeishuConfig | null>(null);
+  const [info, setInfo] = useState<ChannelStatus | null>(null);
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
   const [bindInstruction, setBindInstruction] = useState<string | null>(null);
-  const [scan, setScan] = useState<FeishuScanStatus | null>(null);
+  const [scan, setScan] = useState<ChannelOnboardingStatus | null>(null);
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const st = await integrationsApi.getFeishuChannelStatus(controller.api);
+      const st = await integrationsApi.getChannelStatus(controller.api, 'feishu');
       setInfo(st);
-      if (st.app_id) setAppId(st.app_id);
+      const id = strField(st, 'app_id') || st.install_id || '';
+      if (id) setAppId(id);
     } catch (e) {
       onError(errorMessageForUi(e));
     }
@@ -277,20 +282,22 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
   // 扫码创建应用：轮询到完成为止
   useEffect(() => {
     if (scan?.status !== 'pending') return;
+    const flowId = scan.flow_id || FEISHU_SCAN_FLOW_ID;
     const t = setInterval(() => {
       void integrationsApi
-        .getFeishuScanStatus(controller.api, FEISHU_SCAN_FLOW_ID)
+        .getChannelOnboardingStatus(controller.api, 'feishu', flowId)
         .then(async (st) => {
           setScan(st);
           if (st.status === 'connected') {
-            onStatus(zh ? `飞书应用已创建并连接（App ID：${st.app_id ?? ''}）` : `Feishu app created and connected (App ID: ${st.app_id ?? ''})`);
+            const connectedAppId = strField(st, 'app_id') || st.install_id || '';
+            onStatus(zh ? `飞书应用已创建并连接（App ID：${connectedAppId}）` : `Feishu app created and connected (App ID: ${connectedAppId})`);
             await load();
           }
         })
         .catch(() => {});
     }, 2000);
     return () => clearInterval(t);
-  }, [controller, load, onStatus, scan?.status, zh]);
+  }, [controller, load, onStatus, scan?.flow_id, scan?.status, zh]);
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
@@ -306,14 +313,14 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
 
   const startScan = () =>
     run(async () => {
-      setScan(await integrationsApi.startFeishuScan(controller.api));
+      setScan(await integrationsApi.startChannelOnboarding(controller.api, 'feishu'));
     });
 
   const saveManual = (e: React.FormEvent) => {
     e.preventDefault();
     if (!appId.trim()) return;
     void run(async () => {
-      const saved = await integrationsApi.configureFeishuChannel(controller.api, {
+      const saved = await integrationsApi.configureChannel(controller.api, 'feishu', {
         app_id: appId.trim(),
         ...(appSecret.trim() ? { app_secret: appSecret.trim() } : {}),
       });
@@ -326,22 +333,23 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
 
   const genBindCode = () =>
     run(async () => {
-      const res = await integrationsApi.generateFeishuBindCode(controller.api);
+      const res = await integrationsApi.generateChannelBindCode(controller.api, 'feishu');
       setBindInstruction(res.instruction);
     });
 
   const toggleAway = () =>
     run(async () => {
       const next = !info?.away;
-      await integrationsApi.setFeishuAwayMode(controller.api, next);
+      await integrationsApi.setChannelAwayMode(controller.api, 'feishu', next);
       onStatus(next
         ? (zh ? '已开启外出模式：审批与进展会推送到飞书，回到桌面发消息后自动关闭' : 'Away mode on: approvals and progress will be pushed to Feishu. It turns off automatically when you send a message from the desktop.')
         : (zh ? '已关闭外出模式' : 'Away mode off'));
       await load();
     });
 
-  const connected = Boolean(info?.app_id);
-  const bound = Boolean(info?.bound_open_id);
+  const secretMask = strField(info, 'secret_mask');
+  const connected = Boolean(info?.configured || info?.install_id || strField(info, 'app_id'));
+  const bound = Boolean(info?.external_user_id || strField(info, 'bound_open_id'));
 
   return (
     <section className="space-y-3 rounded-xl border border-border bg-card p-3" aria-label={zh ? '飞书接入' : 'Feishu integration'}>
@@ -382,7 +390,7 @@ export function FeishuConciergeSection({ controller, onStatus, onError }: Feishu
                 type="password"
                 value={appSecret}
                 onChange={(e) => setAppSecret(e.target.value)}
-                placeholder={info?.secret_mask ? (zh ? `已保存（${info.secret_mask}），留空保持不变` : `Saved (${info.secret_mask}); leave blank to keep`) : undefined}
+                placeholder={secretMask ? (zh ? `已保存（${secretMask}），留空保持不变` : `Saved (${secretMask}); leave blank to keep`) : undefined}
                 disabled={busy}
                 autoComplete="off"
               />

@@ -291,7 +291,11 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v : undefined;
 }
 
-export type OnboardingSetupKind = 'feishu_connect' | 'feishu_pair' | 'app_connect' | 'app_grant';
+export type OnboardingSetupKind =
+  | 'channel_connect'
+  | 'channel_pair'
+  | 'app_connect'
+  | 'app_grant';
 
 /** Classifies built-in onboarding / setup prompts that must render as dedicated setup cards instead of permission approvals. */
 export function onboardingSetupKind(
@@ -299,14 +303,19 @@ export function onboardingSetupKind(
 ): OnboardingSetupKind | null {
   if (!action || action.kind !== 'approval') return null;
   const kind = action.preview?.kind;
-  if (kind === 'feishu_connect' || kind === 'feishu_pair' || kind === 'app_connect' || kind === 'app_grant') {
+  if (
+    kind === 'channel_connect' ||
+    kind === 'channel_pair' ||
+    kind === 'app_connect' ||
+    kind === 'app_grant'
+  ) {
     return kind;
   }
   switch (action.tool_name) {
-    case 'request_feishu_connect':
-      return 'feishu_connect';
-    case 'request_feishu_pair_code':
-      return 'feishu_pair';
+    case 'channel_connect':
+      return 'channel_connect';
+    case 'channel_pair':
+      return 'channel_pair';
     case 'app_connect':
       return 'app_connect';
     case 'app_grant':
