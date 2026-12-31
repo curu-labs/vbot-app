@@ -66,6 +66,7 @@ interface AppEditorDraft {
   description: string;
   kind: CatalogAppKind;
   endpoint_url: string;
+  service_url: string;
   auth_type: 'none' | 'token' | 'oauth';
   scope: 'user' | 'platform';
   headers_text: string;
@@ -252,6 +253,7 @@ export function AdminConsoleSection({
       description: '',
       kind: 'mcp_http',
       endpoint_url: '',
+      service_url: '',
       auth_type: 'token',
       scope: 'user',
       headers_text: '{}',
@@ -282,8 +284,9 @@ export function AdminConsoleSection({
       slug: app.slug,
       title: app.title,
       description: app.description || '',
-      kind: app.kind === 'github' || app.kind === 'gitea' || app.kind === 'coder' ? app.kind : 'mcp_http',
+      kind: app.kind === 'coder' ? app.kind : 'mcp_http',
       endpoint_url: app.endpoint_url || '',
+      service_url: app.service_url || '',
       auth_type: authType,
       scope: app.scope === 'platform' ? 'platform' : 'user',
       headers_text: JSON.stringify(app.headers ?? {}, null, 2),
@@ -332,6 +335,7 @@ export function AdminConsoleSection({
         auth_type: appDraft.auth_type,
         scope: appDraft.kind === 'mcp_http' ? appDraft.scope : 'user',
         endpoint_url: appDraft.endpoint_url.trim(),
+        service_url: appDraft.service_url.trim(),
         headers: parsedHeaders,
         token_header: appDraft.token_header.trim() || 'Authorization',
         token_prefix: appDraft.token_prefix,
@@ -1063,8 +1067,7 @@ export function AdminConsoleSection({
                     className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                   >
                     <option value="mcp_http">Streamable HTTP MCP (mcp_http)</option>
-                    <option value="github">GitHub API (github)</option>
-                    <option value="gitea">Gitea API (gitea)</option>
+                    <option value="coder">K8s Coder (coder)</option>
                   </select>
                 </div>
               </div>
@@ -1104,23 +1107,37 @@ export function AdminConsoleSection({
               </div>
 
               {appDraft.kind === 'mcp_http' && (
-                <div>
-                  <label className="mb-1 block text-2xs font-medium text-muted-foreground">
-                    {zh ? '共享范围' : 'Scope'}
-                  </label>
-                  <select
-                    value={appDraft.scope}
-                    onChange={(e) =>
-                      setAppDraft({
-                        ...appDraft,
-                        scope: e.target.value as 'user' | 'platform',
-                      })
-                    }
-                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="user">{zh ? '员工各自连接 (user)' : 'Per-user connection (user)'}</option>
-                    <option value="platform">{zh ? '平台共享：管理员配一次全员可用 (platform)' : 'Platform shared: configured once for all users (platform)'}</option>
-                  </select>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                      {zh ? '共享范围' : 'Scope'}
+                    </label>
+                    <select
+                      value={appDraft.scope}
+                      onChange={(e) =>
+                        setAppDraft({
+                          ...appDraft,
+                          scope: e.target.value as 'user' | 'platform',
+                        })
+                      }
+                      className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="user">{zh ? '员工各自连接 (user)' : 'Per-user connection (user)'}</option>
+                      <option value="platform">{zh ? '平台共享：管理员配一次全员可用 (platform)' : 'Platform shared: configured once for all users (platform)'}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-2xs font-medium text-muted-foreground">
+                      {zh ? '上游基础地址（可选）' : 'Upstream base URL (optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={appDraft.service_url}
+                      onChange={(e) => setAppDraft({ ...appDraft, service_url: e.target.value })}
+                      placeholder="https://git.corp.internal"
+                      className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                    />
+                  </div>
                 </div>
               )}
 

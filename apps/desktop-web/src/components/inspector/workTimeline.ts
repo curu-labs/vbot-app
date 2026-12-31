@@ -66,7 +66,7 @@ function toolAction(value: unknown): Action {
   if (/^(mcp__)?(feishu|lark)_/.test(name)) return 'feishu';
   if (/^mcp__github_/.test(name)) return 'github';
   if (/^mcp__plane_/.test(name)) return 'plane';
-  if (/^(app_|mcp__)/.test(name)) return 'app';
+  if (/^(app_|mcp__|mcp_discover_tools$|mcp_call_tool$)/.test(name)) return 'app';
   if (name.startsWith('browser_')) return 'browser';
   if (name.startsWith('memory_')) return 'memory';
   if (name.startsWith('pr_')) return 'review';

@@ -63,7 +63,9 @@ export function isLikelyReadyEndpoint(raw?: string): boolean {
 export function resolveAppAuthCapabilities(app: Partial<CatalogApp> & { slug?: string }): AppAuthCapabilities {
   const authType = app.auth_type ?? 'token';
   const isPlatformShared = app.scope === 'platform';
-  const hasStaticOAuth = Boolean(app.oauth_authorize_url || app.oauth_token_url);
+  const hasStaticOAuth = Boolean(
+    app.oauth_authorize_url || app.oauth_token_url || app.oauth_authorize_path || app.oauth_token_path,
+  );
   const isMcpOAuth = authType === 'oauth' && (!app.kind || app.kind === 'mcp_http') && !hasStaticOAuth;
   const isStaticOAuth = authType === 'oauth' && !isMcpOAuth;
   const isOAuth = authType === 'oauth';

@@ -74,7 +74,7 @@ function ConnectForm({ controller, app, previousUpdatedAtMs, onConnected, zh }: 
   const devicePending = device?.state === 'pending';
   const completed = useEffectEvent(onConnected);
 
-  // 设备码轮询：按应用 slug（支持 github 与 github-mcp）自动完成连接。
+  // 设备码轮询：按应用 slug 自动完成 RFC 8628 设备码连接。
   useEffect(() => {
     if (!devicePending) return;
     let current = true;

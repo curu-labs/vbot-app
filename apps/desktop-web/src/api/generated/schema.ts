@@ -3157,7 +3157,7 @@ export interface components {
             name: string;
             slug: string;
             /** @enum {string} */
-            kind: "mcp_http" | "github" | "gitea" | "coder";
+            kind: "mcp_http" | "coder";
             endpoint_url: string;
             auth_header: string;
             auth_prefix: string;
@@ -3177,7 +3177,7 @@ export interface components {
             name?: string;
             slug?: string;
             /** @enum {string} */
-            kind?: "mcp_http" | "github" | "gitea" | "coder";
+            kind?: "mcp_http" | "coder";
             endpoint_url?: string;
             auth_header?: string;
             auth_prefix?: string;
@@ -3198,6 +3198,7 @@ export interface components {
             description: string;
             inputSchema?: components["schemas"]["JSONObject"];
             read_only: boolean;
+            destructive?: boolean;
             effective_mode: string;
         };
         DeviceFlowConfig: {
@@ -3212,12 +3213,13 @@ export interface components {
             icon?: string;
             description: string;
             /** @enum {string} */
-            kind: "github" | "gitea" | "coder" | "mcp_http";
+            kind: "coder" | "mcp_http";
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             /** @enum {string} */
             scope?: "user" | "platform";
             endpoint_url: string;
+            service_url?: string;
             probe_path?: string;
             provides?: string[];
             always_confirm?: string[];
@@ -3257,12 +3259,13 @@ export interface components {
             icon?: string;
             description?: string;
             /** @enum {string} */
-            kind: "github" | "gitea" | "coder" | "mcp_http";
+            kind: "coder" | "mcp_http";
             /** @enum {string} */
             auth_type: "token" | "oauth" | "none";
             /** @enum {string} */
             scope?: "user" | "platform";
             endpoint_url: string;
+            service_url?: string;
             probe_path?: string;
             provides?: string[];
             always_confirm?: string[];
